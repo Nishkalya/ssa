@@ -5,6 +5,8 @@ import {
   calculateMasterCounts,
   filterMasterRecords,
   toggleRecordStatus,
+  updateMasterRecord,
+  deleteMasterRecord,
 } from './masterCreation';
 
 test('Master records have exactly 33 items matching specified breakdown', () => {
@@ -65,4 +67,19 @@ test('Toggling status updates active counts', () => {
   const toggledBack = toggleRecordStatus(updated, 'itm-1');
   assert.equal(toggledBack.find(r => r.id === 'itm-1')?.status, 'Active');
   assert.equal(calculateMasterCounts(toggledBack).active, 33);
+});
+
+test('Updating and deleting master records updates counts and contents accurately', () => {
+  const updated = updateMasterRecord(INITIAL_MASTER_RECORDS, 'itm-1', {
+    name: 'UPDATED TAPE',
+    subText: 'Size: 2 INCH X 50 MTR · ROLL',
+  });
+  const target = updated.find((r) => r.id === 'itm-1');
+  assert.equal(target?.name, 'UPDATED TAPE');
+  assert.equal(target?.subText, 'Size: 2 INCH X 50 MTR · ROLL');
+
+  const afterDelete = deleteMasterRecord(updated, 'itm-1');
+  assert.equal(afterDelete.length, 32);
+  assert.equal(afterDelete.find((r) => r.id === 'itm-1'), undefined);
+  assert.equal(calculateMasterCounts(afterDelete).items, 26);
 });

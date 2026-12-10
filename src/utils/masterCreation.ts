@@ -400,3 +400,38 @@ export function toggleRecordStatus(
     };
   });
 }
+
+export function updateMasterRecord(
+  records: MasterRecord[],
+  id: string,
+  updates: Partial<Pick<MasterRecord, 'code' | 'name' | 'subText' | 'type' | 'typeLabel' | 'status'>>
+): MasterRecord[] {
+  return records.map((record) => {
+    if (record.id !== id) return record;
+    const nextType = updates.type ?? record.type;
+    const nextTypeLabel =
+      updates.typeLabel ??
+      (updates.type && updates.type !== record.type
+        ? updates.type === 'Party'
+          ? 'Party · Vendor'
+          : updates.type
+        : record.typeLabel);
+    return {
+      ...record,
+      ...updates,
+      code: updates.code !== undefined ? updates.code.trim().toUpperCase() : record.code,
+      name: updates.name !== undefined ? updates.name.trim() : record.name,
+      subText: updates.subText !== undefined ? updates.subText.trim() || undefined : record.subText,
+      type: nextType,
+      typeLabel: nextTypeLabel,
+      lastUpdated: 'Today',
+    };
+  });
+}
+
+export function deleteMasterRecord(
+  records: MasterRecord[],
+  id: string
+): MasterRecord[] {
+  return records.filter((record) => record.id !== id);
+}

@@ -1,0 +1,1221 @@
+import { MasterRecord } from '../types/masterCreation';
+import { ItemRecord } from '../types/itemManagement';
+import { PartyRecord } from '../types/partyManagement';
+import { PurchaseOrder } from '../types/purchaseOrders';
+import { SaleOrder, SaleOrderLineItem } from '../types/saleOrders';
+import { PaymentTransaction } from '../types/payment';
+import {
+  TaskActivityLog,
+  TaskAttachment,
+  TaskComment,
+  TaskNotification,
+  TaskRecord,
+} from '../types/taskManagement';
+import { ERPUser } from '../types/erp';
+
+export type SupabaseTableName =
+  | 'ssa_master_records'
+  | 'ssa_items'
+  | 'ssa_parties'
+  | 'ssa_purchase_orders'
+  | 'ssa_grn_records'
+  | 'ssa_vendor_bills'
+  | 'ssa_erp_users'
+  | 'sale_orders'
+  | 'sale_order_items'
+  | 'ssa_payment_transactions'
+  | 'tasks'
+  | 'task_comments'
+  | 'task_attachments'
+  | 'task_activity_logs'
+  | 'task_notifications';
+
+export type ErpStoreKey =
+  | 'ssa_master_records'
+  | 'ssa_items_list'
+  | 'ssa_parties_list'
+  | 'ssa_purchase_orders'
+  | 'ssa_grn_records'
+  | 'ssa_vendor_bills'
+  | 'ssa_erp_users'
+  | 'ssa_sale_orders'
+  | 'ssa_payment_transactions'
+  | 'ssa_tasks'
+  | 'ssa_task_comments'
+  | 'ssa_task_attachments'
+  | 'ssa_task_activity_logs'
+  | 'ssa_task_notifications';
+
+export interface SupabaseMasterRow {
+  id: string;
+  code: string;
+  name: string;
+  sub_text: string | null;
+  type: string;
+  type_label: string;
+  last_updated: string;
+  status: string;
+  updated_at: string;
+}
+
+export interface SupabaseItemRow {
+  id: string;
+  code: string;
+  name: string;
+  size: string;
+  category: string;
+  uom: string;
+  last_updated: string;
+  status: string;
+  updated_at: string;
+}
+
+export interface SupabasePartyRow {
+  id: string;
+  code: string;
+  name: string;
+  party_type: string;
+  gst_number: string | null;
+  phone_number: string | null;
+  address: string | null;
+  last_updated: string;
+  status: string;
+  updated_at: string;
+}
+
+export interface SupabasePurchaseOrderRow {
+  id: string;
+  po_number: string;
+  vendor_name: string;
+  purchase_date: string;
+  items: unknown[];
+  subtotal: number;
+  total_gst: number;
+  grand_total: number;
+  status: string;
+  reconciled_grn_number: string | null;
+  generated_bill_number: string | null;
+  created_at: string;
+  last_updated: string;
+}
+
+export interface SupabaseGrnRow {
+  id: string;
+  rcv_number: string;
+  mode: string;
+  vendor_name: string;
+  receiving_date: string;
+  challan_no: string | null;
+  remarks: string | null;
+  linked_po_ids: string[];
+  linked_po_numbers: string[];
+  items: unknown[];
+  total_units_ordered: number;
+  total_units_received: number;
+  subtotal: number;
+  total_gst: number;
+  total_amount: number;
+  has_discrepancy: boolean;
+  status: string;
+  generated_bill_number: string | null;
+  created_at: string;
+}
+
+export interface SupabaseVendorBillRow {
+  id: string;
+  bill_number: string;
+  grn_id: string;
+  rcv_number: string;
+  vendor_name: string;
+  bill_date: string;
+  linked_po_numbers: string[];
+  subtotal: number;
+  total_gst: number;
+  grand_total: number;
+  items: unknown[];
+  status: string;
+  created_at: string;
+}
+
+export interface SupabaseErpUserRow {
+  id: string;
+  name: string;
+  user_id: string;
+  role: string;
+  status: string;
+  is_current_user: boolean;
+  permissions: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SupabaseSaleOrderRow {
+  id: string;
+  so_number: string;
+  order_date: string;
+  customer_id: string | null;
+  customer_name: string;
+  delivery_address: string;
+  order_type: string;
+  status: string;
+  subtotal: number;
+  total_gst: number;
+  grand_total: number;
+  affects_warehouse_stock: boolean;
+  linked_grn_id: string | null;
+  linked_grn_number: string | null;
+  linked_po_numbers: string[];
+  remarks: string | null;
+  created_at: string;
+  last_updated: string;
+}
+
+export interface SupabaseSaleOrderItemRow {
+  id: string;
+  sale_order_id: string;
+  item_id: string | null;
+  item_code: string;
+  item_name: string;
+  item_size: string;
+  uom: string;
+  qty: number;
+  rate: number;
+  gst_percent: number;
+  amount: number;
+  created_at: string;
+}
+
+export interface SupabasePaymentTransactionRow {
+  id: string;
+  doc_id: string;
+  doc_number: string;
+  entry_type: string;
+  party_name: string;
+  payment_date: string;
+  amount: number;
+  is_advance: boolean;
+  payment_mode: string;
+  reference_no: string | null;
+  remarks: string | null;
+  created_at: string;
+}
+
+export interface SupabaseTaskRow {
+  id: string;
+  title: string;
+  description: string;
+  start_date: string;
+  due_date: string;
+  priority: string;
+  status: string;
+  assigned_employee_id: string;
+  assigned_employee_name: string;
+  department: string;
+  created_by_id: string;
+  created_by_name: string;
+  sort_order: number;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SupabaseTaskCommentRow {
+  id: string;
+  task_id: string;
+  author_id: string;
+  author_name: string;
+  author_role: string;
+  body: string;
+  created_at: string;
+}
+
+export interface SupabaseTaskAttachmentRow {
+  id: string;
+  task_id: string;
+  file_name: string;
+  file_size: number;
+  mime_type: string;
+  data_url: string;
+  uploaded_by_id: string;
+  uploaded_by_name: string;
+  created_at: string;
+}
+
+export interface SupabaseTaskActivityLogRow {
+  id: string;
+  task_id: string;
+  actor_id: string;
+  actor_name: string;
+  action: string;
+  details: string;
+  created_at: string;
+}
+
+export interface SupabaseTaskNotificationRow {
+  id: string;
+  task_id: string;
+  recipient_user_id: string;
+  type: string;
+  title: string;
+  message: string;
+  dedupe_key: string;
+  is_read: boolean;
+  created_at: string;
+}
+
+export type MappedSupabaseRow =
+  | SupabaseMasterRow
+  | SupabaseItemRow
+  | SupabasePartyRow
+  | SupabasePurchaseOrderRow
+  | SupabaseGrnRow
+  | SupabaseVendorBillRow
+  | SupabaseErpUserRow
+  | SupabaseSaleOrderRow
+  | SupabaseSaleOrderItemRow
+  | SupabasePaymentTransactionRow
+  | SupabaseTaskRow
+  | SupabaseTaskCommentRow
+  | SupabaseTaskAttachmentRow
+  | SupabaseTaskActivityLogRow
+  | SupabaseTaskNotificationRow;
+
+export interface SchemaMappingDescriptor {
+  storeKey: ErpStoreKey;
+  label: string;
+  category:
+    | 'Masters'
+    | 'Inventory'
+    | 'Purchase Orders'
+    | 'GRNs'
+    | 'Sale Orders'
+    | 'Payments'
+    | 'Tasks'
+    | 'Billing'
+    | 'Users';
+  tableName: SupabaseTableName;
+  columns: readonly string[];
+  mapRecord?: (record: any, nowIso: string) => MappedSupabaseRow;
+  mapCollection?: (records: Record<string, any>[], nowIso: string) => MappedSupabaseRow[];
+  isChildTable?: boolean;
+}
+
+export interface StorageLike {
+  getItem(key: string): string | null;
+  key?(index: number): string | null;
+  readonly length?: number;
+}
+
+export interface DatasetMigrationPlan {
+  storeKey: ErpStoreKey;
+  label: string;
+  category: SchemaMappingDescriptor['category'];
+  tableName: SupabaseTableName;
+  columns: readonly string[];
+  rawRecords: unknown[];
+  mappedRows: MappedSupabaseRow[];
+  hasLocalKey: boolean;
+  isChildTable?: boolean;
+}
+
+export interface MigrationTableResult {
+  storeKey: ErpStoreKey;
+  label: string;
+  tableName: SupabaseTableName;
+  recordsFound: number;
+  recordsSynced: number;
+  storeSynced: boolean;
+  relationalSynced: boolean;
+  status: 'synced' | 'skipped' | 'partial' | 'error';
+  message: string;
+  durationMs: number;
+}
+
+export interface MigrationLogEntry {
+  id: string;
+  timestamp: string;
+  level: 'success' | 'info' | 'warning' | 'error';
+  title: string;
+  details: string;
+  recordsSynced: number;
+  tableResults?: MigrationTableResult[];
+}
+
+export interface MigrationRunSummary {
+  success: boolean;
+  totalRecordsFound: number;
+  totalRecordsSynced: number;
+  tablesSynced: number;
+  totalTables: number;
+  tableResults: MigrationTableResult[];
+  logEntry: MigrationLogEntry;
+  errorMessage?: string;
+}
+
+export interface SupabaseUpsertExecutor {
+  upsertStore: (storeKey: string, payload: unknown, updatedAt: string) => Promise<{ error: string | null }>;
+  upsertTable: (tableName: SupabaseTableName, rows: MappedSupabaseRow[]) => Promise<{ error: string | null }>;
+}
+
+/**
+ * Coerces a numeric value safely for PostgreSQL NUMERIC(12, 2) columns.
+ */
+export function toNumeric(value: unknown, fallback = 0): number {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return fallback;
+  return Number(num.toFixed(2));
+}
+
+/**
+ * Coerces date strings into valid ISO-8601 TIMESTAMPTZ strings for PostgreSQL.
+ */
+export function toIsoTimestamp(value: unknown, fallbackIso?: string): string {
+  const fallback = fallbackIso || new Date().toISOString();
+  if (typeof value !== 'string' || !value.trim()) return fallback;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return fallback;
+  return new Date(parsed).toISOString();
+}
+
+export function mapMasterRecordToRow(
+  record: Partial<MasterRecord> & Record<string, any>,
+  nowIso: string
+): SupabaseMasterRow {
+  return {
+    id: String(record.id || `master-${record.code || Math.random().toString(36).slice(2, 9)}`),
+    code: String(record.code || ''),
+    name: String(record.name || ''),
+    sub_text: record.subText != null && String(record.subText).trim() !== '' ? String(record.subText) : null,
+    type: String(record.type || 'Items'),
+    type_label: String(record.typeLabel || record.type || 'Item'),
+    last_updated: String(record.lastUpdated || 'Today'),
+    status: String(record.status || 'Active'),
+    updated_at: nowIso,
+  };
+}
+
+export function mapItemRecordToRow(
+  record: Partial<ItemRecord> & Record<string, any>,
+  nowIso: string
+): SupabaseItemRow {
+  return {
+    id: String(record.id || `item-${record.code || Math.random().toString(36).slice(2, 9)}`),
+    code: String(record.code || ''),
+    name: String(record.name || ''),
+    size: String(record.size || ''),
+    category: String(record.category || ''),
+    uom: String(record.uom || 'ROLL'),
+    last_updated: String(record.lastUpdated || 'Today'),
+    status: String(record.status || 'Active'),
+    updated_at: nowIso,
+  };
+}
+
+export function mapPartyRecordToRow(
+  record: Partial<PartyRecord> & Record<string, any>,
+  nowIso: string
+): SupabasePartyRow {
+  return {
+    id: String(record.id || `party-${record.code || Math.random().toString(36).slice(2, 9)}`),
+    code: String(record.code || ''),
+    name: String(record.name || ''),
+    party_type: String(record.partyType || 'Vendor'),
+    gst_number: record.gstNumber ? String(record.gstNumber) : null,
+    phone_number: record.phoneNumber ? String(record.phoneNumber) : null,
+    address: record.address ? String(record.address) : null,
+    last_updated: String(record.lastUpdated || 'Today'),
+    status: String(record.status || 'Active'),
+    updated_at: nowIso,
+  };
+}
+
+export function mapPurchaseOrderToRow(
+  record: Partial<PurchaseOrder> & Record<string, any>,
+  nowIso: string
+): SupabasePurchaseOrderRow {
+  return {
+    id: String(record.id || `po-${record.poNumber || Math.random().toString(36).slice(2, 9)}`),
+    po_number: String(record.poNumber || record.po_number || ''),
+    vendor_name: String(record.vendorName || record.vendor_name || ''),
+    purchase_date: String(record.purchaseDate || record.purchase_date || ''),
+    items: Array.isArray(record.items) ? record.items : [],
+    subtotal: toNumeric(record.subtotal, 0),
+    total_gst: toNumeric(record.totalGst ?? record.total_gst, 0),
+    grand_total: toNumeric(record.grandTotal ?? record.grand_total, 0),
+    status: String(record.status || 'Pending Approval'),
+    reconciled_grn_number: record.reconciledGrnNumber ?? record.reconciled_grn_number ?? null,
+    generated_bill_number: record.generatedBillNumber ?? record.generated_bill_number ?? null,
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+    last_updated: String(record.lastUpdated || record.last_updated || 'Today'),
+  };
+}
+
+export function mapGrnRecordToRow(
+  record: Record<string, any>,
+  nowIso: string
+): SupabaseGrnRow {
+  const items = Array.isArray(record.items) ? record.items : [];
+  return {
+    id: String(record.id || `grn-${record.rcvNumber || Math.random().toString(36).slice(2, 9)}`),
+    rcv_number: String(record.rcvNumber || record.rcv_number || ''),
+    mode: String(record.mode || 'Warehouse'),
+    vendor_name: String(record.vendorName || record.vendor_name || ''),
+    receiving_date: String(record.receivingDate || record.receiving_date || ''),
+    challan_no: record.challanNo ?? record.challan_no ?? null,
+    remarks: record.remarks ?? null,
+    linked_po_ids: Array.isArray(record.linkedPoIds ?? record.linked_po_ids)
+      ? (record.linkedPoIds ?? record.linked_po_ids).map(String)
+      : [],
+    linked_po_numbers: Array.isArray(record.linkedPoNumbers ?? record.linked_po_numbers)
+      ? (record.linkedPoNumbers ?? record.linked_po_numbers).map(String)
+      : [],
+    items,
+    total_units_ordered: toNumeric(record.totalUnitsOrdered ?? record.total_units_ordered, 0),
+    total_units_received: toNumeric(record.totalUnitsReceived ?? record.total_units_received, 0),
+    subtotal: toNumeric(record.subtotal, 0),
+    total_gst: toNumeric(record.totalGst ?? record.total_gst, 0),
+    total_amount: toNumeric(record.totalAmount ?? record.total_amount, 0),
+    has_discrepancy: Boolean(record.hasDiscrepancy ?? record.has_discrepancy ?? false),
+    status: String(record.status || 'Pending Approval'),
+    generated_bill_number: record.generatedBillNumber ?? record.generated_bill_number ?? null,
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+export function mapVendorBillToRow(
+  record: Record<string, any>,
+  nowIso: string
+): SupabaseVendorBillRow {
+  return {
+    id: String(record.id || `bill-${record.billNumber || Math.random().toString(36).slice(2, 9)}`),
+    bill_number: String(record.billNumber || record.bill_number || ''),
+    grn_id: String(record.grnId || record.grn_id || ''),
+    rcv_number: String(record.rcvNumber || record.rcv_number || ''),
+    vendor_name: String(record.vendorName || record.vendor_name || ''),
+    bill_date: String(record.billDate || record.bill_date || ''),
+    linked_po_numbers: Array.isArray(record.linkedPoNumbers ?? record.linked_po_numbers)
+      ? (record.linkedPoNumbers ?? record.linked_po_numbers).map(String)
+      : [],
+    subtotal: toNumeric(record.subtotal, 0),
+    total_gst: toNumeric(record.totalGst ?? record.total_gst, 0),
+    grand_total: toNumeric(record.grandTotal ?? record.grand_total, 0),
+    items: Array.isArray(record.items) ? record.items : [],
+    status: String(record.status || 'Generated'),
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+export function mapErpUserToRow(
+  record: Partial<ERPUser> & Record<string, any>,
+  nowIso: string
+): SupabaseErpUserRow {
+  return {
+    id: String(record.id || `user-${record.userId || Math.random().toString(36).slice(2, 9)}`),
+    name: String(record.name || ''),
+    user_id: String(record.userId || record.user_id || ''),
+    role: String(record.role || 'Staff'),
+    status: String(record.status || 'Active'),
+    is_current_user: Boolean(record.isCurrentUser ?? record.is_current_user ?? false),
+    permissions:
+      record.permissions && typeof record.permissions === 'object'
+        ? (record.permissions as Record<string, unknown>)
+        : {},
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+    updated_at: nowIso,
+  };
+}
+
+export function mapSaleOrderToRow(
+  record: Partial<SaleOrder> & Record<string, any>,
+  nowIso: string
+): SupabaseSaleOrderRow {
+  const orderType = String(record.orderType || record.order_type || 'Direct');
+  return {
+    id: String(record.id || `so-${record.soNumber || Math.random().toString(36).slice(2, 9)}`),
+    so_number: String(record.soNumber || record.so_number || ''),
+    order_date: String(record.orderDate || record.order_date || ''),
+    customer_id: record.customerId ?? record.customer_id ?? null,
+    customer_name: String(record.customerName || record.customer_name || ''),
+    delivery_address: String(record.deliveryAddress ?? record.delivery_address ?? ''),
+    order_type: orderType,
+    status: String(record.status || 'Pending Dispatch'),
+    subtotal: toNumeric(record.subtotal, 0),
+    total_gst: toNumeric(record.totalGst ?? record.total_gst, 0),
+    grand_total: toNumeric(record.grandTotal ?? record.grand_total, 0),
+    affects_warehouse_stock: Boolean(
+      record.affectsWarehouseStock ??
+        record.affects_warehouse_stock ??
+        orderType === 'Direct'
+    ),
+    linked_grn_id: record.linkedGrnId ?? record.linked_grn_id ?? null,
+    linked_grn_number: record.linkedGrnNumber ?? record.linked_grn_number ?? null,
+    linked_po_numbers: Array.isArray(record.linkedPoNumbers ?? record.linked_po_numbers)
+      ? (record.linkedPoNumbers ?? record.linked_po_numbers).map(String)
+      : [],
+    remarks: record.remarks != null && String(record.remarks).trim() !== '' ? String(record.remarks) : null,
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+    last_updated: String(record.lastUpdated || record.last_updated || 'Today'),
+  };
+}
+
+export function mapSaleOrderItemsToRows(
+  orders: Array<Partial<SaleOrder> & Record<string, any>>,
+  nowIso: string
+): SupabaseSaleOrderItemRow[] {
+  const rows: SupabaseSaleOrderItemRow[] = [];
+  for (const order of orders) {
+    const saleOrderId = String(order.id || '');
+    if (!saleOrderId) continue;
+    const createdAt = toIsoTimestamp(order.createdAt ?? order.created_at, nowIso);
+    const items: Array<Partial<SaleOrderLineItem> & Record<string, any>> = Array.isArray(order.items)
+      ? order.items
+      : [];
+    items.forEach((item, idx) => {
+      rows.push({
+        id: String(item.id || `${saleOrderId}-item-${idx + 1}`),
+        sale_order_id: saleOrderId,
+        item_id: item.itemId ?? item.item_id ?? null,
+        item_code: String(item.itemCode || item.item_code || ''),
+        item_name: String(item.itemName || item.item_name || ''),
+        item_size: String(item.itemSize ?? item.item_size ?? ''),
+        uom: String(item.uom || 'ROLL'),
+        qty: toNumeric(item.qty, 0),
+        rate: toNumeric(item.rate, 0),
+        gst_percent: toNumeric(item.gstPercent ?? item.gst_percent, 0),
+        amount: toNumeric(item.amount, 0),
+        created_at: createdAt,
+      });
+    });
+  }
+  return rows;
+}
+
+export function mapPaymentTransactionToRow(
+  record: Partial<PaymentTransaction> & Record<string, any>,
+  nowIso: string
+): SupabasePaymentTransactionRow {
+  return {
+    id: String(record.id || `pay-tx-${Math.random().toString(36).slice(2, 9)}`),
+    doc_id: String(record.docId || record.doc_id || ''),
+    doc_number: String(record.docNumber || record.doc_number || ''),
+    entry_type: String(record.entryType || record.entry_type || 'Vendor'),
+    party_name: String(record.partyName || record.party_name || ''),
+    payment_date: String(record.paymentDate || record.payment_date || ''),
+    amount: toNumeric(record.amount, 0),
+    is_advance: Boolean(record.isAdvance ?? record.is_advance ?? false),
+    payment_mode: String(record.paymentMode || record.payment_mode || 'UPI'),
+    reference_no:
+      record.referenceNo != null && String(record.referenceNo).trim() !== ''
+        ? String(record.referenceNo)
+        : record.reference_no ?? null,
+    remarks:
+      record.remarks != null && String(record.remarks).trim() !== ''
+        ? String(record.remarks)
+        : null,
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+export function mapTaskToRow(
+  record: Partial<TaskRecord> & Record<string, any>,
+  nowIso: string
+): SupabaseTaskRow {
+  return {
+    id: String(record.id || `task-${Math.random().toString(36).slice(2, 9)}`),
+    title: String(record.title || ''),
+    description: String(record.description || ''),
+    start_date: String(record.startDate || record.start_date || ''),
+    due_date: String(record.dueDate || record.due_date || ''),
+    priority: String(record.priority || 'Medium'),
+    status: String(record.status || 'Pending'),
+    assigned_employee_id: String(record.assignedEmployeeId || record.assigned_employee_id || ''),
+    assigned_employee_name: String(record.assignedEmployeeName || record.assigned_employee_name || ''),
+    department: String(record.department || 'Operations'),
+    created_by_id: String(record.createdById || record.created_by_id || ''),
+    created_by_name: String(record.createdByName || record.created_by_name || ''),
+    sort_order: Math.round(toNumeric(record.sortOrder ?? record.sort_order, 0)),
+    completed_at:
+      record.completedAt || record.completed_at
+        ? toIsoTimestamp(record.completedAt ?? record.completed_at, nowIso)
+        : null,
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+    updated_at: toIsoTimestamp(record.updatedAt ?? record.updated_at, nowIso),
+  };
+}
+
+export function mapTaskCommentToRow(
+  record: Partial<TaskComment> & Record<string, any>,
+  nowIso: string
+): SupabaseTaskCommentRow {
+  return {
+    id: String(record.id || `tcmt-${Math.random().toString(36).slice(2, 9)}`),
+    task_id: String(record.taskId || record.task_id || ''),
+    author_id: String(record.authorId || record.author_id || ''),
+    author_name: String(record.authorName || record.author_name || ''),
+    author_role: String(record.authorRole || record.author_role || 'Staff'),
+    body: String(record.body || ''),
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+export function mapTaskAttachmentToRow(
+  record: Partial<TaskAttachment> & Record<string, any>,
+  nowIso: string
+): SupabaseTaskAttachmentRow {
+  return {
+    id: String(record.id || `tatt-${Math.random().toString(36).slice(2, 9)}`),
+    task_id: String(record.taskId || record.task_id || ''),
+    file_name: String(record.fileName || record.file_name || ''),
+    file_size: Math.max(0, Math.round(toNumeric(record.fileSize ?? record.file_size, 0))),
+    mime_type: String(record.mimeType || record.mime_type || 'application/octet-stream'),
+    data_url: String(record.dataUrl || record.data_url || ''),
+    uploaded_by_id: String(record.uploadedById || record.uploaded_by_id || ''),
+    uploaded_by_name: String(record.uploadedByName || record.uploaded_by_name || ''),
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+export function mapTaskActivityLogToRow(
+  record: Partial<TaskActivityLog> & Record<string, any>,
+  nowIso: string
+): SupabaseTaskActivityLogRow {
+  return {
+    id: String(record.id || `tlog-${Math.random().toString(36).slice(2, 9)}`),
+    task_id: String(record.taskId || record.task_id || ''),
+    actor_id: String(record.actorId || record.actor_id || ''),
+    actor_name: String(record.actorName || record.actor_name || ''),
+    action: String(record.action || ''),
+    details: String(record.details || ''),
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+export function mapTaskNotificationToRow(
+  record: Partial<TaskNotification> & Record<string, any>,
+  nowIso: string
+): SupabaseTaskNotificationRow {
+  return {
+    id: String(record.id || `tnotif-${Math.random().toString(36).slice(2, 9)}`),
+    task_id: String(record.taskId || record.task_id || ''),
+    recipient_user_id: String(record.recipientUserId || record.recipient_user_id || ''),
+    type: String(record.type || 'task_assigned'),
+    title: String(record.title || ''),
+    message: String(record.message || ''),
+    dedupe_key: String(record.dedupeKey || record.dedupe_key || record.id || ''),
+    is_read: Boolean(record.isRead ?? record.is_read ?? false),
+    created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+/**
+ * Authoritative schema mapping matching `supabase_schema.sql` exact column names.
+ */
+export const SUPABASE_SCHEMA_MAPPINGS: readonly SchemaMappingDescriptor[] = [
+  {
+    storeKey: 'ssa_master_records',
+    label: 'Master Directory',
+    category: 'Masters',
+    tableName: 'ssa_master_records',
+    columns: ['id', 'code', 'name', 'sub_text', 'type', 'type_label', 'last_updated', 'status', 'updated_at'],
+    mapRecord: mapMasterRecordToRow,
+  },
+  {
+    storeKey: 'ssa_items_list',
+    label: 'Inventory / Items',
+    category: 'Inventory',
+    tableName: 'ssa_items',
+    columns: ['id', 'code', 'name', 'size', 'category', 'uom', 'last_updated', 'status', 'updated_at'],
+    mapRecord: mapItemRecordToRow,
+  },
+  {
+    storeKey: 'ssa_parties_list',
+    label: 'Parties & Vendors',
+    category: 'Masters',
+    tableName: 'ssa_parties',
+    columns: ['id', 'code', 'name', 'party_type', 'gst_number', 'phone_number', 'address', 'last_updated', 'status', 'updated_at'],
+    mapRecord: mapPartyRecordToRow,
+  },
+  {
+    storeKey: 'ssa_purchase_orders',
+    label: 'Purchase Orders',
+    category: 'Purchase Orders',
+    tableName: 'ssa_purchase_orders',
+    columns: [
+      'id',
+      'po_number',
+      'vendor_name',
+      'purchase_date',
+      'items',
+      'subtotal',
+      'total_gst',
+      'grand_total',
+      'status',
+      'reconciled_grn_number',
+      'generated_bill_number',
+      'created_at',
+      'last_updated',
+    ],
+    mapRecord: mapPurchaseOrderToRow,
+  },
+  {
+    storeKey: 'ssa_grn_records',
+    label: 'Purchase Receiving (GRNs)',
+    category: 'GRNs',
+    tableName: 'ssa_grn_records',
+    columns: [
+      'id',
+      'rcv_number',
+      'mode',
+      'vendor_name',
+      'receiving_date',
+      'challan_no',
+      'remarks',
+      'linked_po_ids',
+      'linked_po_numbers',
+      'items',
+      'total_units_ordered',
+      'total_units_received',
+      'subtotal',
+      'total_gst',
+      'total_amount',
+      'has_discrepancy',
+      'status',
+      'generated_bill_number',
+      'created_at',
+    ],
+    mapRecord: mapGrnRecordToRow,
+  },
+  {
+    storeKey: 'ssa_vendor_bills',
+    label: 'Vendor Bills',
+    category: 'Billing',
+    tableName: 'ssa_vendor_bills',
+    columns: [
+      'id',
+      'bill_number',
+      'grn_id',
+      'rcv_number',
+      'vendor_name',
+      'bill_date',
+      'linked_po_numbers',
+      'subtotal',
+      'total_gst',
+      'grand_total',
+      'items',
+      'status',
+      'created_at',
+    ],
+    mapRecord: mapVendorBillToRow,
+  },
+  {
+    storeKey: 'ssa_erp_users',
+    label: 'ERP Users',
+    category: 'Users',
+    tableName: 'ssa_erp_users',
+    columns: ['id', 'name', 'user_id', 'role', 'status', 'is_current_user', 'permissions', 'created_at', 'updated_at'],
+    mapRecord: mapErpUserToRow,
+  },
+  {
+    storeKey: 'ssa_sale_orders',
+    label: 'Sale Orders',
+    category: 'Sale Orders',
+    tableName: 'sale_orders',
+    columns: [
+      'id',
+      'so_number',
+      'order_date',
+      'customer_id',
+      'customer_name',
+      'delivery_address',
+      'order_type',
+      'status',
+      'subtotal',
+      'total_gst',
+      'grand_total',
+      'affects_warehouse_stock',
+      'linked_grn_id',
+      'linked_grn_number',
+      'linked_po_numbers',
+      'remarks',
+      'created_at',
+      'last_updated',
+    ],
+    mapRecord: mapSaleOrderToRow,
+  },
+  {
+    storeKey: 'ssa_sale_orders',
+    label: 'Sale Order Line Items',
+    category: 'Sale Orders',
+    tableName: 'sale_order_items',
+    columns: [
+      'id',
+      'sale_order_id',
+      'item_id',
+      'item_code',
+      'item_name',
+      'item_size',
+      'uom',
+      'qty',
+      'rate',
+      'gst_percent',
+      'amount',
+      'created_at',
+    ],
+    mapCollection: mapSaleOrderItemsToRows,
+    isChildTable: true,
+  },
+  {
+    storeKey: 'ssa_payment_transactions',
+    label: 'Payment Transactions',
+    category: 'Payments',
+    tableName: 'ssa_payment_transactions',
+    columns: [
+      'id',
+      'doc_id',
+      'doc_number',
+      'entry_type',
+      'party_name',
+      'payment_date',
+      'amount',
+      'is_advance',
+      'payment_mode',
+      'reference_no',
+      'remarks',
+      'created_at',
+    ],
+    mapRecord: mapPaymentTransactionToRow,
+  },
+  {
+    storeKey: 'ssa_tasks',
+    label: 'Tasks',
+    category: 'Tasks',
+    tableName: 'tasks',
+    columns: [
+      'id',
+      'title',
+      'description',
+      'start_date',
+      'due_date',
+      'priority',
+      'status',
+      'assigned_employee_id',
+      'assigned_employee_name',
+      'department',
+      'created_by_id',
+      'created_by_name',
+      'sort_order',
+      'completed_at',
+      'created_at',
+      'updated_at',
+    ],
+    mapRecord: mapTaskToRow,
+  },
+  {
+    storeKey: 'ssa_task_comments',
+    label: 'Task Comments',
+    category: 'Tasks',
+    tableName: 'task_comments',
+    columns: ['id', 'task_id', 'author_id', 'author_name', 'author_role', 'body', 'created_at'],
+    mapRecord: mapTaskCommentToRow,
+  },
+  {
+    storeKey: 'ssa_task_attachments',
+    label: 'Task Attachments',
+    category: 'Tasks',
+    tableName: 'task_attachments',
+    columns: [
+      'id',
+      'task_id',
+      'file_name',
+      'file_size',
+      'mime_type',
+      'data_url',
+      'uploaded_by_id',
+      'uploaded_by_name',
+      'created_at',
+    ],
+    mapRecord: mapTaskAttachmentToRow,
+  },
+  {
+    storeKey: 'ssa_task_activity_logs',
+    label: 'Task Activity Logs',
+    category: 'Tasks',
+    tableName: 'task_activity_logs',
+    columns: ['id', 'task_id', 'actor_id', 'actor_name', 'action', 'details', 'created_at'],
+    mapRecord: mapTaskActivityLogToRow,
+  },
+  {
+    storeKey: 'ssa_task_notifications',
+    label: 'Task Notifications',
+    category: 'Tasks',
+    tableName: 'task_notifications',
+    columns: [
+      'id',
+      'task_id',
+      'recipient_user_id',
+      'type',
+      'title',
+      'message',
+      'dedupe_key',
+      'is_read',
+      'created_at',
+    ],
+    mapRecord: mapTaskNotificationToRow,
+  },
+] as const;
+
+export function getSchemaMappingByStoreKey(storeKey: string): SchemaMappingDescriptor | undefined {
+  return SUPABASE_SCHEMA_MAPPINGS.find((m) => m.storeKey === storeKey && !m.isChildTable);
+}
+
+export function getSchemaMappingsByStoreKey(storeKey: string): SchemaMappingDescriptor[] {
+  return SUPABASE_SCHEMA_MAPPINGS.filter((m) => m.storeKey === storeKey);
+}
+
+function mapDescriptorRows(
+  descriptor: SchemaMappingDescriptor,
+  records: Record<string, any>[],
+  nowIso: string
+): MappedSupabaseRow[] {
+  if (descriptor.mapCollection) {
+    return descriptor.mapCollection(records, nowIso);
+  }
+  if (descriptor.mapRecord) {
+    return records.map((item) => descriptor.mapRecord!(item, nowIso));
+  }
+  return [];
+}
+
+/**
+ * Maps a raw array payload for a given store key into exact snake_case relational rows
+ * (primary table only; use `mapPayloadsForStoreKey` for parent + child tables like `sale_orders` + `sale_order_items`).
+ */
+export function mapPayloadForStoreKey(
+  storeKey: string,
+  payload: unknown,
+  nowIso = new Date().toISOString()
+): { tableName: SupabaseTableName; rows: MappedSupabaseRow[] } | null {
+  const descriptor = getSchemaMappingByStoreKey(storeKey);
+  if (!descriptor || !Array.isArray(payload)) return null;
+  const objects = payload.filter(
+    (item): item is Record<string, any> => item !== null && typeof item === 'object'
+  );
+  return {
+    tableName: descriptor.tableName,
+    rows: mapDescriptorRows(descriptor, objects, nowIso),
+  };
+}
+
+/**
+ * Maps a raw array payload for a given store key into all relational tables (parent first, then child tables).
+ */
+export function mapPayloadsForStoreKey(
+  storeKey: string,
+  payload: unknown,
+  nowIso = new Date().toISOString()
+): Array<{ tableName: SupabaseTableName; rows: MappedSupabaseRow[] }> {
+  const descriptors = getSchemaMappingsByStoreKey(storeKey);
+  if (descriptors.length === 0 || !Array.isArray(payload)) return [];
+  const objects = payload.filter(
+    (item): item is Record<string, any> => item !== null && typeof item === 'object'
+  );
+  return descriptors.map((descriptor) => ({
+    tableName: descriptor.tableName,
+    rows: mapDescriptorRows(descriptor, objects, nowIso),
+  }));
+}
+
+/**
+ * Iterates through all ERP localStorage keys and prepares the complete relational migration plan.
+ */
+export function collectLocalStorageMigrationPlan(
+  storage: StorageLike | null | undefined,
+  nowIso = new Date().toISOString()
+): DatasetMigrationPlan[] {
+  return SUPABASE_SCHEMA_MAPPINGS.map((descriptor) => {
+    let rawValue: string | null = null;
+    try {
+      rawValue = storage ? storage.getItem(descriptor.storeKey) : null;
+    } catch {
+      rawValue = null;
+    }
+
+    let rawRecords: unknown[] = [];
+    if (rawValue) {
+      try {
+        const parsed = JSON.parse(rawValue);
+        if (Array.isArray(parsed)) {
+          rawRecords = parsed;
+        }
+      } catch {
+        rawRecords = [];
+      }
+    }
+
+    const objects = rawRecords.filter(
+      (item): item is Record<string, any> => item !== null && typeof item === 'object'
+    );
+    const mappedRows = mapDescriptorRows(descriptor, objects, nowIso);
+
+    return {
+      storeKey: descriptor.storeKey,
+      label: descriptor.label,
+      category: descriptor.category,
+      tableName: descriptor.tableName,
+      columns: descriptor.columns,
+      rawRecords,
+      mappedRows,
+      hasLocalKey: rawValue !== null,
+      isChildTable: descriptor.isChildTable,
+    };
+  });
+}
+
+/**
+ * Executes a migration plan against an upsert executor, upserting both `ssa_erp_store`
+ * and each relational table in `supabase_schema.sql`, returning detailed per-table results & log entry.
+ */
+export async function executeMigrationPlan(
+  plan: DatasetMigrationPlan[],
+  executor: SupabaseUpsertExecutor,
+  nowIso = new Date().toISOString()
+): Promise<MigrationRunSummary> {
+  const tableResults: MigrationTableResult[] = [];
+  let totalRecordsFound = 0;
+  let totalRecordsSynced = 0;
+  let tablesSynced = 0;
+
+  for (const dataset of plan) {
+    const start = Date.now();
+    const count = dataset.mappedRows.length;
+    totalRecordsFound += count;
+
+    // 1. Upsert into ssa_erp_store snapshot table (once per storeKey; child tables share parent's storeKey)
+    let storeRes: { error: string | null } = { error: null };
+    if (!dataset.isChildTable) {
+      storeRes = await executor.upsertStore(dataset.storeKey, dataset.rawRecords, nowIso);
+    }
+    const storeSynced = !storeRes.error;
+
+    // 2. Upsert mapped rows into the exact relational table
+    let relationalSynced = true;
+    let relationalError: string | null = null;
+    if (count > 0) {
+      const relRes = await executor.upsertTable(dataset.tableName, dataset.mappedRows);
+      relationalSynced = !relRes.error;
+      relationalError = relRes.error;
+    }
+
+    const durationMs = Math.max(1, Date.now() - start);
+
+    if (storeSynced && relationalSynced) {
+      totalRecordsSynced += count;
+      tablesSynced += 1;
+      tableResults.push({
+        storeKey: dataset.storeKey,
+        label: dataset.label,
+        tableName: dataset.tableName,
+        recordsFound: count,
+        recordsSynced: count,
+        storeSynced: true,
+        relationalSynced: true,
+        status: count === 0 ? 'skipped' : 'synced',
+        message:
+          count === 0
+            ? `Store key verified (0 local records to upsert into ${dataset.tableName}).`
+            : `Upserted ${count} ${count === 1 ? 'record' : 'records'} into ${dataset.tableName} & ssa_erp_store.`,
+        durationMs,
+      });
+    } else if (storeSynced && !relationalSynced) {
+      // Store succeeded, relational table missing or errored
+      totalRecordsSynced += count;
+      tableResults.push({
+        storeKey: dataset.storeKey,
+        label: dataset.label,
+        tableName: dataset.tableName,
+        recordsFound: count,
+        recordsSynced: count,
+        storeSynced: true,
+        relationalSynced: false,
+        status: 'partial',
+        message: `Synced ${count} records to ssa_erp_store, but ${dataset.tableName} upsert failed: ${relationalError}`,
+        durationMs,
+      });
+    } else {
+      const combinedError = [storeRes.error, relationalError].filter(Boolean).join(' | ');
+      tableResults.push({
+        storeKey: dataset.storeKey,
+        label: dataset.label,
+        tableName: dataset.tableName,
+        recordsFound: count,
+        recordsSynced: 0,
+        storeSynced: false,
+        relationalSynced: false,
+        status: 'error',
+        message: `Failed to sync ${dataset.tableName}: ${combinedError || 'Unknown error'}`,
+        durationMs,
+      });
+    }
+  }
+
+  const hasErrors = tableResults.some((r) => r.status === 'error');
+  const hasPartial = tableResults.some((r) => r.status === 'partial');
+  const success = !hasErrors;
+
+  const missingSchemaErrors = tableResults.filter(
+    (r) =>
+      (r.status === 'error' || r.status === 'partial') &&
+      /schema cache|does not exist|42P01|404/i.test(r.message)
+  );
+
+  const level: MigrationLogEntry['level'] = hasErrors
+    ? 'error'
+    : hasPartial
+    ? 'warning'
+    : 'success';
+
+  const title =
+    hasErrors && missingSchemaErrors.length > 0
+      ? 'Supabase schema tables not found — run supabase_schema.sql first'
+      : hasErrors
+      ? 'Migration completed with errors'
+      : hasPartial
+      ? `Synced ${totalRecordsSynced} records (some relational tables need SQL setup)`
+      : `Synced ${totalRecordsSynced} ${totalRecordsSynced === 1 ? 'record' : 'records'} to Supabase`;
+
+  const details = tableResults
+    .map((r) => `${r.tableName}: ${r.recordsSynced}/${r.recordsFound} (${r.status})`)
+    .join(' · ');
+
+  const logEntry: MigrationLogEntry = {
+    id: `mig-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: nowIso,
+    level,
+    title,
+    details,
+    recordsSynced: totalRecordsSynced,
+    tableResults,
+  };
+
+  let errorMessage: string | undefined;
+  if (hasErrors) {
+    if (missingSchemaErrors.length > 0) {
+      errorMessage =
+        'Supabase tables are not created yet. Copy and run supabase_schema.sql in your Supabase SQL Editor, then click Sync Local Data to Supabase.';
+    } else {
+      const firstError = tableResults.find((r) => r.status === 'error');
+      errorMessage = firstError?.message || 'One or more tables failed to sync.';
+    }
+  }
+
+  return {
+    success,
+    totalRecordsFound,
+    totalRecordsSynced,
+    tablesSynced,
+    totalTables: plan.length,
+    tableResults,
+    logEntry,
+    errorMessage,
+  };
+}

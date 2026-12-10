@@ -352,3 +352,7 @@ export function updateItem(
     };
   });
 }
+
+export function deleteItem(items: ItemRecord[], id: string): ItemRecord[] {
+  return items.filter((item) => item.id !== id);
+}

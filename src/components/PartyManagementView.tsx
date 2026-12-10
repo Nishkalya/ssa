@@ -5,10 +5,8 @@ import {
   Search,
   X,
   Pencil,
-  Users,
-  Truck,
-  ArrowLeftRight,
-  Check,
+  Trash2,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   PartyRecord,
@@ -19,6 +17,8 @@ import {
   calculatePartyCounts,
   filterParties,
   createParty,
+  updateParty,
+  deleteParty,
 } from '../utils/partyManagement';
 import { PartyCreationForm } from './PartyCreationForm';
 
@@ -27,6 +27,7 @@ interface PartyManagementViewProps {
   onBackToDashboard: () => void;
   onToggleStatus: (id: string) => void;
   onUpdateParties: (newParties: PartyRecord[]) => void;
+  onNotify?: (message: string) => void;
 }
 
 export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
@@ -34,20 +35,19 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
   onBackToDashboard,
   onToggleStatus,
   onUpdateParties,
+  onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<PartyFilterTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Creation Wizard Mode
   const [isCreatingParty, setIsCreatingParty] = useState(false);
-  const [selectedPartyType, setSelectedPartyType] = useState<PartyType | null>(null);
-  const [newPartyName, setNewPartyName] = useState('');
-  const [newPartyCode, setNewPartyCode] = useState('');
 
-  // Edit State
+  // Edit & Delete State
   const [editingParty, setEditingParty] = useState<PartyRecord | null>(null);
   const [editName, setEditName] = useState('');
   const [editType, setEditType] = useState<PartyType>('Customer');
+  const [deletingParty, setDeletingParty] = useState<PartyRecord | null>(null);
 
   // Counts
   const counts = useMemo(() => calculatePartyCounts(parties), [parties]);
@@ -60,28 +60,6 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
 
   const handleStartCreate = () => {
     setIsCreatingParty(true);
-    setSelectedPartyType(null);
-    setNewPartyName('');
-    setNewPartyCode(`VND-${String(parties.length + 1).padStart(3, '0')}`);
-  };
-
-  const handleSelectType = (type: PartyType) => {
-    setSelectedPartyType(type);
-  };
-
-  const handleCompleteCreate = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPartyName.trim() || !selectedPartyType) return;
-
-    const updated = createParty(parties, {
-      code: newPartyCode.trim(),
-      name: newPartyName.trim(),
-      partyType: selectedPartyType,
-    });
-
-    onUpdateParties(updated);
-    setIsCreatingParty(false);
-    setSelectedPartyType(null);
   };
 
   const handleOpenEdit = (p: PartyRecord) => {
@@ -94,13 +72,21 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
     e.preventDefault();
     if (!editingParty || !editName.trim()) return;
 
-    const updated = parties.map((p) =>
-      p.id === editingParty.id
-        ? { ...p, name: editName.trim(), partyType: editType, lastUpdated: 'Today' }
-        : p
-    );
+    const updated = updateParty(parties, editingParty.id, {
+      name: editName.trim(),
+      partyType: editType,
+    });
     onUpdateParties(updated);
+    onNotify?.(`Updated party ${editingParty.code} (${editName.trim()}).`);
     setEditingParty(null);
+  };
+
+  const handleConfirmDelete = () => {
+    if (!deletingParty) return;
+    const updated = deleteParty(parties, deletingParty.id);
+    onUpdateParties(updated);
+    onNotify?.(`Deleted party ${deletingParty.code} (${deletingParty.name}).`);
+    setDeletingParty(null);
   };
 
   // If in Create Party Wizard Step 1 (Matching Image 1 and prompt)
@@ -269,7 +255,7 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
                 <th className="py-2.5 px-5 w-32">Party Type</th>
                 <th className="py-2.5 px-5 w-32">Last updated</th>
                 <th className="py-2.5 px-5 w-44">Status (Click to Toggle)</th>
-                <th className="py-2.5 px-5 w-24 text-right">Actions</th>
+                <th className="py-2.5 px-5 w-44 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -328,13 +314,26 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
 
                     {/* Actions */}
                     <td className="py-3 px-5 text-right whitespace-nowrap">
-                      <button
-                        onClick={() => handleOpenEdit(party)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                      >
-                        <Pencil className="w-3.5 h-3.5 text-slate-600" />
-                        <span>Edit</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(party)}
+                          aria-label={`Edit ${party.code} ${party.name}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeletingParty(party)}
+                          aria-label={`Delete ${party.code} ${party.name}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -342,6 +341,12 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
             </tbody>
           </table>
         </div>
+
+        {filteredParties.length === 0 && (
+          <div className="py-12 text-center text-xs text-slate-400">
+            No party records found matching current filters.
+          </div>
+        )}
 
         {/* Table Footer */}
         <div className="px-5 py-3 border-t border-[#e2e8f0] bg-white flex items-center justify-between text-xs text-slate-500">
@@ -429,6 +434,63 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Party Confirmation Modal */}
+      {deletingParty && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-party-title"
+        >
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-rose-50/50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-rose-100 text-rose-600 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <h3 id="delete-party-title" className="text-sm font-bold text-slate-900">
+                  Delete Party
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDeletingParty(null)}
+                aria-label="Close delete party modal"
+                className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-white/80 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-xs text-slate-600 leading-relaxed">
+                Are you sure you want to delete{' '}
+                <span className="font-bold text-slate-900">{deletingParty.name}</span>{' '}
+                (<span className="font-mono font-semibold text-slate-800">{deletingParty.code}</span>)?
+                This action cannot be undone.
+              </p>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setDeletingParty(null)}
+                  className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmDelete}
+                  className="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
+                >
+                  Confirm Delete
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}

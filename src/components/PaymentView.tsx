@@ -1,0 +1,1061 @@
+import React, { useState, useMemo, useRef, useEffect } from 'react';
+import {
+  RefreshCw,
+  Download,
+  Plus,
+  ChevronDown,
+  Search,
+  X,
+  Wallet,
+  ReceiptText,
+  ArrowLeftRight,
+  ArrowUpRight,
+  ArrowDownLeft,
+  AlertTriangle,
+  Eye,
+  Filter,
+  Calendar,
+} from 'lucide-react';
+import {
+  LedgerEntryType,
+  PaymentLedgerRow,
+  PaymentTabMode,
+  PaymentTransaction,
+  RecordPaymentFormInput,
+  StatusFilterChip,
+  TypeFilterChip,
+} from '../types/payment';
+import {
+  VendorBillSource,
+  buildPaymentLedgerRows,
+  calculatePaymentSummaries,
+  filterPaymentLedgerRows,
+  generatePaymentLedgerCsv,
+  formatSignedINR,
+} from '../utils/paymentLedger';
+import { SaleOrder } from '../types/saleOrders';
+import { PartyRecord } from '../types/partyManagement';
+import { formatINR } from '../utils/purchaseOrders';
+import {
+  RecordPaymentModal,
+  PaymentVoucherDetailsModal,
+} from './PaymentModals';
+
+interface PaymentViewProps {
+  vendorBills: VendorBillSource[];
+  saleOrders: SaleOrder[];
+  partyList: PartyRecord[];
+  transactions: PaymentTransaction[];
+  mastersError?: string | null;
+  onRecordTransaction: (
+    input: RecordPaymentFormInput,
+    targetRow: PaymentLedgerRow
+  ) => void;
+  onRefreshData: () => Promise<void>;
+  onNotify: (type: 'success' | 'warning' | 'info', message: string) => void;
+}
+
+const TYPE_CHIPS: readonly TypeFilterChip[] = ['All Type', 'Vendor', 'Sale Order'];
+const STATUS_CHIPS: readonly StatusFilterChip[] = ['All', 'Unpaid', 'Partial Paid', 'Paid'];
+
+export const PaymentView: React.FC<PaymentViewProps> = ({
+  vendorBills,
+  saleOrders,
+  partyList,
+  transactions,
+  mastersError,
+  onRecordTransaction,
+  onRefreshData,
+  onNotify,
+}) => {
+  const [activeTab, setActiveTab] = useState<PaymentTabMode>('vendor');
+  const [typeFilter, setTypeFilter] = useState<TypeFilterChip>('All Type');
+  const [statusFilter, setStatusFilter] = useState<StatusFilterChip>('All');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [partyFilter, setPartyFilter] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Action Bar & Modal States
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [showSplitMenu, setShowSplitMenu] = useState(false);
+  const splitMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const [recordModalOpen, setRecordModalOpen] = useState(false);
+  const [recordModalType, setRecordModalType] = useState<LedgerEntryType>('Vendor');
+  const [recordModalRow, setRecordModalRow] = useState<PaymentLedgerRow | null>(null);
+  const [detailsRow, setDetailsRow] = useState<PaymentLedgerRow | null>(null);
+
+  // Close split dropdown when clicking outside
+  useEffect(() => {
+    if (!showSplitMenu) return;
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (splitMenuRef.current && !splitMenuRef.current.contains(event.target as Node)) {
+        setShowSplitMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, [showSplitMenu]);
+
+  // Unified live Payment Ledger
+  const allLedgerRows = useMemo(
+    () => buildPaymentLedgerRows(vendorBills, saleOrders, transactions, true),
+    [vendorBills, saleOrders, transactions]
+  );
+
+  const summaries = useMemo(
+    () => calculatePaymentSummaries(allLedgerRows),
+    [allLedgerRows]
+  );
+
+  // Effective type filter respects the active tab when switching
+  const effectiveTypeFilter: TypeFilterChip =
+    activeTab === 'both' ? typeFilter : 'All Type';
+
+  const filteredRows = useMemo(
+    () =>
+      filterPaymentLedgerRows(allLedgerRows, {
+        activeTab,
+        typeFilter: effectiveTypeFilter,
+        statusFilter,
+        fromDate,
+        toDate,
+        partyFilter,
+        searchQuery,
+      }),
+    [
+      allLedgerRows,
+      activeTab,
+      effectiveTypeFilter,
+      statusFilter,
+      fromDate,
+      toDate,
+      partyFilter,
+      searchQuery,
+    ]
+  );
+
+  // Party summary metrics when user clicks a party name in the table
+  const selectedPartySummary = useMemo(() => {
+    if (!partyFilter) return null;
+    const partyRows = allLedgerRows.filter(
+      (r) => r.partyName.toLowerCase() === partyFilter.toLowerCase()
+    );
+    const totalBilled = partyRows.reduce((s, r) => s + r.totalAmount, 0);
+    const totalSettled = partyRows.reduce((s, r) => s + r.paidAmount, 0);
+    const totalDue = partyRows.reduce((s, r) => s + r.balanceDue, 0);
+    return {
+      count: partyRows.length,
+      totalBilled,
+      totalSettled,
+      totalDue,
+    };
+  }, [allLedgerRows, partyFilter]);
+
+  const handleSwitchTab = (nextTab: PaymentTabMode) => {
+    setActiveTab(nextTab);
+    setShowSplitMenu(false);
+    if (nextTab !== 'both') {
+      setTypeFilter('All Type');
+    }
+  };
+
+  const handleRefreshClick = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await onRefreshData();
+      onNotify('info', 'Payment ledger and master party directory refreshed.');
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  const handleExportCsv = () => {
+    const csv = generatePaymentLedgerCsv(filteredRows, activeTab === 'both');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const tabSlug =
+      activeTab === 'vendor'
+        ? 'vendor-payments'
+        : activeTab === 'sales'
+        ? 'sales-receipts'
+        : 'unified-cashflow';
+    link.href = url;
+    link.setAttribute('download', `shobhit-sales-${tabSlug}-${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    onNotify(
+      'success',
+      `Exported ${filteredRows.length} filtered ledger ${
+        filteredRows.length === 1 ? 'entry' : 'entries'
+      } to CSV.`
+    );
+  };
+
+  const openRecordModal = (entryType: LedgerEntryType, row: PaymentLedgerRow | null = null) => {
+    setRecordModalType(entryType);
+    setRecordModalRow(row);
+    setRecordModalOpen(true);
+    setShowSplitMenu(false);
+  };
+
+  const hasActiveFilters =
+    statusFilter !== 'All' ||
+    (activeTab === 'both' && typeFilter !== 'All Type') ||
+    Boolean(fromDate) ||
+    Boolean(toDate) ||
+    Boolean(partyFilter) ||
+    Boolean(searchQuery.trim());
+
+  const clearAllFilters = () => {
+    setTypeFilter('All Type');
+    setStatusFilter('All');
+    setFromDate('');
+    setToDate('');
+    setPartyFilter('');
+    setSearchQuery('');
+  };
+
+  const isMastersUnavailable = Boolean(mastersError) || partyList.length === 0;
+
+  return (
+    <div className="space-y-5 pb-6">
+      {/* 1. HEADER & DYNAMIC PRIMARY ACTION */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight leading-tight">
+            Payment
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Accounts Payable, Accounts Receivable &amp; Unified Cashflow Settlement Ledger
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Refresh Button */}
+          <button
+            type="button"
+            onClick={() => void handleRefreshClick()}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-60 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </button>
+
+          {/* Export CSV Button */}
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+
+          {/* Dynamic Primary CTA Button */}
+          {activeTab === 'vendor' ? (
+            <button
+              type="button"
+              onClick={() => openRecordModal('Vendor', null)}
+              className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Record Vendor Payment</span>
+            </button>
+          ) : activeTab === 'sales' ? (
+            <button
+              type="button"
+              onClick={() => openRecordModal('Sale Order', null)}
+              className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Record Sales Receipt</span>
+            </button>
+          ) : (
+            <div className="relative" ref={splitMenuRef}>
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={showSplitMenu}
+                onClick={() => setShowSplitMenu((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Record Transaction</span>
+                <ChevronDown className="w-3.5 h-3.5 ml-0.5" />
+              </button>
+
+              {showSplitMenu && (
+                <div
+                  role="menu"
+                  aria-label="Record Transaction Options"
+                  className="absolute right-0 mt-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1.5"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openRecordModal('Vendor', null)}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <ArrowUpRight className="w-4 h-4 text-[#0D5C46] shrink-0" />
+                    <div>
+                      <div>Record Vendor Payment</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        Outgoing payable settlement
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openRecordModal('Sale Order', null)}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <ArrowDownLeft className="w-4 h-4 text-[#166534] shrink-0" />
+                    <div>
+                      <div>Record Sales Receipt</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        Incoming customer collection
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Graceful Masters Fallback Notice (Never blocks Payment tabs or ledger) */}
+      {isMastersUnavailable && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {mastersError ||
+                'Master party directory is currently empty. Using active ledger parties as fallback without interrupting payment operations.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleRefreshClick()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-amber-300 text-amber-900 font-semibold hover:bg-amber-100/70 cursor-pointer shrink-0"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>Retry Masters</span>
+          </button>
+        </div>
+      )}
+
+      {/* 2. TOP 3 INTERACTIVE TAB CARDS (MODE SWITCHER) */}
+      <div
+        role="tablist"
+        aria-label="Payment ledger mode switcher"
+        className="grid grid-cols-1 md:grid-cols-3 gap-3.5"
+      >
+        {/* Tab Card 1: Vendor Payment */}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'vendor'}
+          onClick={() => handleSwitchTab('vendor')}
+          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+            activeTab === 'vendor'
+              ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
+              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                  activeTab === 'vendor'
+                    ? 'bg-[#0D5C46] text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <Wallet className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 leading-tight">
+                  1. Vendor Payment
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  Accounts Payable · Outgoing vendor bill settlements
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold shrink-0 border ${
+                activeTab === 'vendor'
+                  ? 'bg-emerald-100/90 text-[#0D5C46] border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {summaries.vendor.totalDocs} docs
+            </span>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs font-mono">
+            <span className="text-[#166534] font-semibold">
+              Paid {formatINR(summaries.vendor.totalPaid)}
+            </span>
+            <span className="text-slate-300">/</span>
+            <span className="text-amber-700 font-semibold">
+              Due {formatINR(summaries.vendor.balanceDue)}
+            </span>
+          </div>
+        </button>
+
+        {/* Tab Card 2: Sales Invoice Payment */}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'sales'}
+          onClick={() => handleSwitchTab('sales')}
+          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+            activeTab === 'sales'
+              ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
+              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                  activeTab === 'sales'
+                    ? 'bg-[#0D5C46] text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <ReceiptText className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 leading-tight">
+                  2. Sales Invoice Payment
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  Accounts Receivable · Customer SO invoice collections
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold shrink-0 border ${
+                activeTab === 'sales'
+                  ? 'bg-emerald-100/90 text-[#0D5C46] border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {summaries.sales.totalDocs} docs
+            </span>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs font-mono">
+            <span className="text-[#166534] font-semibold">
+              Received {formatINR(summaries.sales.totalReceived)}
+            </span>
+            <span className="text-slate-300">/</span>
+            <span className="text-amber-700 font-semibold">
+              Due {formatINR(summaries.sales.balanceReceivable)}
+            </span>
+          </div>
+        </button>
+
+        {/* Tab Card 3: Both Mix Data */}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'both'}
+          onClick={() => handleSwitchTab('both')}
+          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+            activeTab === 'both'
+              ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
+              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                  activeTab === 'both'
+                    ? 'bg-[#0D5C46] text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <ArrowLeftRight className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-slate-900 leading-tight">
+                  3. Both Mix Data
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                  Unified Payable &amp; Receivable cashflow ledger
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold shrink-0 border ${
+                activeTab === 'both'
+                  ? 'bg-emerald-100/90 text-[#0D5C46] border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {summaries.both.totalEntries} total
+            </span>
+          </div>
+          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs font-mono">
+            <span className="text-slate-500 font-sans font-medium">Net Cashflow</span>
+            <span
+              className={`font-bold ${
+                summaries.both.netCashflow >= 0 ? 'text-[#166534]' : 'text-rose-700'
+              }`}
+            >
+              {formatSignedINR(summaries.both.netCashflow)}
+            </span>
+          </div>
+        </button>
+      </div>
+
+      {/* 3. DYNAMIC 4-CARD KPI STRIP (UPDATES PER ACTIVE TAB) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {activeTab === 'vendor' ? (
+          <>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Vendor Vouchers
+              </div>
+              <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                {summaries.vendor.totalDocs}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {summaries.vendor.pendingCount} pending · {summaries.vendor.paidCount} paid
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Payable Bill
+              </div>
+              <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+                {formatINR(summaries.vendor.totalBilled)}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Total billed amount from vendors
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Paid to Vendor
+              </div>
+              <div className="text-2xl font-bold font-mono text-[#166534] mt-1 tabular-nums">
+                {formatINR(summaries.vendor.totalPaid)}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Confirmed outgoing settlements
+              </div>
+            </div>
+
+            <div className="bg-white border border-amber-200/90 rounded-xl p-4 shadow-2xs bg-amber-50/25">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">
+                Balance Payable (Vendor Due)
+              </div>
+              <div className="text-2xl font-bold font-mono text-amber-700 mt-1 tabular-nums">
+                {formatINR(summaries.vendor.balanceDue)}
+              </div>
+              <div className="text-xs text-amber-700/80 mt-1">
+                Pending vendor dues
+              </div>
+            </div>
+          </>
+        ) : activeTab === 'sales' ? (
+          <>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Sales Invoices / Orders
+              </div>
+              <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                {summaries.sales.totalDocs}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {summaries.sales.pendingCount} pending · {summaries.sales.collectedCount} collected
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Sales Invoiced
+              </div>
+              <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+                {formatINR(summaries.sales.totalInvoiced)}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Total customer sales billed
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Received
+              </div>
+              <div className="text-2xl font-bold font-mono text-[#166534] mt-1 tabular-nums">
+                {formatINR(summaries.sales.totalReceived)}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                Confirmed customer collections
+              </div>
+            </div>
+
+            <div className="bg-white border border-amber-200/90 rounded-xl p-4 shadow-2xs bg-amber-50/25">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">
+                Balance Receivable
+              </div>
+              <div className="text-2xl font-bold font-mono text-amber-700 mt-1 tabular-nums">
+                {formatINR(summaries.sales.balanceReceivable)}
+              </div>
+              <div className="text-xs text-amber-700/80 mt-1">
+                Pending customer collections
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Ledger Entries
+              </div>
+              <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                {summaries.both.totalEntries}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {summaries.vendor.totalDocs} vendor · {summaries.sales.totalDocs} sale orders
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Receivable (Sales)
+              </div>
+              <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+                {formatINR(summaries.both.totalReceivableInvoiced)}
+              </div>
+              <div className="text-xs text-[#166534] font-mono font-semibold mt-1">
+                Received: {formatINR(summaries.both.totalReceived)}
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total Payable (Vendor)
+              </div>
+              <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+                {formatINR(summaries.both.totalPayableBilled)}
+              </div>
+              <div className="text-xs text-amber-700 font-mono font-semibold mt-1">
+                Paid: {formatINR(summaries.both.totalPaid)}
+              </div>
+            </div>
+
+            <div
+              className={`border rounded-xl p-4 shadow-2xs ${
+                summaries.both.netCashflow >= 0
+                  ? 'bg-emerald-50/60 border-emerald-200'
+                  : 'bg-rose-50/60 border-rose-200'
+              }`}
+            >
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Net Cashflow
+              </div>
+              <div
+                className={`text-2xl font-bold font-mono mt-1 tabular-nums ${
+                  summaries.both.netCashflow >= 0 ? 'text-[#0D5C46]' : 'text-rose-700'
+                }`}
+              >
+                {formatSignedINR(summaries.both.netCashflow)}
+              </div>
+              <div className="text-xs text-slate-600 mt-1">
+                Total Received − Total Paid
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* 4. FILTER & SEARCH TOOLBAR */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Type Chips (in Both Mix Data) & Status Chips */}
+          <div className="flex flex-wrap items-center gap-2">
+            {activeTab === 'both' && (
+              <div
+                className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200"
+                role="group"
+                aria-label="Ledger entry type filter"
+              >
+                {TYPE_CHIPS.map((chip) => {
+                  const active = typeFilter === chip;
+                  return (
+                    <button
+                      key={chip}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setTypeFilter(chip)}
+                      className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#0D5C46] text-white font-semibold shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900 font-medium'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200"
+              role="group"
+              aria-label="Payment status filter"
+            >
+              {STATUS_CHIPS.map((chip) => {
+                const active = statusFilter === chip;
+                return (
+                  <button
+                    key={chip}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStatusFilter(chip)}
+                    className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#0D5C46] text-white font-semibold shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    {chip}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: Date Range Pickers + Search Box */}
+          <div className="flex flex-wrap items-center gap-2.5 flex-1 md:flex-initial justify-end">
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="payment-from-date"
+                className="text-[11px] font-semibold text-slate-500 whitespace-nowrap flex items-center gap-1"
+              >
+                <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                <span>From</span>
+              </label>
+              <input
+                id="payment-from-date"
+                type="date"
+                aria-label="From Date"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0D5C46]"
+              />
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <label
+                htmlFor="payment-to-date"
+                className="text-[11px] font-semibold text-slate-500 whitespace-nowrap"
+              >
+                To
+              </label>
+              <input
+                id="payment-to-date"
+                type="date"
+                aria-label="To Date"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0D5C46]"
+              />
+            </div>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                aria-label="Search payment ledger"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search doc, party, ref..."
+                className="w-full pl-9 pr-8 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#0D5C46] focus:border-[#0D5C46]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search query"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Active Party Ledger Filter Banner */}
+        {partyFilter && selectedPartySummary && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2 rounded-lg bg-emerald-50/70 border border-emerald-200 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-slate-800">
+              <Filter className="w-3.5 h-3.5 text-[#0D5C46]" />
+              <span>
+                Party Ledger: <strong className="text-slate-900">{partyFilter}</strong>
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono text-slate-600">
+                {selectedPartySummary.count} docs
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono text-[#166534] font-semibold">
+                Settled {formatINR(selectedPartySummary.totalSettled)}
+              </span>
+              <span className="text-slate-300">·</span>
+              <span className="font-mono text-amber-700 font-semibold">
+                Due {formatINR(selectedPartySummary.totalDue)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPartyFilter('')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D5C46] hover:underline cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Clear Party Filter</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 5. DYNAMIC LEDGER DATA TABLE */}
+      <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+        {filteredRows.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold text-[11px] leading-tight">
+                  <th className="py-2.5 pl-3 pr-2">Invoice / Voucher</th>
+                  {activeTab === 'both' && <th className="py-2.5 px-2">Type</th>}
+                  <th className="py-2.5 px-2 whitespace-nowrap">Date</th>
+                  <th className="py-2.5 px-2">Party (Vendor / Customer)</th>
+                  <th className="py-2.5 px-2">Source Ref (PO / SO / RCV)</th>
+                  <th className="py-2.5 px-2 text-right">GST</th>
+                  <th className="py-2.5 px-2 text-right">Total Amount</th>
+                  <th className="py-2.5 px-2 text-right">Paid / Received</th>
+                  <th className="py-2.5 px-2 text-right">Balance Due</th>
+                  <th className="py-2.5 px-2">Status</th>
+                  <th className="py-2.5 pl-2 pr-3 text-center">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredRows.map((row) => {
+                  const isVendor = row.entryType === 'Vendor';
+                  const isPaid = row.status === 'Paid';
+                  return (
+                    <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
+                      {/* Invoice / Voucher */}
+                      <td className="py-2.5 pl-3 pr-2 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setDetailsRow(row)}
+                          className="font-mono font-bold text-slate-900 hover:text-[#0D5C46] hover:underline cursor-pointer text-left"
+                        >
+                          {row.docNumber}
+                        </button>
+                        <div className="text-[10px] text-slate-400 mt-0.5">{row.subLabel}</div>
+                      </td>
+
+                      {/* Type (Both Mix Data tab only) */}
+                      {activeTab === 'both' && (
+                        <td className="py-2.5 px-2 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                              isVendor
+                                ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : 'bg-emerald-50 text-[#0D5C46] border-emerald-200'
+                            }`}
+                          >
+                            {row.entryType}
+                          </span>
+                        </td>
+                      )}
+
+                      {/* Date */}
+                      <td className="py-2.5 px-2 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                        {row.date}
+                      </td>
+
+                      {/* Party (Clickable to filter) */}
+                      <td className="py-2.5 px-2 max-w-[165px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPartyFilter((prev) =>
+                              prev === row.partyName ? '' : row.partyName
+                            )
+                          }
+                          title={`Filter ledger by ${row.partyName}`}
+                          className="font-semibold text-slate-900 hover:text-[#0D5C46] hover:underline text-left cursor-pointer leading-snug"
+                        >
+                          {row.partyName}
+                        </button>
+                      </td>
+
+                      {/* Source Ref */}
+                      <td className="py-2.5 px-2 font-mono text-[11px] text-slate-600">
+                        {row.sourceRef}
+                      </td>
+
+                      {/* GST */}
+                      <td className="py-2.5 px-2 text-right whitespace-nowrap">
+                        <div className="font-mono text-[11px] text-slate-700">
+                          {formatINR(row.gstAmount)}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-400">
+                          {row.gstPercent}%
+                        </div>
+                      </td>
+
+                      {/* Total Amount */}
+                      <td className="py-2.5 px-2 text-right font-mono text-[11px] font-bold text-slate-900 whitespace-nowrap">
+                        {formatINR(row.totalAmount)}
+                      </td>
+
+                      {/* Paid / Received */}
+                      <td className="py-2.5 px-2 text-right font-mono text-[11px] font-semibold text-[#166534] whitespace-nowrap">
+                        {formatINR(row.paidAmount)}
+                      </td>
+
+                      {/* Balance Due */}
+                      <td
+                        className={`py-2.5 px-2 text-right font-mono text-[11px] font-bold whitespace-nowrap ${
+                          row.balanceDue > 0 ? 'text-amber-700' : 'text-slate-400'
+                        }`}
+                      >
+                        {formatINR(row.balanceDue)}
+                      </td>
+
+                      {/* Status */}
+                      <td className="py-2.5 px-2 whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                            row.status === 'Paid'
+                              ? 'bg-emerald-50 text-[#166534] border-emerald-200'
+                              : row.status === 'Partial Paid'
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : 'bg-amber-50 text-amber-800 border-amber-200'
+                          }`}
+                        >
+                          {row.status}
+                        </span>
+                      </td>
+
+                      {/* Action */}
+                      <td className="py-2.5 pl-2 pr-3 text-center whitespace-nowrap">
+                        {isPaid ? (
+                          <button
+                            type="button"
+                            onClick={() => setDetailsRow(row)}
+                            aria-label={`View Details for ${row.docNumber}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>View Details</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openRecordModal(row.entryType, row)}
+                            aria-label={`${
+                              isVendor ? 'Record Payment' : 'Record Receipt'
+                            } for ${row.docNumber}`}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#0D5C46] hover:bg-[#094635] text-white cursor-pointer shadow-2xs transition-colors"
+                          >
+                            <span>{isVendor ? 'Record Payment' : 'Record Receipt'}</span>
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="py-16 px-6 text-center text-xs text-slate-500 space-y-2">
+            <div className="font-semibold text-slate-700">
+              No payment ledger entries match your current filters.
+            </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D5C46] hover:underline cursor-pointer"
+              >
+                Reset all filters
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Table Footer */}
+        <div className="px-5 py-3 border-t border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <div>
+            Showing <span className="font-semibold text-slate-800">{filteredRows.length}</span> of{' '}
+            <span className="font-semibold text-slate-800">
+              {activeTab === 'vendor'
+                ? summaries.vendor.totalDocs
+                : activeTab === 'sales'
+                ? summaries.sales.totalDocs
+                : summaries.both.totalEntries}
+            </span>{' '}
+            ledger entries
+          </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="text-xs font-semibold text-[#0D5C46] hover:underline cursor-pointer"
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* RECORD PAYMENT / RECEIPT MODAL */}
+      <RecordPaymentModal
+        isOpen={recordModalOpen}
+        onClose={() => {
+          setRecordModalOpen(false);
+          setRecordModalRow(null);
+        }}
+        initialEntryType={recordModalType}
+        initialRow={recordModalRow}
+        allRows={allLedgerRows}
+        partyList={partyList}
+        onSubmit={onRecordTransaction}
+      />
+
+      {/* VIEW VOUCHER / TRANSACTION HISTORY MODAL */}
+      <PaymentVoucherDetailsModal
+        row={detailsRow}
+        onClose={() => setDetailsRow(null)}
+        onRecordMore={(row) => openRecordModal(row.entryType, row)}
+      />
+    </div>
+  );
+};

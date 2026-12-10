@@ -105,3 +105,57 @@ export function createConverter(
   };
   return [...converters, newConverter];
 }
+
+export function updateBaseUnit(
+  baseUnits: BaseUnit[],
+  id: string,
+  updates: Partial<Pick<BaseUnit, 'code' | 'name' | 'status'>>
+): BaseUnit[] {
+  return baseUnits.map((b) =>
+    b.id === id
+      ? {
+          ...b,
+          ...updates,
+          code: updates.code !== undefined ? updates.code.trim().toUpperCase() : b.code,
+          name: updates.name !== undefined ? updates.name.trim() : b.name,
+          lastUpdated: 'Today',
+        }
+      : b
+  );
+}
+
+export function deleteBaseUnit(baseUnits: BaseUnit[], id: string): BaseUnit[] {
+  return baseUnits.filter((b) => b.id !== id);
+}
+
+export function updateConverter(
+  converters: UnitConverter[],
+  id: string,
+  updates: {
+    code?: string;
+    name?: string;
+    baseUnit?: string;
+    converterUnit?: string;
+    ratio?: string;
+    status?: UomStatus;
+  }
+): UnitConverter[] {
+  return converters.map((c) =>
+    c.id === id
+      ? {
+          ...c,
+          ...updates,
+          code: updates.code !== undefined ? updates.code.trim().toUpperCase() : c.code,
+          name: updates.name !== undefined ? updates.name.trim() : c.name,
+          lastUpdated: 'Today',
+        }
+      : c
+  );
+}
+
+export function deleteConverter(
+  converters: UnitConverter[],
+  id: string
+): UnitConverter[] {
+  return converters.filter((c) => c.id !== id);
+}

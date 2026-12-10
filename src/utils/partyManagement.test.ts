@@ -6,6 +6,8 @@ import {
   filterParties,
   togglePartyStatus,
   createParty,
+  updateParty,
+  deleteParty,
   validatePartyForm,
 } from './partyManagement';
 
@@ -88,4 +90,18 @@ test('Create new party adds party to directory with full fields', () => {
   const counts = calculatePartyCounts(added);
   assert.equal(counts.total, 3);
   assert.equal(counts.vendor, 1);
+});
+
+test('Update and delete party modify the directory properly', () => {
+  const edited = updateParty(INITIAL_PARTIES, 'pty-1', {
+    name: 'Apex Boards Pvt Ltd',
+    partyType: 'Both',
+  });
+  const target = edited.find((p) => p.id === 'pty-1');
+  assert.equal(target?.name, 'Apex Boards Pvt Ltd');
+  assert.equal(target?.partyType, 'Both');
+
+  const remaining = deleteParty(edited, 'pty-1');
+  assert.equal(remaining.length, 1);
+  assert.equal(remaining.find((p) => p.id === 'pty-1'), undefined);
 });

@@ -69,6 +69,10 @@ export interface GRNRecord {
   rcvNumber: string;
   mode: 'Warehouse' | 'Direct Shipment';
   vendorName: string;
+  targetCustomerId?: string;
+  targetCustomerName?: string;
+  targetDeliveryAddress?: string;
+  linkedSoNumber?: string;
   receivingDate: string;
   challanNo: string;
   remarks: string;
@@ -93,6 +97,9 @@ interface PurchaseReceivingViewProps {
   onNavigateToPO: () => void;
   onNavigateToSO: () => void;
   onUpdateOrders: (orders: PurchaseOrder[]) => void;
+  onAutoLinkSaleOrder?: (grn: GRNRecord) => string | void;
+  onWarehouseStockReceived?: (grn: GRNRecord) => void;
+  onVendorBillGenerated?: (bill: VendorBillRecord) => void;
 }
 
 export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
@@ -102,6 +109,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   onNavigateToPO,
   onNavigateToSO,
   onUpdateOrders,
+  onAutoLinkSaleOrder,
+  onWarehouseStockReceived,
+  onVendorBillGenerated,
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'create'>('list');
 
@@ -202,6 +212,12 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   };
 
   // List view states
+  type ReceivingTab =
+    | 'Available POs'
+    | 'Pending Approvals'
+    | 'Total GRNs'
+    | 'Pending Send a Bill';
+  const [activeTab, setActiveTab] = useState<ReceivingTab>('Total GRNs');
   const [searchQuery, setSearchQuery] = useState('');
   const [viewingGrn, setViewingGrn] = useState<GRNRecord | null>(null);
   const [viewingBill, setViewingBill] = useState<VendorBillRecord | null>(null);
@@ -211,6 +227,8 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   const [receivingMode, setReceivingMode] = useState<'Warehouse' | 'Direct Shipment'>('Warehouse');
   const [rcvNumber, setRcvNumber] = useState('RCV-001');
   const [selectedVendor, setSelectedVendor] = useState('');
+  const [targetCustomerName, setTargetCustomerName] = useState('');
+  const [targetDeliveryAddress, setTargetDeliveryAddress] = useState('');
   const [receivingDate, setReceivingDate] = useState('12/09/2026');
   const [challanNo, setChallanNo] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -299,11 +317,34 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     [grnList]
   );
 
-  // Filtered GRN history
-  const filteredGrns = useMemo(() => {
+  // Filtered available POs for "Available POs to Receive" tab
+  const filteredAvailablePOs = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return grnList;
-    return grnList.filter(
+    if (!q) return availablePOs;
+    return availablePOs.filter(
+      (po) =>
+        po.poNumber.toLowerCase().includes(q) ||
+        po.vendorName.toLowerCase().includes(q) ||
+        po.items.some(
+          (i) =>
+            i.itemName.toLowerCase().includes(q) ||
+            i.itemCode.toLowerCase().includes(q)
+        )
+    );
+  }, [availablePOs, searchQuery]);
+
+  // Filtered GRN history (by active tab + search query)
+  const filteredGrns = useMemo(() => {
+    let list = grnList;
+    if (activeTab === 'Pending Approvals') {
+      list = list.filter((g) => g.status === 'Pending Approval');
+    } else if (activeTab === 'Pending Send a Bill') {
+      list = list.filter((g) => g.status === 'Pending Send a Bill');
+    }
+
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
       (g) =>
         g.rcvNumber.toLowerCase().includes(q) ||
         g.vendorName.toLowerCase().includes(q) ||
@@ -311,7 +352,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         (g.generatedBillNumber && g.generatedBillNumber.toLowerCase().includes(q)) ||
         g.linkedPoNumbers.some((po) => po.toLowerCase().includes(q))
     );
-  }, [grnList, searchQuery]);
+  }, [grnList, activeTab, searchQuery]);
 
   // Totals in Create GRN
   const createTotals = useMemo(() => computeGrnTotals(stackedItems), [stackedItems]);
@@ -321,12 +362,53 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     setRcvNumber(`RCV-${String(nextNum).padStart(3, '0')}`);
     setReceivingMode('Warehouse');
     setSelectedVendor('');
+    setTargetCustomerName('');
+    setTargetDeliveryAddress('');
     setReceivingDate('12/09/2026');
     setChallanNo('');
     setRemarks('');
     setSelectedPoIds([]);
     setStackedItems([]);
     setPoSearchQuery('');
+    setViewMode('create');
+  };
+
+  const handleOpenCreateReceivingForPO = (po: PurchaseOrder) => {
+    const nextNum = grnList.length + 1;
+    setRcvNumber(`RCV-${String(nextNum).padStart(3, '0')}`);
+    setReceivingMode('Warehouse');
+    setSelectedVendor(po.vendorName);
+    setTargetCustomerName('');
+    setTargetDeliveryAddress('');
+    setReceivingDate('12/09/2026');
+    setChallanNo('');
+    setRemarks('');
+    setSelectedPoIds([po.id]);
+    const newItems: GRNLineItem[] = po.items.map((item) => {
+      const ordQty = item.orderedQty ?? item.qty;
+      const recQty = item.receivingQty ?? item.qty;
+      const ordRate = item.orderedRate ?? item.rate;
+      const recRate = item.receivingRate ?? item.rate;
+      const gst = item.gstPercent || 0;
+      return {
+        id: `grn-item-${po.id}-${item.id}-${Date.now()}`,
+        poId: po.id,
+        poNumber: po.poNumber,
+        itemCode: item.itemCode,
+        itemName: item.itemName,
+        itemSize: item.itemSize,
+        uom: item.uom,
+        orderedQuantity: ordQty,
+        receivedQuantity: recQty,
+        orderedRate: ordRate,
+        receivedRate: recRate,
+        gstPercent: gst,
+        amount: calculateLineAmount(recRate, recQty, gst),
+      };
+    });
+    setStackedItems(newItems);
+    setPoSearchQuery('');
+    setShowPoDropdown(false);
     setViewMode('create');
   };
 
@@ -428,11 +510,19 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       new Set(stackedItems.map((i) => i.poNumber).filter((p) => p !== 'EXTRA'))
     );
 
+    const matchedCustomer = partyList.find((p) => p.name === targetCustomerName);
     const newGrn: GRNRecord = {
       id: `grn-${Date.now()}`,
       rcvNumber: rcvNumber.trim() || `RCV-${String(grnList.length + 1).padStart(3, '0')}`,
       mode: receivingMode,
       vendorName: selectedVendor.trim() || 'Apex Packaging & Boards',
+      targetCustomerId: receivingMode === 'Direct Shipment' ? matchedCustomer?.id : undefined,
+      targetCustomerName:
+        receivingMode === 'Direct Shipment' ? targetCustomerName.trim() || undefined : undefined,
+      targetDeliveryAddress:
+        receivingMode === 'Direct Shipment'
+          ? targetDeliveryAddress.trim() || matchedCustomer?.address || undefined
+          : undefined,
       receivingDate,
       challanNo: challanNo.trim(),
       remarks: remarks.trim(),
@@ -449,10 +539,21 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       createdAt: new Date().toISOString(),
     };
 
+    let linkedSoNumber: string | undefined;
+    if (receivingMode === 'Direct Shipment' && onAutoLinkSaleOrder) {
+      const generatedSo = onAutoLinkSaleOrder(newGrn);
+      if (generatedSo) {
+        linkedSoNumber = generatedSo;
+        newGrn.linkedSoNumber = generatedSo;
+      }
+    }
+
     saveGrnList([newGrn, ...grnList]);
     setViewMode('list');
     showToast(
-      `Goods Receipt ${newGrn.rcvNumber} recorded in Pending Approval. Click "Approve & Reconcile PO" to sync PO and generate final bill.`
+      receivingMode === 'Direct Shipment' && linkedSoNumber
+        ? `Direct Shipment GRN ${newGrn.rcvNumber} recorded & auto-linked Sale Order ${linkedSoNumber} created (Warehouse stock unchanged).`
+        : `Goods Receipt ${newGrn.rcvNumber} recorded in Pending Approval. Click "Approve & Reconcile PO" to sync PO and generate final bill.`
     );
   };
 
@@ -535,6 +636,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       createdAt: new Date().toISOString(),
     };
     saveVendorBills([newBill, ...vendorBills]);
+    if (onVendorBillGenerated) {
+      onVendorBillGenerated(newBill);
+    }
 
     // 3. Update GRN status to 'Pending Send a Bill' and link generated bill number
     const updatedGrn: GRNRecord = {
@@ -548,6 +652,19 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       status: 'Pending Send a Bill',
       generatedBillNumber: billNum,
     };
+
+    // 4. Sync Direct Shipment auto-linked Sale Order OR add Warehouse Stock for standard GRN
+    let linkedSoNumber = updatedGrn.linkedSoNumber;
+    if (updatedGrn.mode === 'Direct Shipment' && onAutoLinkSaleOrder) {
+      const syncedSo = onAutoLinkSaleOrder(updatedGrn);
+      if (syncedSo) {
+        linkedSoNumber = syncedSo;
+        updatedGrn.linkedSoNumber = syncedSo;
+      }
+    } else if (updatedGrn.mode === 'Warehouse' && onWarehouseStockReceived) {
+      onWarehouseStockReceived(updatedGrn);
+    }
+
     saveGrnList(grnList.map((g) => (g.id === updatedGrn.id ? updatedGrn : g)));
 
     if (viewingGrn && viewingGrn.id === updatedGrn.id) {
@@ -555,7 +672,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     }
 
     showToast(
-      `GRN ${targetGrn.rcvNumber} approved! Linked PO(s) reconciled & moved to Complete Receiving, and Final Vendor Bill ${billNum} (${formatINR(totals.totalAmount)}) generated.`
+      updatedGrn.mode === 'Direct Shipment' && linkedSoNumber
+        ? `GRN ${targetGrn.rcvNumber} approved! Auto-linked Sale Order ${linkedSoNumber} synced (no warehouse stock change) & Vendor Bill ${billNum} (${formatINR(totals.totalAmount)}) generated.`
+        : `GRN ${targetGrn.rcvNumber} approved! Linked PO(s) reconciled & moved to Complete Receiving, and Final Vendor Bill ${billNum} (${formatINR(totals.totalAmount)}) generated.`
     );
   };
 
@@ -778,6 +897,65 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               />
             </div>
           </div>
+
+          {/* Direct Shipment Target Customer / Delivery Address */}
+          {receivingMode === 'Direct Shipment' && (
+            <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3">
+              <div className="text-xs font-bold text-blue-950 flex items-center gap-2">
+                <Truck className="w-4 h-4 text-blue-600 shrink-0" />
+                <span>
+                  Direct Shipment Target Party (Auto-creates linked Sale Order without modifying Warehouse Stock)
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label
+                    htmlFor="grn-target-customer"
+                    className="block text-[11px] font-semibold text-blue-950 mb-1.5"
+                  >
+                    Target Customer / Recipient Party
+                  </label>
+                  <select
+                    id="grn-target-customer"
+                    value={targetCustomerName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setTargetCustomerName(val);
+                      const party = partyList.find((p) => p.name === val);
+                      if (party?.address) {
+                        setTargetDeliveryAddress(party.address);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2.5 text-xs bg-white border border-blue-200 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer"
+                  >
+                    <option value="">Select recipient customer...</option>
+                    {partyList.map((p) => (
+                      <option key={p.id} value={p.name}>
+                        {p.name} ({p.code} · {p.partyType})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="grn-target-address"
+                    className="block text-[11px] font-semibold text-blue-950 mb-1.5"
+                  >
+                    Direct Delivery Address
+                  </label>
+                  <input
+                    id="grn-target-address"
+                    type="text"
+                    value={targetDeliveryAddress}
+                    onChange={(e) => setTargetDeliveryAddress(e.target.value)}
+                    placeholder="Auto-filled from selected customer or enter site address..."
+                    className="w-full px-3.5 py-2.5 text-xs bg-white border border-blue-200 rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-600"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* 2. Search & Select Purchase Orders (PO) Card */}
@@ -1153,11 +1331,11 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           Purchase Receiving
         </h1>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
             onClick={() => showToast('Receiving records synchronized.')}
-            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
           >
             <RotateCw className="w-3.5 h-3.5 text-slate-600" />
             <span>Refresh</span>
@@ -1166,7 +1344,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           <button
             type="button"
             onClick={onNavigateToPO}
-            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
           >
             <FileText className="w-3.5 h-3.5 text-slate-600" />
             <span>View Purchase Orders (PO)</span>
@@ -1175,7 +1353,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           <button
             type="button"
             onClick={onNavigateToSO}
-            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
           >
             <FileText className="w-3.5 h-3.5 text-slate-600" />
             <span>View Sale Orders (SO)</span>
@@ -1184,7 +1362,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           <button
             type="button"
             onClick={handleOpenCreateReceiving}
-            className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Create Receiving</span>
@@ -1194,83 +1372,87 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
 
       <hr className="border-[#e2e8f0]" />
 
-      {/* 4 Summary Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-2xl">
-        {/* Card 1: Available POs to Receive */}
-        <div className="bg-white border border-[#e2e8f0] rounded-xl p-3.5 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-700 leading-snug">
-            Available POs to Receive
-          </div>
-          <div className="text-xl font-bold font-mono text-slate-900 mt-2">
-            {availablePOs.length}
-          </div>
-          <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-            Open for receiving
-          </div>
+      {/* Filter Tabs (Single Horizontal Slidebar Matching Purchase Orders Format) & Search Bar */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        {/* Horizontal Single-Line Scrollable Card-Shaped Tabs */}
+        <div
+          role="tablist"
+          aria-label="Purchase Receiving categories"
+          className="flex items-center gap-2 flex-nowrap overflow-x-auto scroll-smooth pb-1 md:pb-0 min-w-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'Available POs'}
+            onClick={() => setActiveTab('Available POs')}
+            className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+              activeTab === 'Available POs'
+                ? 'bg-[#115e38] text-white border border-[#115e38] font-semibold shadow-xs'
+                : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
+            }`}
+          >
+            Available POs to Receive ({availablePOs.length})
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'Pending Approvals'}
+            onClick={() => setActiveTab('Pending Approvals')}
+            className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+              activeTab === 'Pending Approvals'
+                ? 'bg-[#115e38] text-white border border-[#115e38] font-semibold shadow-xs'
+                : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
+            }`}
+          >
+            Pending Approvals ({pendingApprovalGrns})
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'Total GRNs'}
+            onClick={() => setActiveTab('Total GRNs')}
+            className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+              activeTab === 'Total GRNs'
+                ? 'bg-[#115e38] text-white border border-[#115e38] font-semibold shadow-xs'
+                : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
+            }`}
+          >
+            Total Goods Receipts (GRN) ({grnList.length})
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'Pending Send a Bill'}
+            onClick={() => setActiveTab('Pending Send a Bill')}
+            className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+              activeTab === 'Pending Send a Bill'
+                ? 'bg-[#115e38] text-white border border-[#115e38] font-semibold shadow-xs'
+                : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
+            }`}
+          >
+            Pending Send a Bill ({pendingBillGrns})
+          </button>
         </div>
 
-        {/* Card 2: Pending Approvals */}
-        <div className="bg-white border border-blue-200 rounded-xl p-3.5 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-700 leading-snug">
-            Pending Approvals
-          </div>
-          <div className="text-xl font-bold font-mono text-blue-600 mt-2">
-            {pendingApprovalGrns}
-          </div>
-          <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-            GRNs awaiting lock · 1 ...
-          </div>
-        </div>
-
-        {/* Card 3: Total Goods Receipts (GRN) */}
-        <div className="bg-white border border-[#e2e8f0] rounded-xl p-3.5 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-700 leading-snug">
-            Total Goods Receipts (GRN)
-          </div>
-          <div className="text-xl font-bold font-mono text-slate-900 mt-2">
-            {grnList.length}
-          </div>
-          <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-            Recorded receipts
-          </div>
-        </div>
-
-        {/* Card 4: Pending Send a Bill */}
-        <div className="bg-white border border-emerald-200 rounded-xl p-3.5 shadow-2xs">
-          <div className="text-[11px] font-semibold text-slate-700 leading-snug">
-            Pending Send a Bill
-          </div>
-          <div className="text-xl font-bold font-mono text-[#115e38] mt-2">
-            {pendingBillGrns}
-          </div>
-          <div className="text-[10px] text-slate-400 mt-0.5 truncate">
-            GRNs ready to bill
-          </div>
-        </div>
-      </div>
-
-      <hr className="border-[#e2e8f0]" />
-
-      {/* Receiving History Header & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <h2 className="text-xs font-bold text-slate-900">
-          Receiving History ({filteredGrns.length})
-        </h2>
-
-        <div className="relative w-full sm:w-72">
+        {/* Search input matching Purchase Orders */}
+        <div className="relative w-full md:w-80 shrink-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search by RCV no, PO no, bill no, vendor..."
-            className="w-full pl-9 pr-8 py-2 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+            className="w-full pl-9 pr-8 py-1.5 text-xs bg-white border border-[#e2e8f0] rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] transition-all"
           />
           {searchQuery && (
             <button
               type="button"
               onClick={() => setSearchQuery('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              aria-label="Clear search"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -1278,14 +1460,102 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         </div>
       </div>
 
-      {/* Receiving History Content Card */}
-      {filteredGrns.length === 0 ? (
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl py-16 px-4 text-center space-y-3 shadow-2xs">
+      {/* Tab Content Area */}
+      {activeTab === 'Available POs' ? (
+        filteredAvailablePOs.length === 0 ? (
+          <div className="bg-white border border-[#e2e8f0] rounded-xl py-16 px-4 text-center space-y-3 shadow-xs">
+            <div className="w-12 h-12 rounded-xl bg-slate-50 text-slate-400 mx-auto flex items-center justify-center">
+              <ClipboardCheck className="w-7 h-7 stroke-[1.5]" />
+            </div>
+            <h3 className="text-sm font-bold text-slate-900">
+              No Purchase Orders currently open for receiving
+            </h3>
+            <p className="text-xs text-slate-500 max-w-md mx-auto">
+              Create or approve a Purchase Order first, or record a direct Goods Receipt.
+            </p>
+            <div className="pt-1 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={onNavigateToPO}
+                className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-slate-600" />
+                <span>View Purchase Orders</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenCreateReceiving}
+                className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Receiving</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead>
+                  <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold text-[11px]">
+                    <th className="py-2.5 px-5 w-28">PO Number</th>
+                    <th className="py-2.5 px-5">Vendor / Supplier</th>
+                    <th className="py-2.5 px-5 w-28">Date</th>
+                    <th className="py-2.5 px-5 w-24">Items</th>
+                    <th className="py-2.5 px-5 w-32 text-right">Grand Total</th>
+                    <th className="py-2.5 px-5 w-44">Status</th>
+                    <th className="py-2.5 px-5 w-40 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredAvailablePOs.map((po) => (
+                    <tr key={po.id} className="hover:bg-slate-50/70 transition-colors">
+                      <td className="py-3 px-5 font-mono font-bold text-slate-900">
+                        {po.poNumber}
+                      </td>
+                      <td className="py-3 px-5 font-semibold text-slate-900">
+                        {po.vendorName}
+                      </td>
+                      <td className="py-3 px-5 text-slate-500">{po.purchaseDate}</td>
+                      <td className="py-3 px-5 text-slate-600">
+                        {po.items.length} {po.items.length === 1 ? 'item' : 'items'}
+                      </td>
+                      <td className="py-3 px-5 text-right font-mono font-bold text-slate-900">
+                        {formatINR(po.grandTotal)}
+                      </td>
+                      <td className="py-3 px-5">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border bg-amber-50 text-amber-800 border-amber-200">
+                          {po.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-5 text-center whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCreateReceivingForPO(po)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-xs"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          <span>Receive PO</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )
+      ) : filteredGrns.length === 0 ? (
+        <div className="bg-white border border-[#e2e8f0] rounded-xl py-16 px-4 text-center space-y-3 shadow-xs">
           <div className="w-12 h-12 rounded-xl bg-slate-50 text-slate-400 mx-auto flex items-center justify-center">
             <ClipboardCheck className="w-7 h-7 stroke-[1.5]" />
           </div>
           <h3 className="text-sm font-bold text-slate-900">
-            No Goods Receipts created yet
+            {activeTab === 'Pending Approvals'
+              ? 'No Goods Receipts pending approval'
+              : activeTab === 'Pending Send a Bill'
+              ? 'No Goods Receipts pending bill dispatch'
+              : 'No Goods Receipts created yet'}
           </h3>
           <div className="pt-1">
             <button
@@ -1299,7 +1569,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
+        <div className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>

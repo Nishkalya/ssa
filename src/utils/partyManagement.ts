@@ -154,3 +154,23 @@ export function createParty(
 
   return [party, ...parties];
 }
+
+export function updateParty(
+  parties: PartyRecord[],
+  id: string,
+  updates: Partial<Pick<PartyRecord, 'name' | 'partyType' | 'gstNumber' | 'phoneNumber' | 'address' | 'status'>>
+): PartyRecord[] {
+  return parties.map((p) => {
+    if (p.id !== id) return p;
+    return {
+      ...p,
+      ...updates,
+      name: updates.name !== undefined ? updates.name.trim() : p.name,
+      lastUpdated: 'Today',
+    };
+  });
+}
+
+export function deleteParty(parties: PartyRecord[], id: string): PartyRecord[] {
+  return parties.filter((p) => p.id !== id);
+}
