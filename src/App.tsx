@@ -35,6 +35,10 @@ import { PurchaseOrdersView } from './components/PurchaseOrdersView';
 import { PurchaseReceivingView } from './components/PurchaseReceivingView';
 import { PurchaseOrder } from './types/purchaseOrders';
 import { INITIAL_PURCHASE_ORDERS } from './utils/purchaseOrders';
+import {
+  fetchErpStoreFromSupabase,
+  syncErpStoreToSupabase,
+} from './lib/supabase';
 
 export default function App() {
   // Master Creation sub-view ('dashboard' | 'items' | 'party' | 'uom')
@@ -96,37 +100,42 @@ export default function App() {
     return INITIAL_PURCHASE_ORDERS;
   });
 
-  // Save master records, items, parties, and purchase orders to localStorage
+  // Hydrate records from Supabase if configured
   useEffect(() => {
-    try {
-      localStorage.setItem('ssa_master_records', JSON.stringify(masterRecords));
-    } catch {
-      // ignore
-    }
+    let active = true;
+    (async () => {
+      const [remoteMaster, remoteItems, remoteParties, remotePOs] = await Promise.all([
+        fetchErpStoreFromSupabase<MasterRecord[]>('ssa_master_records'),
+        fetchErpStoreFromSupabase<ItemRecord[]>('ssa_items_list'),
+        fetchErpStoreFromSupabase<PartyRecord[]>('ssa_parties_list'),
+        fetchErpStoreFromSupabase<PurchaseOrder[]>('ssa_purchase_orders'),
+      ]);
+      if (!active) return;
+      if (Array.isArray(remoteMaster) && remoteMaster.length > 0) setMasterRecords(remoteMaster);
+      if (Array.isArray(remoteItems) && remoteItems.length > 0) setItemsList(remoteItems);
+      if (Array.isArray(remoteParties) && remoteParties.length > 0) setPartyList(remoteParties);
+      if (Array.isArray(remotePOs)) setPurchaseOrders(remotePOs);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Save master records, items, parties, and purchase orders to Supabase and localStorage
+  useEffect(() => {
+    void syncErpStoreToSupabase('ssa_master_records', masterRecords);
   }, [masterRecords]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('ssa_items_list', JSON.stringify(itemsList));
-    } catch {
-      // ignore
-    }
+    void syncErpStoreToSupabase('ssa_items_list', itemsList);
   }, [itemsList]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('ssa_parties_list', JSON.stringify(partyList));
-    } catch {
-      // ignore
-    }
+    void syncErpStoreToSupabase('ssa_parties_list', partyList);
   }, [partyList]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('ssa_purchase_orders', JSON.stringify(purchaseOrders));
-    } catch {
-      // ignore
-    }
+    void syncErpStoreToSupabase('ssa_purchase_orders', purchaseOrders);
   }, [purchaseOrders]);
 
   const handleCreatePO = (newPO: PurchaseOrder) => {

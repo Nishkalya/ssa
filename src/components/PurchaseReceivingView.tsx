@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   RotateCw,
@@ -27,6 +27,10 @@ import {
   reconcilePurchaseOrdersWithGRN,
   formatINR,
 } from '../utils/purchaseOrders';
+import {
+  fetchErpStoreFromSupabase,
+  syncErpStoreToSupabase,
+} from '../lib/supabase';
 
 export interface GRNLineItem {
   id: string;
@@ -171,22 +175,30 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     return [];
   });
 
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [remoteGrns, remoteBills] = await Promise.all([
+        fetchErpStoreFromSupabase<GRNRecord[]>('ssa_grn_records'),
+        fetchErpStoreFromSupabase<VendorBillRecord[]>('ssa_vendor_bills'),
+      ]);
+      if (!active) return;
+      if (Array.isArray(remoteGrns) && remoteGrns.length > 0) setGrnList(remoteGrns);
+      if (Array.isArray(remoteBills) && remoteBills.length > 0) setVendorBills(remoteBills);
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const saveGrnList = (updated: GRNRecord[]) => {
     setGrnList(updated);
-    try {
-      localStorage.setItem('ssa_grn_records', JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
+    void syncErpStoreToSupabase('ssa_grn_records', updated);
   };
 
   const saveVendorBills = (updated: VendorBillRecord[]) => {
     setVendorBills(updated);
-    try {
-      localStorage.setItem('ssa_vendor_bills', JSON.stringify(updated));
-    } catch {
-      // ignore
-    }
+    void syncErpStoreToSupabase('ssa_vendor_bills', updated);
   };
 
   // List view states
