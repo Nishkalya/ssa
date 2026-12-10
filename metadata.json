@@ -1,0 +1,6 @@
+{
+  "name": "Shobhit Sales Agencies ERP",
+  "description": "Enterprise ERP user management, access control, and workspace modules for Shobhit Sales Agencies.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
