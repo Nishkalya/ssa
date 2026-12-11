@@ -57,6 +57,11 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
   const [subTab, setSubTab] = useState<'items' | 'customers' | 'suppliers' | 'settings'>(initialSubTab);
   const [search, setSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'item' | 'customer' | 'supplier';
+    id: string;
+    label: string;
+  } | null>(null);
   const sym = state.settings.currencySymbol || '₹';
 
   // Item form state
@@ -524,7 +529,13 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
                             {canDelete && (
                               <button
                                 type="button"
-                                onClick={() => onDeleteItem(item.id)}
+                                onClick={() =>
+                                  setPendingDelete({
+                                    kind: 'item',
+                                    id: item.id,
+                                    label: `${item.itemCode} (${item.itemName})`,
+                                  })
+                                }
                                 aria-label={`Delete private item ${item.itemCode}`}
                                 className="p-1.5 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
                               >
@@ -690,7 +701,13 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
                             {canDelete && (
                               <button
                                 type="button"
-                                onClick={() => onDeleteCustomer(c.id)}
+                                onClick={() =>
+                                  setPendingDelete({
+                                    kind: 'customer',
+                                    id: c.id,
+                                    label: c.customerName,
+                                  })
+                                }
                                 aria-label={`Delete private customer ${c.customerName}`}
                                 className="p-1.5 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
                               >
@@ -856,7 +873,13 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
                             {canDelete && (
                               <button
                                 type="button"
-                                onClick={() => onDeleteSupplier(s.id)}
+                                onClick={() =>
+                                  setPendingDelete({
+                                    kind: 'supplier',
+                                    id: s.id,
+                                    label: s.supplierName,
+                                  })
+                                }
                                 aria-label={`Delete private supplier ${s.supplierName}`}
                                 className="p-1.5 rounded-md border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
                               >
@@ -976,6 +999,49 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
             </button>
           )}
         </form>
+      )}
+
+      {/* Explicit Confirmation Modal before deleting any Private Master record */}
+      {pendingDelete && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl border border-slate-200 shadow-xl w-full max-w-sm p-5 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">Confirm Delete</h4>
+                <p className="text-xs text-slate-600 mt-1">
+                  Are you sure you want to permanently delete{' '}
+                  <span className="font-semibold text-slate-900">{pendingDelete.label}</span>? This
+                  action cannot be undone.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="px-3.5 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = pendingDelete;
+                  setPendingDelete(null);
+                  if (target.kind === 'item') onDeleteItem(target.id);
+                  else if (target.kind === 'customer') onDeleteCustomer(target.id);
+                  else onDeleteSupplier(target.id);
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                Confirm Delete
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

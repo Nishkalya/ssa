@@ -50,6 +50,7 @@ import {
   PrivateDbStatus,
   PrivateSyncResult,
   checkPrivateSupabaseTables,
+  deletePrivateRecordFromSupabase,
   fetchPrivateWorkspaceFromSupabase,
   loadPrivateWorkspaceLocal,
   savePrivateWorkspaceLocal,
@@ -168,10 +169,13 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
       if (dbStatus.state === 'connected') {
         void syncPrivateWorkspaceToSupabase(nextState).then((res) => {
           setLastSyncResult(res);
+          if (!res.success) {
+            onNotify('warning', `Private DB save failed: ${res.message}`);
+          }
         });
       }
     },
-    [dbStatus.state]
+    [dbStatus.state, onNotify]
   );
 
   // Handlers
@@ -207,7 +211,15 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
       onNotify('warning', res.error || 'Could not delete Private Item.');
       return;
     }
-    commitPrivateState(res.state);
+    setState(res.state);
+    savePrivateWorkspaceLocal(res.state);
+    if (dbStatus.state === 'connected') {
+      void deletePrivateRecordFromSupabase('private_items', itemId).then((delRes) => {
+        if (!delRes.ok) {
+          onNotify('warning', `Failed to delete Private Item from Supabase: ${delRes.error}`);
+        }
+      });
+    }
     onNotify('info', 'Private Item deleted.');
   };
 
@@ -233,7 +245,15 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
       onNotify('warning', res.error || 'Could not delete Private Customer.');
       return;
     }
-    commitPrivateState(res.state);
+    setState(res.state);
+    savePrivateWorkspaceLocal(res.state);
+    if (dbStatus.state === 'connected') {
+      void deletePrivateRecordFromSupabase('private_customers', customerId).then((delRes) => {
+        if (!delRes.ok) {
+          onNotify('warning', `Failed to delete Private Customer from Supabase: ${delRes.error}`);
+        }
+      });
+    }
     onNotify('info', 'Private Customer deleted.');
   };
 
@@ -259,7 +279,15 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
       onNotify('warning', res.error || 'Could not delete Private Supplier.');
       return;
     }
-    commitPrivateState(res.state);
+    setState(res.state);
+    savePrivateWorkspaceLocal(res.state);
+    if (dbStatus.state === 'connected') {
+      void deletePrivateRecordFromSupabase('private_suppliers', supplierId).then((delRes) => {
+        if (!delRes.ok) {
+          onNotify('warning', `Failed to delete Private Supplier from Supabase: ${delRes.error}`);
+        }
+      });
+    }
     onNotify('info', 'Private Supplier deleted.');
   };
 

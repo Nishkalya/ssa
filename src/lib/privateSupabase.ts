@@ -540,14 +540,20 @@ export async function syncPrivateWorkspaceToSupabase(
 
   const failed = tableResults.filter((r) => !r.ok);
   if (failed.length > 0) {
+    const errMsg = `${failed.length} private table(s) failed to sync (${failed[0].table}: ${failed[0].error}). Run supabase_private_migration.sql first.`;
+    console.error(`[Supabase Private] ${errMsg}`);
     return {
       success: false,
       totalRowsSynced,
       tablesSynced,
-      message: `${failed.length} private table(s) failed to sync (${failed[0].table}: ${failed[0].error}). Run supabase_private_migration.sql first.`,
+      message: errMsg,
       tableResults,
     };
   }
+
+  console.info(
+    `[Supabase Private] UPSERT synced ${totalRowsSynced} record(s) across ${tablesSynced} private_* tables.`
+  );
 
   return {
     success: true,
@@ -557,3 +563,31 @@ export async function syncPrivateWorkspaceToSupabase(
     tableResults,
   };
 }
+
+/**
+ * Explicitly deletes a single user-confirmed record from a Private Cash & Inventory table.
+ * Never called on mount, load, or refresh.
+ */
+export async function deletePrivateRecordFromSupabase(
+  tableName: 'private_items' | 'private_customers' | 'private_suppliers',
+  recordId: string
+): Promise<{ ok: boolean; error: string | null }> {
+  if (!supabase || !isSupabaseConfigured || !recordId.trim()) {
+    return { ok: true, error: null };
+  }
+  try {
+    const { error, status } = await supabase.from(tableName).delete().eq('id', recordId);
+    if (error || (typeof status === 'number' && status >= 400)) {
+      const msg = error?.message || `HTTP ${status}`;
+      console.error(`[Supabase Private] DELETE ${tableName}(${recordId}) failed: ${msg}`);
+      return { ok: false, error: msg };
+    }
+    console.info(`[Supabase Private] DELETE ${tableName} -> removed row ${recordId}`);
+    return { ok: true, error: null };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Network error';
+    console.error(`[Supabase Private] DELETE ${tableName}(${recordId}) error: ${msg}`);
+    return { ok: false, error: msg };
+  }
+}
+

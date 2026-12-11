@@ -420,3 +420,8 @@ CREATE POLICY "Authorized task notifications access"
     )
   );
 
+-- Explicit PostgREST role grants so anon & authenticated clients can read/write permanently
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
+
+

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Menu } from 'lucide-react';
+import { AlertTriangle, Menu, RefreshCw, X } from 'lucide-react';
 import { ERPUser } from './types/erp';
 import {
   INITIAL_USERS,
@@ -116,108 +116,159 @@ import {
 import {
   fetchErpStoreFromSupabase,
   syncErpStoreToSupabase,
+  deleteRecordsFromSupabase,
+  subscribeSupabaseErrors,
 } from './lib/supabase';
+import {
+  computeExplicitCollectionDiff,
+  mergeRemoteWithLocalHydration,
+} from './utils/supabaseSyncSafety';
+
+/**
+ * Hydration-safe state hook for Supabase-backed ERP collections.
+ * - Initial mount & page refresh are 100% READ-ONLY (zero Supabase writes/deletes).
+ * - `hydrate(remote)` merges cloud records without ever writing back to Supabase.
+ * - `setWithSync(updater)` is called ONLY by explicit user mutations:
+ *   upserts added/updated records and explicitly deletes ONLY the exact removed IDs.
+ */
+function useSupabaseCollection<T extends { id?: string }>(
+  storeKey: string,
+  defaultValue: T[],
+  options?: { requireNonEmptyLocal?: boolean }
+) {
+  const [items, setItemsRaw] = useState<T[]>(() => {
+    try {
+      const saved = localStorage.getItem(storeKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) {
+          if (!options?.requireNonEmptyLocal || parsed.length > 0) {
+            return parsed;
+          }
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return defaultValue;
+  });
+
+  const currentRef = useRef<T[]>(items);
+  currentRef.current = items;
+
+  const localPendingIdsRef = useRef<Set<string>>(new Set());
+
+  const setLocalOnly = useCallback((updater: React.SetStateAction<T[]>) => {
+    const prev = currentRef.current;
+    const next = typeof updater === 'function' ? (updater as (p: T[]) => T[])(prev) : updater;
+    currentRef.current = next;
+    setItemsRaw(next);
+  }, []);
+
+  const hydrate = useCallback(
+    (remote: T[] | null) => {
+      if (!Array.isArray(remote)) return;
+      if (options?.requireNonEmptyLocal && remote.length === 0) return;
+
+      const merged = mergeRemoteWithLocalHydration(
+        remote,
+        currentRef.current,
+        localPendingIdsRef.current
+      );
+
+      // Clear pending IDs that are now confirmed present in remote
+      if (localPendingIdsRef.current.size > 0) {
+        const remoteIds = new Set(remote.map((r) => (r?.id ? String(r.id) : '')).filter(Boolean));
+        for (const id of Array.from(localPendingIdsRef.current)) {
+          if (remoteIds.has(id)) {
+            localPendingIdsRef.current.delete(id);
+          }
+        }
+      }
+
+      currentRef.current = merged;
+      setItemsRaw(merged);
+      try {
+        localStorage.setItem(storeKey, JSON.stringify(merged));
+      } catch {
+        // ignore localStorage quota errors
+      }
+    },
+    [storeKey, options?.requireNonEmptyLocal]
+  );
+
+  const setWithSync = useCallback(
+    (updater: React.SetStateAction<T[]>) => {
+      const prev = currentRef.current;
+      const next = typeof updater === 'function' ? (updater as (p: T[]) => T[])(prev) : updater;
+      const diff = computeExplicitCollectionDiff(prev, next);
+
+      // Track newly added IDs so an in-flight hydration never drops them
+      const prevIds = new Set(prev.map((p) => (p?.id ? String(p.id) : '')).filter(Boolean));
+      for (const item of next) {
+        const id = item?.id ? String(item.id) : '';
+        if (id && !prevIds.has(id)) {
+          localPendingIdsRef.current.add(id);
+        }
+      }
+      for (const removedId of diff.removedIds) {
+        localPendingIdsRef.current.delete(removedId);
+      }
+
+      currentRef.current = next;
+      setItemsRaw(next);
+
+      try {
+        localStorage.setItem(storeKey, JSON.stringify(next));
+      } catch {
+        // ignore localStorage quota errors
+      }
+
+      if (diff.shouldDelete) {
+        void deleteRecordsFromSupabase(storeKey, diff.removedIds, next);
+      }
+      if (diff.shouldUpsert) {
+        void syncErpStoreToSupabase(storeKey, next, {
+          changedRecords: diff.changedRecords,
+        });
+      }
+    },
+    [storeKey]
+  );
+
+  return [items, setWithSync, hydrate, setLocalOnly] as const;
+}
 
 export default function App() {
   // Master Creation sub-view ('dashboard' | 'items' | 'party' | 'uom')
   const [masterSubView, setMasterSubView] = useState<'dashboard' | 'items' | 'party' | 'uom'>('dashboard');
 
-  // Master Creation records state
-  const [masterRecords, setMasterRecords] = useState<MasterRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_master_records');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_MASTER_RECORDS;
-  });
+  // Master Creation records state (read-only hydration on load; explicit mutation sync)
+  const [masterRecords, setMasterRecords, hydrateMasterRecords] =
+    useSupabaseCollection<MasterRecord>('ssa_master_records', INITIAL_MASTER_RECORDS);
 
   // Items list state
-  const [itemsList, setItemsList] = useState<ItemRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_items_list');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_ITEMS;
-  });
+  const [itemsList, setItemsList, hydrateItemsList] =
+    useSupabaseCollection<ItemRecord>('ssa_items_list', INITIAL_ITEMS);
 
   // Party list state
-  const [partyList, setPartyList] = useState<PartyRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_parties_list');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_PARTIES;
-  });
+  const [partyList, setPartyList, hydratePartyList] =
+    useSupabaseCollection<PartyRecord>('ssa_parties_list', INITIAL_PARTIES);
 
-  // Base Units & Unit Converters state (persisted to localStorage + Supabase)
-  const [baseUnits, setBaseUnits] = useState<BaseUnit[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_base_units');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_BASE_UNITS;
-  });
+  // Base Units & Unit Converters state
+  const [baseUnits, setBaseUnits, hydrateBaseUnits] =
+    useSupabaseCollection<BaseUnit>('ssa_base_units', INITIAL_BASE_UNITS);
 
-  const [converters, setConverters] = useState<UnitConverter[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_unit_converters');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  const [converters, setConverters, hydrateConverters] =
+    useSupabaseCollection<UnitConverter>('ssa_unit_converters', []);
 
   // Purchase Orders state
-  const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_purchase_orders');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_PURCHASE_ORDERS;
-  });
+  const [purchaseOrders, setPurchaseOrders, hydratePurchaseOrders] =
+    useSupabaseCollection<PurchaseOrder>('ssa_purchase_orders', INITIAL_PURCHASE_ORDERS);
 
   // Sale Orders state (Direct + Auto-Linked Party-to-Party)
-  const [saleOrders, setSaleOrders] = useState<SaleOrder[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_sale_orders');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_SALE_ORDERS;
-  });
+  const [saleOrders, setSaleOrders, hydrateSaleOrders] =
+    useSupabaseCollection<SaleOrder>('ssa_sale_orders', INITIAL_SALE_ORDERS);
 
   // Warehouse Stock map keyed by SKU code
   const [warehouseStock, setWarehouseStock] = useState<WarehouseStockMap>(() => {
@@ -250,124 +301,45 @@ export default function App() {
   });
 
   // Payment Transactions state (AP + AR settlements)
-  const [paymentTransactions, setPaymentTransactions] = useState<PaymentTransaction[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_payment_transactions');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_PAYMENT_TRANSACTIONS;
-  });
+  const [paymentTransactions, setPaymentTransactions, hydratePaymentTransactions] =
+    useSupabaseCollection<PaymentTransaction>(
+      'ssa_payment_transactions',
+      INITIAL_PAYMENT_TRANSACTIONS
+    );
 
   const [mastersLoadError, setMastersLoadError] = useState<string | null>(null);
+  const [supabaseError, setSupabaseError] = useState<string | null>(null);
 
-  // Task Management state (production-clean: no dummy tasks; persisted in Supabase & localStorage)
-  const [tasks, setTasks] = useState<TaskRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_tasks');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  // Task Management state
+  const [tasks, setTasks, hydrateTasks] = useSupabaseCollection<TaskRecord>('ssa_tasks', []);
 
-  const [taskComments, setTaskComments] = useState<TaskComment[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_task_comments');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  const [taskComments, setTaskComments, hydrateTaskComments] =
+    useSupabaseCollection<TaskComment>('ssa_task_comments', []);
 
-  const [taskAttachments, setTaskAttachments] = useState<TaskAttachment[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_task_attachments');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  const [taskAttachments, setTaskAttachments, hydrateTaskAttachments] =
+    useSupabaseCollection<TaskAttachment>('ssa_task_attachments', []);
 
-  const [taskActivityLogs, setTaskActivityLogs] = useState<TaskActivityLog[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_task_activity_logs');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  const [taskActivityLogs, setTaskActivityLogs, hydrateTaskActivityLogs] =
+    useSupabaseCollection<TaskActivityLog>('ssa_task_activity_logs', []);
 
-  const [taskNotifications, setTaskNotifications] = useState<TaskNotification[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_task_notifications');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  const [
+    taskNotifications,
+    setTaskNotifications,
+    hydrateTaskNotifications,
+    setTaskNotificationsLocal,
+  ] = useSupabaseCollection<TaskNotification>('ssa_task_notifications', []);
 
-  // Hydration and background sync guards to prevent pre-hydration empty-state overwrites
-  const hasHydratedRef = useRef(false);
-  const lastSyncedJsonRef = useRef<Record<string, string>>({});
-  const initialSnapshotJsonRef = useRef<Record<string, string>>({});
-  const dirtyBeforeHydrationRef = useRef<Set<string>>(new Set());
+  // Initialize users from localStorage or default administrator account
+  const [users, setUsers, hydrateUsers] = useSupabaseCollection<ERPUser>(
+    'ssa_erp_users',
+    INITIAL_USERS,
+    { requireNonEmptyLocal: true }
+  );
+
   const lastHydrateAtRef = useRef<number>(0);
 
-  const persistCollection = useCallback((storeKey: string, value: unknown) => {
-    const serialized = JSON.stringify(value);
-    if (!(storeKey in initialSnapshotJsonRef.current)) {
-      initialSnapshotJsonRef.current[storeKey] = serialized;
-      // Skip writing initial pre-hydration state to Supabase
-      return;
-    }
-
-    if (!hasHydratedRef.current) {
-      // User mutated state before initial cloud hydration finished — cache locally and mark dirty
-      if (serialized !== initialSnapshotJsonRef.current[storeKey]) {
-        dirtyBeforeHydrationRef.current.add(storeKey);
-        try {
-          localStorage.setItem(storeKey, serialized);
-        } catch {
-          // ignore localStorage quota errors
-        }
-      }
-      return;
-    }
-
-    if (lastSyncedJsonRef.current[storeKey] === serialized) {
-      return;
-    }
-
-    lastSyncedJsonRef.current[storeKey] = serialized;
-    void syncErpStoreToSupabase(storeKey, value);
-  }, []);
-
-  // Automatically fetch all existing ERP records from Supabase on page load & background refresh
+  // STRICT READ-ONLY hydration: fetches existing records from Supabase via SELECT ONLY.
+  // Never writes, upserts, or deletes anything in Supabase during mount or refresh.
   const hydrateFromSupabase = useCallback(async () => {
     try {
       const [
@@ -404,131 +376,59 @@ export default function App() {
         fetchErpStoreFromSupabase<TaskNotification[]>('ssa_task_notifications'),
       ]);
 
-      const applyRemoteArray = <T,>(
-        key: string,
-        remote: T[] | null,
-        setter: React.Dispatch<React.SetStateAction<T[]>>,
-        preserveNonEmptyLocal = false
-      ) => {
-        if (!Array.isArray(remote)) return;
-        if (dirtyBeforeHydrationRef.current.has(key)) return;
-
-        if (remote.length > 0) {
-          lastSyncedJsonRef.current[key] = JSON.stringify(remote);
-          setter(remote);
-        } else if (!preserveNonEmptyLocal) {
-          setter((prev) => {
-            if (prev.length === 0) {
-              lastSyncedJsonRef.current[key] = '[]';
-              return prev;
-            }
-            // Keep existing local data intact if remote is empty
-            return prev;
-          });
-        }
-      };
-
-      applyRemoteArray('ssa_master_records', remoteMaster, setMasterRecords);
-      applyRemoteArray('ssa_items_list', remoteItems, setItemsList);
-      applyRemoteArray('ssa_parties_list', remoteParties, setPartyList);
-      applyRemoteArray('ssa_base_units', remoteBaseUnits, setBaseUnits);
-      applyRemoteArray('ssa_unit_converters', remoteConverters, setConverters);
-      applyRemoteArray('ssa_purchase_orders', remotePOs, setPurchaseOrders);
-      applyRemoteArray('ssa_erp_users', remoteUsers, setUsers, true);
-      applyRemoteArray('ssa_sale_orders', remoteSOs, setSaleOrders);
-      applyRemoteArray('ssa_vendor_bills', remoteBills, setVendorBills);
-      applyRemoteArray('ssa_payment_transactions', remotePayments, setPaymentTransactions);
-      applyRemoteArray('ssa_tasks', remoteTasks, setTasks);
-      applyRemoteArray('ssa_task_comments', remoteTaskComments, setTaskComments);
-      applyRemoteArray('ssa_task_attachments', remoteTaskAttachments, setTaskAttachments);
-      applyRemoteArray('ssa_task_activity_logs', remoteTaskLogs, setTaskActivityLogs);
-      applyRemoteArray('ssa_task_notifications', remoteTaskNotifications, setTaskNotifications);
+      hydrateMasterRecords(remoteMaster);
+      hydrateItemsList(remoteItems);
+      hydratePartyList(remoteParties);
+      hydrateBaseUnits(remoteBaseUnits);
+      hydrateConverters(remoteConverters);
+      hydratePurchaseOrders(remotePOs);
+      hydrateUsers(remoteUsers);
+      hydrateSaleOrders(remoteSOs);
+      if (Array.isArray(remoteBills) && remoteBills.length > 0) {
+        setVendorBills(remoteBills);
+      }
+      hydratePaymentTransactions(remotePayments);
+      hydrateTasks(remoteTasks);
+      hydrateTaskComments(remoteTaskComments);
+      hydrateTaskAttachments(remoteTaskAttachments);
+      hydrateTaskActivityLogs(remoteTaskLogs);
+      hydrateTaskNotifications(remoteTaskNotifications);
 
       setMastersLoadError(null);
-    } catch {
-      setMastersLoadError(
-        'Unable to reload master parties from cloud storage. Using cached local master data.'
-      );
+      setSupabaseError(null);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to reload master records from cloud storage. Using cached local data.';
+      setMastersLoadError(msg);
+      setSupabaseError(msg);
     } finally {
-      hasHydratedRef.current = true;
       lastHydrateAtRef.current = Date.now();
-      if (dirtyBeforeHydrationRef.current.size > 0) {
-        const pendingKeys = Array.from(dirtyBeforeHydrationRef.current);
-        dirtyBeforeHydrationRef.current.clear();
-        for (const key of pendingKeys) {
-          try {
-            const raw = localStorage.getItem(key);
-            if (raw) {
-              lastSyncedJsonRef.current[key] = raw;
-              void syncErpStoreToSupabase(key, JSON.parse(raw));
-            }
-          } catch {
-            // ignore
-          }
-        }
-      }
     }
-  }, []);
+  }, [
+    hydrateMasterRecords,
+    hydrateItemsList,
+    hydratePartyList,
+    hydrateBaseUnits,
+    hydrateConverters,
+    hydratePurchaseOrders,
+    hydrateUsers,
+    hydrateSaleOrders,
+    hydratePaymentTransactions,
+    hydrateTasks,
+    hydrateTaskComments,
+    hydrateTaskAttachments,
+    hydrateTaskActivityLogs,
+    hydrateTaskNotifications,
+  ]);
 
-  // Automatically sync state changes to Supabase and localStorage in the background
-  useEffect(() => {
-    persistCollection('ssa_master_records', masterRecords);
-  }, [masterRecords, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_items_list', itemsList);
-  }, [itemsList, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_parties_list', partyList);
-  }, [partyList, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_base_units', baseUnits);
-  }, [baseUnits, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_unit_converters', converters);
-  }, [converters, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_purchase_orders', purchaseOrders);
-  }, [purchaseOrders, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_sale_orders', saleOrders);
-  }, [saleOrders, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_payment_transactions', paymentTransactions);
-  }, [paymentTransactions, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_tasks', tasks);
-  }, [tasks, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_task_comments', taskComments);
-  }, [taskComments, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_task_attachments', taskAttachments);
-  }, [taskAttachments, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_task_activity_logs', taskActivityLogs);
-  }, [taskActivityLogs, persistCollection]);
-
-  useEffect(() => {
-    persistCollection('ssa_task_notifications', taskNotifications);
-  }, [taskNotifications, persistCollection]);
-
-  // Automatically evaluate deduplicated Due Today and Overdue reminders whenever tasks update
+  // Automatically evaluate deduplicated Due Today and Overdue reminders locally (never writes on mount)
   useEffect(() => {
     if (tasks.length === 0) return;
     const todayIso = getBusinessTodayIso();
-    setTaskNotifications((prev) => generateDueDateNotifications(tasks, prev, todayIso));
-  }, [tasks]);
+    setTaskNotificationsLocal((prev) => generateDueDateNotifications(tasks, prev, todayIso));
+  }, [tasks, setTaskNotificationsLocal]);
 
   useEffect(() => {
     try {
@@ -645,13 +545,13 @@ export default function App() {
       const savedBills = localStorage.getItem('ssa_vendor_bills');
       if (savedBills) {
         const parsed = JSON.parse(savedBills);
-        if (Array.isArray(parsed)) setVendorBills(parsed);
+        if (Array.isArray(parsed) && parsed.length > 0) setVendorBills(parsed);
       }
       const savedParties = localStorage.getItem('ssa_parties_list');
       if (savedParties) {
         const parsedParties = JSON.parse(savedParties);
         if (Array.isArray(parsedParties) && parsedParties.length > 0) {
-          setPartyList(parsedParties);
+          hydratePartyList(parsedParties);
         }
       }
       setMastersLoadError(null);
@@ -661,7 +561,7 @@ export default function App() {
         'Master party directory refresh encountered a storage issue. Ledger continues using fallback parties.'
       );
     }
-  }, [hydrateFromSupabase]);
+  }, [hydrateFromSupabase, hydratePartyList]);
 
   // Unified Master Directory records (Items + Parties + UoMs + Master Records)
   const unifiedMasterRecords = useMemo(
@@ -854,20 +754,6 @@ export default function App() {
     }
   };
 
-  // Initialize users from localStorage or default screenshot data
-  const [users, setUsers] = useState<ERPUser[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_erp_users');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return INITIAL_USERS;
-  });
-
   // Current active screen - defaults to master-creation as requested
   const [activeScreenId, setActiveScreenId] = useState<string>('master-creation');
 
@@ -886,17 +772,19 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Persist users to Supabase and localStorage in the background
-  useEffect(() => {
-    persistCollection('ssa_erp_users', users);
-  }, [users, persistCollection]);
-
   const addToast = useCallback((type: 'success' | 'warning' | 'info', message: string) => {
     const id = `${Date.now()}-${Math.random()}`;
     setToasts((prev) => [...prev, { id, type, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 5000);
+  }, []);
+
+  // Subscribe to any Supabase fetch/save/delete error so failures are always visible to the user
+  useEffect(() => {
+    return subscribeSupabaseErrors((errMsg) => {
+      setSupabaseError(errMsg);
+    });
   }, []);
 
   // Automatically hydrate from Supabase on initial page load and keep synced on focus/reconnect
@@ -1339,6 +1227,38 @@ export default function App() {
 
         {/* Content Body */}
         <main className="flex-1 px-6 lg:px-8 py-6 w-full">
+          {supabaseError && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-900 shadow-2xs"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <span className="font-semibold">Database Sync Error: </span>
+                  <span className="break-words">{supabaseError}</span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => void hydrateFromSupabase()}
+                  className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Retry</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSupabaseError(null)}
+                  aria-label="Dismiss database error"
+                  className="rounded-lg p-1 text-rose-500 hover:bg-rose-100 hover:text-rose-800 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
           {activeScreenId === 'master-creation' ? (
             masterSubView === 'items' ? (
               <ItemsManagementView

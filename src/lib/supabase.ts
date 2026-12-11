@@ -15,6 +15,7 @@ import {
   mapRelationalRowsForStoreKey,
   mergeHydratedRecords,
 } from '../utils/supabaseMapper';
+import { isSafeSupabaseUpsertPayload } from '../utils/supabaseSyncSafety';
 
 export const SUPABASE_SCHEMA_SQL = schemaSqlRaw;
 
@@ -28,9 +29,57 @@ export const isSupabaseConfigured = Boolean(
     !supabaseUrl.includes('your-project-id')
 );
 
-export const supabase: SupabaseClient | null = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabaseAnonKey)
-  : null;
+// Strict singleton client cached on globalThis with persistent auth session enabled
+const GLOBAL_CLIENT_KEY = '__ssa_erp_supabase_client__';
+
+function getOrCreateSupabaseSingleton(): SupabaseClient | null {
+  if (!isSupabaseConfigured) return null;
+  const g = globalThis as Record<string, unknown>;
+  if (g[GLOBAL_CLIENT_KEY]) {
+    return g[GLOBAL_CLIENT_KEY] as SupabaseClient;
+  }
+  const client = createClient(supabaseUrl, supabaseAnonKey, {
+    auth: {
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: true,
+      storageKey: 'ssa-erp-supabase-auth',
+    },
+  });
+  g[GLOBAL_CLIENT_KEY] = client;
+  return client;
+}
+
+export const supabase: SupabaseClient | null = getOrCreateSupabaseSingleton();
+
+export interface SupabaseOperationResult<T = void> {
+  ok: boolean;
+  data?: T | null;
+  error: string | null;
+}
+
+type SupabaseErrorListener = (message: string) => void;
+const errorListeners = new Set<SupabaseErrorListener>();
+
+export function subscribeSupabaseErrors(listener: SupabaseErrorListener): () => void {
+  errorListeners.add(listener);
+  return () => {
+    errorListeners.delete(listener);
+  };
+}
+
+function reportSupabaseError(context: string, detail: string): string {
+  const message = `${context}: ${detail}`;
+  console.error(`[Supabase] ${message}`);
+  for (const listener of errorListeners) {
+    try {
+      listener(message);
+    } catch {
+      // isolate listener errors
+    }
+  }
+  return message;
+}
 
 const MIGRATION_LOGS_KEY = 'ssa_supabase_migration_logs';
 const MAX_MIGRATION_LOGS = 25;
@@ -67,9 +116,6 @@ export async function wipeRemoteSupabaseBusinessData<TUser extends { id: string 
     }
   }
 }
-
-// Tracks whether the remote Supabase schema tables have been confirmed available
-let isRemoteSchemaReady = false;
 
 export interface SupabaseConnectionStatus {
   state: 'checking' | 'connected' | 'schema_missing' | 'unconfigured' | 'error';
@@ -132,14 +178,12 @@ function isMissingTableResponse(error: { message?: string; code?: string } | nul
 
 /**
  * Verifies live Supabase database connectivity and queries exact row counts for each table.
- * Uses GET with limit(1) instead of HEAD so HTTP 404 / schema cache errors always return full PostgREST details.
  */
 export async function checkSupabaseConnection(): Promise<SupabaseConnectionStatus> {
   const checkedAt = new Date().toISOString();
   const projectHost = getSupabaseProjectHost();
 
   if (!supabase || !isSupabaseConfigured) {
-    isRemoteSchemaReady = false;
     return {
       state: 'unconfigured',
       latencyMs: null,
@@ -162,7 +206,6 @@ export async function checkSupabaseConnection(): Promise<SupabaseConnectionStatu
     const latencyMs = Math.max(1, Math.round(performance.now() - start));
 
     if (error || (typeof status === 'number' && status >= 400)) {
-      isRemoteSchemaReady = false;
       if (isMissingTableResponse(error, status)) {
         return {
           state: 'schema_missing',
@@ -186,13 +229,11 @@ export async function checkSupabaseConnection(): Promise<SupabaseConnectionStatu
       };
     }
 
-    isRemoteSchemaReady = true;
     const remoteTableCounts: Partial<Record<SupabaseTableName | 'ssa_erp_store', number | null>> = {
       ssa_erp_store: count ?? 0,
     };
     const missingTables: string[] = [];
 
-    // Query row counts across relational tables in parallel
     await Promise.all(
       SUPABASE_SCHEMA_MAPPINGS.map(async (mapping) => {
         try {
@@ -240,7 +281,6 @@ export async function checkSupabaseConnection(): Promise<SupabaseConnectionStatu
       remoteTableCounts,
     };
   } catch (err) {
-    isRemoteSchemaReady = false;
     const latencyMs = Math.max(1, Math.round(performance.now() - start));
     return {
       state: 'error',
@@ -258,9 +298,9 @@ export async function checkSupabaseConnection(): Promise<SupabaseConnectionStatu
 }
 
 /**
- * Fetches a collection payload directly from Supabase — reading both the mapped relational
- * table(s) AND `ssa_erp_store`, merging results so existing cloud records are always visible
- * on page load without waiting for a separate schema check or manual button click.
+ * STRICT READ-ONLY fetch from Supabase — reads both the mapped relational table(s) AND
+ * `ssa_erp_store`, merging results so existing cloud records are permanently visible on load.
+ * Never executes any INSERT, UPDATE, UPSERT, or DELETE.
  */
 export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T | null> {
   if (!supabase || !isSupabaseConfigured) return null;
@@ -270,7 +310,7 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
   const primaryDescriptor = descriptors.find((d) => !d.isChildTable);
   const childDescriptor = descriptors.find((d) => d.isChildTable);
 
-  const fetchSnapshot = async (): Promise<{ ok: boolean; payload: unknown }> => {
+  const fetchSnapshot = async (): Promise<{ ok: boolean; payload: unknown; error: string | null }> => {
     try {
       const { data, error, status } = await client
         .from('ssa_erp_store')
@@ -279,16 +319,21 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
         .maybeSingle();
 
       if (error || (typeof status === 'number' && status >= 400)) {
-        return { ok: false, payload: null };
+        const msg = error?.message || `HTTP ${status}`;
+        return { ok: false, payload: null, error: msg };
       }
-      return { ok: true, payload: data ? data.payload : null };
-    } catch {
-      return { ok: false, payload: null };
+      return { ok: true, payload: data ? data.payload : null, error: null };
+    } catch (err) {
+      return {
+        ok: false,
+        payload: null,
+        error: err instanceof Error ? err.message : 'Network error',
+      };
     }
   };
 
-  const fetchRelational = async (): Promise<{ ok: boolean; rows: unknown[] }> => {
-    if (!primaryDescriptor) return { ok: false, rows: [] };
+  const fetchRelational = async (): Promise<{ ok: boolean; rows: unknown[]; error: string | null }> => {
+    if (!primaryDescriptor) return { ok: false, rows: [], error: null };
     try {
       const primaryPromise = client.from(primaryDescriptor.tableName).select('*');
       const childPromise = childDescriptor
@@ -302,7 +347,8 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
         (typeof primaryRes.status === 'number' && primaryRes.status >= 400) ||
         !Array.isArray(primaryRes.data)
       ) {
-        return { ok: false, rows: [] };
+        const msg = primaryRes.error?.message || `HTTP ${primaryRes.status}`;
+        return { ok: false, rows: [], error: msg };
       }
 
       const childRows =
@@ -317,9 +363,13 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
         primaryRes.data as Record<string, any>[],
         childRows
       );
-      return { ok: true, rows: mapped };
-    } catch {
-      return { ok: false, rows: [] };
+      return { ok: true, rows: mapped, error: null };
+    } catch (err) {
+      return {
+        ok: false,
+        rows: [],
+        error: err instanceof Error ? err.message : 'Network error',
+      };
     }
   };
 
@@ -329,6 +379,10 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
   ]);
 
   if (!snapshotRes.ok && !relationalRes.ok) {
+    reportSupabaseError(
+      `Failed to fetch ${primaryDescriptor?.tableName || storeKey}`,
+      relationalRes.error || snapshotRes.error || 'Unknown database error'
+    );
     return null;
   }
 
@@ -337,6 +391,11 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
     if (snapshotRes.payload === null || snapshotRes.payload === undefined) {
       return null;
     }
+    console.info(
+      `[Supabase] SELECT ${storeKey} -> loaded ${
+        Array.isArray(snapshotRes.payload) ? snapshotRes.payload.length : 1
+      } record(s)`
+    );
     try {
       localStorage.setItem(storeKey, JSON.stringify(snapshotRes.payload));
     } catch {
@@ -353,9 +412,22 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
       ? (snapshotRes.payload as Record<string, any>[])
       : [];
 
-  const merged = mergeHydratedRecords(relationalArray, storeArray);
+  // If the relational table query failed and the snapshot is empty, treat as a transient fetch error
+  // so we NEVER overwrite existing local state with an empty array.
+  if (!relationalRes.ok && storeArray.length === 0) {
+    reportSupabaseError(
+      `Failed to fetch ${primaryDescriptor.tableName}`,
+      relationalRes.error || 'Table query failed'
+    );
+    return null;
+  }
 
-  if (merged.length > 0 || snapshotRes.ok || relationalRes.ok) {
+  const merged = mergeHydratedRecords(relationalArray, storeArray);
+  console.info(
+    `[Supabase] SELECT ${primaryDescriptor.tableName} -> ${relationalArray.length} relational row(s), ${merged.length} merged`
+  );
+
+  if (merged.length > 0 || (snapshotRes.ok && relationalRes.ok)) {
     try {
       localStorage.setItem(storeKey, JSON.stringify(merged));
     } catch {
@@ -367,25 +439,78 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
 }
 
 /**
- * Persists a collection payload to localStorage immediately, and automatically syncs in the
- * background to both `ssa_erp_store` and its mapped relational Supabase table(s), including
- * reconciling removed rows so deletions persist across refreshes.
+ * Persists a collection payload to localStorage and performs a ROW-LEVEL, ADDITIVE / UPSERT-ONLY
+ * sync to Supabase.
+ *
+ * SAFETY GUARANTEES:
+ * - NEVER executes DELETE or TRUNCATE on any Supabase table.
+ * - NEVER overwrites Supabase with an empty array `[]` unless `allowEmptySnapshot: true`
+ *   is explicitly passed by a user-initiated delete action.
+ * - When `changedRecords` is provided, relational tables upsert ONLY those added/edited row(s)
+ *   rather than rewriting untouched rows in the database.
  */
-export async function syncErpStoreToSupabase<T>(storeKey: string, payload: T): Promise<void> {
+export async function syncErpStoreToSupabase<T>(
+  storeKey: string,
+  payload: T,
+  options?: { allowEmptySnapshot?: boolean; changedRecords?: unknown[] }
+): Promise<SupabaseOperationResult> {
   try {
     localStorage.setItem(storeKey, JSON.stringify(payload));
   } catch {
     // ignore localStorage quota errors
   }
 
-  if (!supabase || !isSupabaseConfigured) return;
+  if (!supabase || !isSupabaseConfigured) {
+    return { ok: true, error: null };
+  }
+
+  // Hard guard: never push an empty array `[]` to Supabase during normal sync
+  if (!isSafeSupabaseUpsertPayload(payload, Boolean(options?.allowEmptySnapshot))) {
+    console.info(`[Supabase] Skipped empty-payload write guard for ${storeKey}`);
+    return { ok: true, error: null };
+  }
 
   const client = supabase;
   const nowIso = new Date().toISOString();
+  const errors: string[] = [];
 
-  // 1. Upsert JSON snapshot in ssa_erp_store
+  // 1. Row-level additive upsert into mapped relational tables (parent first, then child)
+  const relationalSource =
+    Array.isArray(options?.changedRecords) && options.changedRecords.length > 0
+      ? options.changedRecords
+      : payload;
+
+  const mappedTables = mapPayloadsForStoreKey(storeKey, relationalSource, nowIso);
+  if (mappedTables.length > 0) {
+    const chunkSize = 100;
+    for (const mapped of mappedTables) {
+      if (mapped.rows.length === 0) continue;
+      try {
+        for (let i = 0; i < mapped.rows.length; i += chunkSize) {
+          const chunk = mapped.rows.slice(i, i + chunkSize);
+          const { error, status } = await client
+            .from(mapped.tableName)
+            .upsert(chunk, { onConflict: 'id' });
+          if (error || (typeof status === 'number' && status >= 400)) {
+            const msg = error?.message || `HTTP ${status}`;
+            errors.push(`${mapped.tableName}: ${msg}`);
+          } else {
+            console.info(
+              `[Supabase] UPSERT ${mapped.tableName} -> saved ${chunk.length} row(s)`
+            );
+          }
+        }
+      } catch (err) {
+        errors.push(
+          `${mapped.tableName}: ${err instanceof Error ? err.message : 'Network error'}`
+        );
+      }
+    }
+  }
+
+  // 2. Upsert JSON snapshot in ssa_erp_store (keyed by store_key)
   try {
-    await client.from('ssa_erp_store').upsert(
+    const { error, status } = await client.from('ssa_erp_store').upsert(
       {
         store_key: storeKey,
         payload,
@@ -393,52 +518,107 @@ export async function syncErpStoreToSupabase<T>(storeKey: string, payload: T): P
       },
       { onConflict: 'store_key' }
     );
-  } catch {
-    // continue attempting relational sync even if ssa_erp_store fails
+    if (error || (typeof status === 'number' && status >= 400)) {
+      const msg = error?.message || `HTTP ${status}`;
+      errors.push(`ssa_erp_store(${storeKey}): ${msg}`);
+    } else {
+      console.info(`[Supabase] UPSERT ssa_erp_store(${storeKey}) -> synced`);
+    }
+  } catch (err) {
+    errors.push(
+      `ssa_erp_store(${storeKey}): ${err instanceof Error ? err.message : 'Network error'}`
+    );
   }
 
-  // 2. Sync mapped relational tables (parent upserts first, then children; deletions children-first)
-  const mappedTables = mapPayloadsForStoreKey(storeKey, payload, nowIso);
-  if (mappedTables.length === 0) return;
+  if (errors.length > 0) {
+    const errMsg = reportSupabaseError(`Failed to save ${storeKey}`, errors.join('; '));
+    return { ok: false, error: errMsg };
+  }
 
+  return { ok: true, error: null };
+}
+
+/**
+ * Explicitly deletes ONLY the user-specified record ID(s) from Supabase and updates the
+ * `ssa_erp_store` snapshot with the remaining records.
+ * Never called on mount, refresh, or hydration — strictly invoked on confirmed user Delete actions.
+ */
+export async function deleteRecordsFromSupabase<T>(
+  storeKey: string,
+  deletedIds: string[],
+  remainingPayload: T
+): Promise<SupabaseOperationResult> {
   try {
-    const chunkSize = 100;
-
-    // Upsert all current rows (parent tables first, then child tables)
-    for (const mapped of mappedTables) {
-      for (let i = 0; i < mapped.rows.length; i += chunkSize) {
-        const chunk = mapped.rows.slice(i, i + chunkSize);
-        await client.from(mapped.tableName).upsert(chunk, { onConflict: 'id' });
-      }
-    }
-
-    // Reconcile deletions in reverse order (child tables before parent tables for FK safety)
-    for (let idx = mappedTables.length - 1; idx >= 0; idx--) {
-      const mapped = mappedTables[idx];
-      // Guard against accidentally wiping all user accounts
-      if (mapped.tableName === 'ssa_erp_users' && mapped.rows.length === 0) continue;
-
-      const { data: existingRows, error: selectErr, status } = await client
-        .from(mapped.tableName)
-        .select('id');
-
-      if (selectErr || (typeof status === 'number' && status >= 400) || !Array.isArray(existingRows)) {
-        continue;
-      }
-
-      const activeIds = new Set(mapped.rows.map((r) => String(r.id)));
-      const staleIds = existingRows
-        .map((r: { id: unknown }) => String(r.id))
-        .filter((id) => id && !activeIds.has(id));
-
-      for (let i = 0; i < staleIds.length; i += chunkSize) {
-        const batch = staleIds.slice(i, i + chunkSize);
-        await client.from(mapped.tableName).delete().in('id', batch);
-      }
-    }
+    localStorage.setItem(storeKey, JSON.stringify(remainingPayload));
   } catch {
-    // ignore transient network errors on background auto-sync
+    // ignore localStorage quota errors
   }
+
+  const validIds = deletedIds.filter((id) => typeof id === 'string' && id.trim().length > 0);
+  if (!supabase || !isSupabaseConfigured || validIds.length === 0) {
+    return { ok: true, error: null };
+  }
+
+  const client = supabase;
+  const nowIso = new Date().toISOString();
+  const errors: string[] = [];
+
+  // 1. Delete ONLY those exact IDs from mapped relational tables (children first, then parents)
+  const descriptors = getSchemaMappingsByStoreKey(storeKey);
+  if (descriptors.length > 0) {
+    const chunkSize = 100;
+    for (let idx = descriptors.length - 1; idx >= 0; idx--) {
+      const descriptor = descriptors[idx];
+      try {
+        for (let i = 0; i < validIds.length; i += chunkSize) {
+          const batch = validIds.slice(i, i + chunkSize);
+          const res =
+            descriptor.isChildTable && descriptor.tableName === 'sale_order_items'
+              ? await client.from('sale_order_items').delete().in('sale_order_id', batch)
+              : await client.from(descriptor.tableName).delete().in('id', batch);
+          if (res.error || (typeof res.status === 'number' && res.status >= 400)) {
+            const msg = res.error?.message || `HTTP ${res.status}`;
+            errors.push(`${descriptor.tableName}: ${msg}`);
+          } else {
+            console.info(
+              `[Supabase] DELETE ${descriptor.tableName} -> removed ${batch.length} row(s): ${batch.join(', ')}`
+            );
+          }
+        }
+      } catch (err) {
+        errors.push(
+          `${descriptor.tableName}: ${err instanceof Error ? err.message : 'Network error'}`
+        );
+      }
+    }
+  }
+
+  // 2. Update JSON snapshot in ssa_erp_store (explicitly allowed to become [] if last item was deleted)
+  try {
+    const { error, status } = await client.from('ssa_erp_store').upsert(
+      {
+        store_key: storeKey,
+        payload: remainingPayload,
+        updated_at: nowIso,
+      },
+      { onConflict: 'store_key' }
+    );
+    if (error || (typeof status === 'number' && status >= 400)) {
+      const msg = error?.message || `HTTP ${status}`;
+      errors.push(`ssa_erp_store(${storeKey}): ${msg}`);
+    }
+  } catch (err) {
+    errors.push(
+      `ssa_erp_store(${storeKey}): ${err instanceof Error ? err.message : 'Network error'}`
+    );
+  }
+
+  if (errors.length > 0) {
+    const errMsg = reportSupabaseError(`Failed to delete from ${storeKey}`, errors.join('; '));
+    return { ok: false, error: errMsg };
+  }
+
+  return { ok: true, error: null };
 }
 
 /**
@@ -542,9 +722,6 @@ export async function syncAllLocalDataToSupabase(): Promise<MigrationRunSummary>
   };
 
   const summary = await executeMigrationPlan(plan, executor, nowIso);
-  if (summary.success) {
-    isRemoteSchemaReady = true;
-  }
   appendMigrationLog(summary.logEntry);
   return summary;
 }
