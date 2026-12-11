@@ -428,3 +428,103 @@ test('executeMigrationPlan reports partial status when relational table fails bu
   assert.equal(poRes?.status, 'partial');
   assert.equal(poRes?.relationalSynced, false);
 });
+
+test('reverse relational mappers hydrate records directly from snake_case Supabase tables', async () => {
+  const {
+    mapRelationalRowsForStoreKey,
+    mergeHydratedRecords,
+  } = await import('./supabaseMapper');
+
+  const items = mapRelationalRowsForStoreKey('ssa_items_list', [
+    {
+      id: 'itm-db-1',
+      code: 'ITM-101',
+      name: 'BOPP Tape Clear',
+      size: '2 INCH',
+      category: 'Packaging',
+      uom: 'ROLL',
+      last_updated: 'Today',
+      status: 'Active',
+    },
+  ]) as Array<Record<string, any>>;
+
+  assert.equal(items.length, 1);
+  assert.equal(items[0].code, 'ITM-101');
+  assert.equal(items[0].lastUpdated, 'Today');
+
+  const parties = mapRelationalRowsForStoreKey('ssa_parties_list', [
+    {
+      id: 'pty-db-1',
+      code: 'VND-009',
+      name: 'Shree Balaji Polymers',
+      party_type: 'Vendor',
+      gst_number: '07AAAAA0000A1Z5',
+      phone_number: '9876543210',
+      address: 'Delhi',
+      last_updated: 'Today',
+      status: 'Active',
+    },
+  ]) as Array<Record<string, any>>;
+
+  assert.equal(parties.length, 1);
+  assert.equal(parties[0].partyType, 'Vendor');
+  assert.equal(parties[0].gstNumber, '07AAAAA0000A1Z5');
+
+  const saleOrders = mapRelationalRowsForStoreKey(
+    'ssa_sale_orders',
+    [
+      {
+        id: 'so-db-1',
+        so_number: 'SO-2026-001',
+        order_date: '2026-12-10',
+        customer_id: 'pty-db-1',
+        customer_name: 'Shree Balaji Polymers',
+        delivery_address: 'Delhi',
+        order_type: 'Direct',
+        status: 'Pending Dispatch',
+        subtotal: 1000,
+        total_gst: 180,
+        grand_total: 1180,
+        affects_warehouse_stock: true,
+        linked_po_numbers: [],
+        created_at: NOW_ISO,
+        last_updated: 'Today',
+      },
+    ],
+    [
+      {
+        id: 'soi-db-1',
+        sale_order_id: 'so-db-1',
+        item_id: 'itm-db-1',
+        item_code: 'ITM-101',
+        item_name: 'BOPP Tape Clear',
+        item_size: '2 INCH',
+        uom: 'ROLL',
+        qty: 10,
+        rate: 100,
+        gst_percent: 18,
+        amount: 1180,
+      },
+    ]
+  ) as Array<Record<string, any>>;
+
+  assert.equal(saleOrders.length, 1);
+  assert.equal(saleOrders[0].soNumber, 'SO-2026-001');
+  assert.equal(saleOrders[0].items.length, 1);
+  assert.equal(saleOrders[0].items[0].itemCode, 'ITM-101');
+
+  // Merging relational rows with store snapshot deduplicates by id and preserves extra snapshot items
+  const merged = mergeHydratedRecords(
+    [
+      { id: 'so-db-1', soNumber: 'SO-2026-001', items: [] },
+      { id: 'so-db-2', soNumber: 'SO-2026-002', items: [{ id: 'x' }] },
+    ],
+    [
+      { id: 'so-db-1', soNumber: 'SO-2026-001', items: [{ id: 'from-snap' }] },
+      { id: 'so-snap-3', soNumber: 'SO-2026-003', items: [] },
+    ]
+  );
+  assert.equal(merged.length, 3);
+  assert.deepEqual(merged[0].items, [{ id: 'from-snap' }]);
+  assert.equal(merged[2].id, 'so-snap-3');
+});

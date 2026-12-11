@@ -13,6 +13,14 @@ import {
 } from './userManagement';
 import { ERPUser } from '../types/erp';
 
+test('INITIAL_USERS retains only the primary Administrator account (Vishal)', () => {
+  assert.equal(INITIAL_USERS.length, 1);
+  assert.equal(INITIAL_USERS[0].name, 'Vishal');
+  assert.equal(INITIAL_USERS[0].role, 'Admin');
+  assert.equal(INITIAL_USERS[0].status, 'Active');
+  assert.equal(INITIAL_USERS[0].isCurrentUser, true);
+});
+
 test('calculateUserStats counts total, active, locked and modules accurately', () => {
   const users: ERPUser[] = [
     { id: '1', name: 'Vishal', userId: 'Vishal', role: 'Admin', status: 'Active', isCurrentUser: true },

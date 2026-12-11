@@ -3,6 +3,7 @@ export type POStatus =
   | 'Pending Sending Vendor' 
   | 'Pending Receiving'
   | 'Complete Receiving' 
+  | 'Closed'
   | 'All Purchase Report'
   | 'Draft';
 

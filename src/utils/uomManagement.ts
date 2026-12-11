@@ -1,11 +1,6 @@
 import { BaseUnit, UnitConverter, UomStatus, UomFilterTab } from '../types/uomManagement';
 
-export const INITIAL_BASE_UNITS: BaseUnit[] = [
-  { id: 'bu-1', code: 'UOM-ROLL', name: 'ROLL', status: 'Active', lastUpdated: 'Today' },
-  { id: 'bu-2', code: 'UOM-SHEET', name: 'SHEET', status: 'Active', lastUpdated: 'Today' },
-  { id: 'bu-3', code: 'UOM-PIECE', name: 'PIECE', status: 'Active', lastUpdated: 'Today' },
-  { id: 'bu-4', code: 'UOM-KG', name: 'KILOGRAM (KG)', status: 'Active', lastUpdated: 'Today' },
-];
+export const INITIAL_BASE_UNITS: BaseUnit[] = [];
 
 export function calculateConverterStats(converters: UnitConverter[]) {
   const total = converters.length;

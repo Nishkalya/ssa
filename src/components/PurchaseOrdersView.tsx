@@ -927,7 +927,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 {filteredOrders.map((po) => {
                   const isPendingApproval = po.status === 'Pending Approval' || po.status === 'Draft';
                   const isApproved = !isPendingApproval;
-                  const isDispatched = po.status === 'Complete Receiving';
+                  const isDispatched =
+                    po.status === 'Complete Receiving' || po.status === 'Closed';
                   return (
                     <tr key={po.id} className="hover:bg-slate-50/70 transition-colors">
                       <td className="py-3 px-5 font-mono font-semibold text-slate-900">
@@ -953,7 +954,9 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                               : 'bg-amber-50 text-amber-800 border-amber-200'
                           }`}
                         >
-                          {isApproved && activeTab === 'All Purchase Report'
+                          {po.status === 'Closed'
+                            ? 'Closed'
+                            : isApproved && activeTab === 'All Purchase Report'
                             ? `Approved (${po.status})`
                             : po.status}
                         </span>
@@ -1038,7 +1041,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                   <span className="text-xs text-slate-500 font-medium">Date: {viewingPo.purchaseDate}</span>
                   <span
                     className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                      viewingPo.status === 'Complete Receiving'
+                      viewingPo.status === 'Complete Receiving' ||
+                      viewingPo.status === 'Closed'
                         ? 'bg-white text-slate-700 border-slate-300'
                         : 'bg-emerald-50 text-[#115e38] border-emerald-200'
                     }`}

@@ -8,55 +8,9 @@ import {
 } from '../types/saleOrders';
 import { ItemRecord } from '../types/itemManagement';
 
-export const DEFAULT_INITIAL_WAREHOUSE_STOCK = 120;
+export const DEFAULT_INITIAL_WAREHOUSE_STOCK = 0;
 
-export const INITIAL_SALE_ORDERS: SaleOrder[] = [
-  {
-    id: 'so-seed-101',
-    soNumber: 'SO-101',
-    orderDate: '12/09/2026',
-    customerId: 'pty-1',
-    customerName: 'Apex Packaging & Boards',
-    deliveryAddress: 'Plot 42, Industrial Area, Phase II, New Delhi',
-    orderType: 'Direct',
-    status: 'Pending Dispatch',
-    items: [
-      {
-        id: 'so-item-seed-1',
-        saleOrderId: 'so-seed-101',
-        itemId: 'item-3',
-        itemCode: 'ITM-01',
-        itemName: 'ADHESIVE TAPE - ABRO MASKING',
-        itemSize: '1 INCH X 25 MTR',
-        uom: 'ROLL',
-        qty: 20,
-        rate: 24.5,
-        gstPercent: 18,
-        amount: 578.2,
-      },
-      {
-        id: 'so-item-seed-2',
-        saleOrderId: 'so-seed-101',
-        itemId: 'item-4',
-        itemCode: 'ITM-02',
-        itemName: 'MUDA BOARD',
-        itemSize: '2.9 MM - 31X41 INCH',
-        uom: 'SHEET',
-        qty: 10,
-        rate: 85,
-        gstPercent: 12,
-        amount: 952,
-      },
-    ],
-    subtotal: 1340,
-    totalGst: 190.2,
-    grandTotal: 1530.2,
-    affectsWarehouseStock: true,
-    remarks: 'Dispatch from Godown A',
-    createdAt: '2026-12-09T09:00:00.000Z',
-    lastUpdated: 'Today',
-  },
-];
+export const INITIAL_SALE_ORDERS: SaleOrder[] = [];
 
 export function calculateSOLineAmount(
   rate: number,

@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   INITIAL_PAYMENT_TRANSACTIONS,
+  SEED_VENDOR_LEDGER_DOCS,
+  SEED_SALES_LEDGER_DOCS,
+  VendorBillSource,
   buildPaymentLedgerRows,
   calculatePaymentSummaries,
   filterPaymentLedgerRows,
@@ -11,7 +14,164 @@ import {
   normalizeIsoDate,
   formatSignedINR,
 } from './paymentLedger';
-import { INITIAL_SALE_ORDERS } from './saleOrders';
+import { PaymentTransaction } from '../types/payment';
+import { SaleOrder } from '../types/saleOrders';
+
+const SAMPLE_VENDOR_BILLS: VendorBillSource[] = [
+  {
+    id: 'vch-seed-001',
+    billNumber: 'VCH-2026-001',
+    rcvNumber: 'RCV-004',
+    vendorName: 'Apex Packaging & Boards',
+    billDate: '2026-12-08',
+    linkedPoNumbers: ['PO-012'],
+    subtotal: 18500,
+    totalGst: 3330,
+    grandTotal: 21830,
+  },
+  {
+    id: 'vch-seed-002',
+    billNumber: 'VCH-2026-002',
+    rcvNumber: 'RCV-007',
+    vendorName: 'National Adhesives & Tapes',
+    billDate: '2026-12-05',
+    linkedPoNumbers: ['PO-015'],
+    subtotal: 12000,
+    totalGst: 1440,
+    grandTotal: 13440,
+  },
+  {
+    id: 'vch-seed-003',
+    billNumber: 'VCH-2026-003',
+    rcvNumber: 'RCV-002',
+    vendorName: 'Apex Packaging & Boards',
+    billDate: '2026-12-01',
+    linkedPoNumbers: ['PO-009'],
+    subtotal: 8000,
+    totalGst: 1440,
+    grandTotal: 9440,
+  },
+];
+
+const SAMPLE_SALE_ORDERS: SaleOrder[] = [
+  {
+    id: 'so-seed-101',
+    soNumber: 'SO-101',
+    orderDate: '12/09/2026',
+    customerId: 'pty-1',
+    customerName: 'Apex Packaging & Boards',
+    deliveryAddress: 'Plot 42, Industrial Area, Phase II, New Delhi',
+    orderType: 'Direct',
+    status: 'Pending Dispatch',
+    items: [],
+    subtotal: 1340,
+    totalGst: 190.2,
+    grandTotal: 1530.2,
+    affectsWarehouseStock: true,
+    createdAt: '2026-12-09T09:00:00.000Z',
+    lastUpdated: 'Today',
+  },
+  {
+    id: 'inv-seed-111',
+    soNumber: 'SO-111',
+    orderDate: '2026-12-07',
+    customerName: 'National Adhesives & Tapes',
+    deliveryAddress: 'Noida',
+    orderType: 'Party-to-Party',
+    status: 'Completed',
+    linkedGrnNumber: 'RCV-023',
+    items: [],
+    subtotal: 24000,
+    totalGst: 4320,
+    grandTotal: 28320,
+    affectsWarehouseStock: false,
+    createdAt: '2026-12-07T09:00:00.000Z',
+    lastUpdated: 'Today',
+  },
+  {
+    id: 'inv-seed-114',
+    soNumber: 'SO-114',
+    orderDate: '2026-12-03',
+    customerName: 'Apex Packaging & Boards',
+    deliveryAddress: 'Delhi',
+    orderType: 'Direct',
+    status: 'Completed',
+    items: [],
+    subtotal: 15000,
+    totalGst: 1800,
+    grandTotal: 16800,
+    affectsWarehouseStock: true,
+    createdAt: '2026-12-03T09:00:00.000Z',
+    lastUpdated: 'Today',
+  },
+];
+
+const SAMPLE_TRANSACTIONS: PaymentTransaction[] = [
+  {
+    id: 'pay-tx-seed-1',
+    docId: 'vch-seed-002',
+    docNumber: 'VCH-2026-002',
+    entryType: 'Vendor',
+    partyName: 'National Adhesives & Tapes',
+    paymentDate: '2026-12-06',
+    amount: 6440,
+    isAdvance: false,
+    paymentMode: 'NEFT/RTGS',
+    referenceNo: 'UTR261206004821',
+    remarks: 'First installment cleared via HDFC NEFT',
+    createdAt: '2026-12-06T11:30:00.000Z',
+  },
+  {
+    id: 'pay-tx-seed-2',
+    docId: 'vch-seed-003',
+    docNumber: 'VCH-2026-003',
+    entryType: 'Vendor',
+    partyName: 'Apex Packaging & Boards',
+    paymentDate: '2026-12-02',
+    amount: 9440,
+    isAdvance: false,
+    paymentMode: 'Bank Transfer',
+    referenceNo: 'IMPS984412009',
+    remarks: 'Full settlement against PO-009',
+    createdAt: '2026-12-02T15:10:00.000Z',
+  },
+  {
+    id: 'pay-tx-seed-3',
+    docId: 'inv-seed-111',
+    docNumber: 'INV-SO-111',
+    entryType: 'Sale Order',
+    partyName: 'National Adhesives & Tapes',
+    paymentDate: '2026-12-08',
+    amount: 15000,
+    isAdvance: false,
+    paymentMode: 'UPI',
+    referenceNo: 'UPI634219874512',
+    remarks: 'Part collection received on dispatch',
+    createdAt: '2026-12-08T10:15:00.000Z',
+  },
+  {
+    id: 'pay-tx-seed-4',
+    docId: 'inv-seed-114',
+    docNumber: 'INV-SO-114',
+    entryType: 'Sale Order',
+    partyName: 'Apex Packaging & Boards',
+    paymentDate: '2026-12-04',
+    amount: 16800,
+    isAdvance: false,
+    paymentMode: 'NEFT/RTGS',
+    referenceNo: 'NEFT7712093412',
+    remarks: 'Full invoice collected',
+    createdAt: '2026-12-04T16:40:00.000Z',
+  },
+];
+
+test('Payment ledger seed arrays start completely empty after permanent data wipe', () => {
+  assert.equal(SEED_VENDOR_LEDGER_DOCS.length, 0);
+  assert.equal(SEED_SALES_LEDGER_DOCS.length, 0);
+  assert.equal(INITIAL_PAYMENT_TRANSACTIONS.length, 0);
+  const emptyRows = buildPaymentLedgerRows([], [], [], true);
+  assert.equal(emptyRows.length, 0);
+});
 
 test('normalizeIsoDate converts DD/MM/YYYY and ISO strings to YYYY-MM-DD', () => {
   assert.equal(normalizeIsoDate('2026-12-08'), '2026-12-08');
@@ -21,8 +181,7 @@ test('normalizeIsoDate converts DD/MM/YYYY and ISO strings to YYYY-MM-DD', () =>
 });
 
 test('buildPaymentLedgerRows and calculatePaymentSummaries compute statuses, balances, and Net Cashflow accurately', () => {
-  const rows = buildPaymentLedgerRows([], INITIAL_SALE_ORDERS, INITIAL_PAYMENT_TRANSACTIONS, true);
-  // 3 seed vendor bills + 1 live SO (SO-101) + 2 seed sales invoices = 6 rows
+  const rows = buildPaymentLedgerRows(SAMPLE_VENDOR_BILLS, SAMPLE_SALE_ORDERS, SAMPLE_TRANSACTIONS, true);
   assert.equal(rows.length, 6);
 
   const vch1 = rows.find((r) => r.id === 'vch-seed-001');
@@ -53,11 +212,10 @@ test('buildPaymentLedgerRows and calculatePaymentSummaries compute statuses, bal
 });
 
 test('validatePaymentTransactionInput enforces Balance Due ceiling unless Advance is checked, and transitions Unpaid -> Partial Paid -> Paid', () => {
-  const initialRows = buildPaymentLedgerRows([], [], INITIAL_PAYMENT_TRANSACTIONS, true);
+  const initialRows = buildPaymentLedgerRows(SAMPLE_VENDOR_BILLS, [], SAMPLE_TRANSACTIONS, true);
   const target = initialRows.find((r) => r.id === 'vch-seed-001');
   assert.ok(target);
 
-  // Exceeding Balance Due without Advance should fail validation
   const overResult = validatePaymentTransactionInput(
     {
       entryType: 'Vendor',
@@ -75,7 +233,6 @@ test('validatePaymentTransactionInput enforces Balance Due ceiling unless Advanc
   assert.equal(overResult.valid, false);
   assert.match(overResult.error || '', /cannot exceed Balance Due/i);
 
-  // Exceeding Balance Due WITH Advance checked is allowed
   const advanceResult = validatePaymentTransactionInput(
     {
       entryType: 'Vendor',
@@ -92,7 +249,6 @@ test('validatePaymentTransactionInput enforces Balance Due ceiling unless Advanc
   );
   assert.equal(advanceResult.valid, true);
 
-  // Partial payment moves status Unpaid -> Partial Paid
   const tx1 = createPaymentTransaction(
     {
       entryType: 'Vendor',
@@ -107,12 +263,11 @@ test('validatePaymentTransactionInput enforces Balance Due ceiling unless Advanc
     },
     target
   );
-  const afterPartial = buildPaymentLedgerRows([], [], [...INITIAL_PAYMENT_TRANSACTIONS, tx1], true);
+  const afterPartial = buildPaymentLedgerRows(SAMPLE_VENDOR_BILLS, [], [...SAMPLE_TRANSACTIONS, tx1], true);
   const rowPartial = afterPartial.find((r) => r.id === 'vch-seed-001');
   assert.equal(rowPartial?.status, 'Partial Paid');
   assert.equal(rowPartial?.balanceDue, 11830);
 
-  // Settling remaining balance moves status Partial Paid -> Paid
   const tx2 = createPaymentTransaction(
     {
       entryType: 'Vendor',
@@ -127,7 +282,7 @@ test('validatePaymentTransactionInput enforces Balance Due ceiling unless Advanc
     },
     rowPartial!
   );
-  const afterFull = buildPaymentLedgerRows([], [], [...INITIAL_PAYMENT_TRANSACTIONS, tx1, tx2], true);
+  const afterFull = buildPaymentLedgerRows(SAMPLE_VENDOR_BILLS, [], [...SAMPLE_TRANSACTIONS, tx1, tx2], true);
   const rowPaid = afterFull.find((r) => r.id === 'vch-seed-001');
   assert.equal(rowPaid?.status, 'Paid');
   assert.equal(rowPaid?.balanceDue, 0);
@@ -135,7 +290,7 @@ test('validatePaymentTransactionInput enforces Balance Due ceiling unless Advanc
 });
 
 test('filterPaymentLedgerRows and generatePaymentLedgerCsv filter accurately across tabs, status, dates, party, and search', () => {
-  const rows = buildPaymentLedgerRows([], INITIAL_SALE_ORDERS, INITIAL_PAYMENT_TRANSACTIONS, true);
+  const rows = buildPaymentLedgerRows(SAMPLE_VENDOR_BILLS, SAMPLE_SALE_ORDERS, SAMPLE_TRANSACTIONS, true);
 
   const onlyUnpaid = filterPaymentLedgerRows(rows, {
     activeTab: 'both',

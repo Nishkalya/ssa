@@ -38,7 +38,9 @@ export function calculatePOCounts(orders: PurchaseOrder[]): POCounts {
   const pendingApproval = orders.filter((o) => o.status === 'Pending Approval').length;
   const pendingSendingVendor = orders.filter((o) => o.status === 'Pending Sending Vendor').length;
   const pendingReceiving = orders.filter((o) => o.status === 'Pending Receiving').length;
-  const completeReceiving = orders.filter((o) => o.status === 'Complete Receiving').length;
+  const completeReceiving = orders.filter(
+    (o) => o.status === 'Complete Receiving' || o.status === 'Closed'
+  ).length;
   const allReport = orders.length;
 
   return {
@@ -64,7 +66,9 @@ export function filterPurchaseOrders(
   } else if (tab === 'Pending Receiving') {
     filtered = filtered.filter((o) => o.status === 'Pending Receiving');
   } else if (tab === 'Complete Receiving') {
-    filtered = filtered.filter((o) => o.status === 'Complete Receiving');
+    filtered = filtered.filter(
+      (o) => o.status === 'Complete Receiving' || o.status === 'Closed'
+    );
   } else if (tab === 'All Purchase Report') {
     filtered = filtered;
   }
@@ -161,11 +165,198 @@ export interface GRNReconciliationItem {
   gstPercent: number;
 }
 
+export interface GRNLinkReference {
+  id: string;
+  status?: string;
+  linkedPoIds?: string[];
+  linkedPoNumbers?: string[];
+  items?: Array<{ poId?: string; poNumber?: string }>;
+}
+
+export function normalizeVendorName(vendorName?: string | null): string {
+  return (vendorName || '').trim().toLowerCase();
+}
+
+export function isPOClosedOrReceived(po: PurchaseOrder): boolean {
+  return (
+    po.status === 'Closed' ||
+    po.status === 'Complete Receiving' ||
+    Boolean(po.reconciledGrnNumber)
+  );
+}
+
+/**
+ * Collects all PO IDs and PO Numbers that are already linked to any non-cancelled GRN.
+ * Enforces strict one-time receiving per PO.
+ */
+export function getReceivedPoIdentifiers(grns: GRNLinkReference[]): {
+  poIds: Set<string>;
+  poNumbers: Set<string>;
+} {
+  const poIds = new Set<string>();
+  const poNumbers = new Set<string>();
+
+  for (const grn of grns) {
+    if (grn.status && grn.status.toLowerCase() === 'cancelled') continue;
+
+    if (Array.isArray(grn.linkedPoIds)) {
+      for (const id of grn.linkedPoIds) {
+        if (id && id.trim()) poIds.add(id.trim());
+      }
+    }
+    if (Array.isArray(grn.linkedPoNumbers)) {
+      for (const num of grn.linkedPoNumbers) {
+        const clean = (num || '').trim().toUpperCase();
+        if (clean && clean !== 'EXTRA') poNumbers.add(clean);
+      }
+    }
+    if (Array.isArray(grn.items)) {
+      for (const item of grn.items) {
+        if (item.poId && item.poId.trim()) poIds.add(item.poId.trim());
+        const clean = (item.poNumber || '').trim().toUpperCase();
+        if (clean && clean !== 'EXTRA') poNumbers.add(clean);
+      }
+    }
+  }
+
+  return { poIds, poNumbers };
+}
+
+export function hasActiveGrnForPO(
+  po: Pick<PurchaseOrder, 'id' | 'poNumber'>,
+  grns: GRNLinkReference[]
+): boolean {
+  const { poIds, poNumbers } = getReceivedPoIdentifiers(grns);
+  if (poIds.has(po.id)) return true;
+  const cleanNum = po.poNumber.trim().toUpperCase();
+  return Boolean(cleanNum && poNumbers.has(cleanNum));
+}
+
+/**
+ * Returns only open, unreceived POs eligible for one-time receiving.
+ * - Excludes any PO with status 'Closed' or 'Complete Receiving' (or reconciledGrnNumber)
+ * - Excludes any PO that already has an existing non-cancelled GRN (Pending Approval, Pending Send a Bill, Completed)
+ * - When lockedVendorName is provided, strictly returns POs for that exact vendor only
+ */
+export function getAvailablePOsForReceiving(
+  orders: PurchaseOrder[],
+  grns: GRNLinkReference[],
+  lockedVendorName?: string
+): PurchaseOrder[] {
+  const { poIds, poNumbers } = getReceivedPoIdentifiers(grns);
+  const targetVendor = normalizeVendorName(lockedVendorName);
+
+  return orders.filter((po) => {
+    const isOpenStatus =
+      po.status === 'Pending Receiving' ||
+      po.status === 'Pending Sending Vendor' ||
+      po.status === 'Pending Approval';
+    if (!isOpenStatus) return false;
+    if (isPOClosedOrReceived(po)) return false;
+    if (poIds.has(po.id)) return false;
+    if (poNumbers.has(po.poNumber.trim().toUpperCase())) return false;
+    if (targetVendor && normalizeVendorName(po.vendorName) !== targetVendor) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export interface ValidateGrnSubmissionInput {
+  selectedPoIds: string[];
+  stackedItems: Array<{ poId?: string; poNumber: string }>;
+  orders: PurchaseOrder[];
+  existingGrns: GRNLinkReference[];
+  lockedVendorName?: string;
+}
+
+/**
+ * Validates GRN creation before saving:
+ * 1. Ensures at least one item is present.
+ * 2. Blocks creating a GRN if any selected/referenced PO is already Closed/Received or already has a non-cancelled GRN.
+ * 3. Enforces strict single-vendor lock across all selected/referenced POs.
+ */
+export function validateGrnSubmission(input: ValidateGrnSubmissionInput): {
+  valid: boolean;
+  error?: string;
+  resolvedVendorName?: string;
+} {
+  if (!input.stackedItems || input.stackedItems.length === 0) {
+    return { valid: false, error: 'Add at least one PO or item before saving receiving.' };
+  }
+
+  const referencedPoMap = new Map<string, PurchaseOrder>();
+  for (const poId of input.selectedPoIds) {
+    const found = input.orders.find((o) => o.id === poId);
+    if (found) referencedPoMap.set(found.id, found);
+  }
+  for (const item of input.stackedItems) {
+    if (item.poNumber === 'EXTRA') continue;
+    const found = input.orders.find(
+      (o) =>
+        (item.poId && o.id === item.poId) ||
+        o.poNumber.trim().toUpperCase() === item.poNumber.trim().toUpperCase()
+    );
+    if (found) referencedPoMap.set(found.id, found);
+  }
+
+  const referencedPOs = Array.from(referencedPoMap.values());
+  const { poIds: receivedIds, poNumbers: receivedNumbers } = getReceivedPoIdentifiers(
+    input.existingGrns
+  );
+
+  // 1. One-time receiving check
+  for (const po of referencedPOs) {
+    if (
+      isPOClosedOrReceived(po) ||
+      receivedIds.has(po.id) ||
+      receivedNumbers.has(po.poNumber.trim().toUpperCase())
+    ) {
+      return {
+        valid: false,
+        error: `Purchase Order ${po.poNumber} has already been received or closed and cannot be received again.`,
+      };
+    }
+  }
+
+  // 2. Strict single-vendor lock check
+  if (referencedPOs.length > 0) {
+    const primaryVendor = referencedPOs[0].vendorName.trim();
+    const primaryVendorNorm = normalizeVendorName(primaryVendor);
+
+    for (const po of referencedPOs) {
+      if (normalizeVendorName(po.vendorName) !== primaryVendorNorm) {
+        return {
+          valid: false,
+          error: `A single GRN can only include POs from one vendor. "${po.poNumber}" (${po.vendorName}) does not match locked vendor "${primaryVendor}".`,
+        };
+      }
+    }
+
+    if (
+      input.lockedVendorName &&
+      normalizeVendorName(input.lockedVendorName) !== primaryVendorNorm
+    ) {
+      return {
+        valid: false,
+        error: `Selected PO vendor "${primaryVendor}" does not match locked vendor "${input.lockedVendorName}".`,
+      };
+    }
+
+    return { valid: true, resolvedVendorName: primaryVendor };
+  }
+
+  return {
+    valid: true,
+    resolvedVendorName: input.lockedVendorName?.trim() || undefined,
+  };
+}
+
 /**
  * Reconciles linked Purchase Orders upon final GRN approval:
- * - Updates PO line items, quantities, rates, and line amounts to match physically received totals (including over-quantities & extra items)
+ * - Updates PO line items, quantities, rates, and line amounts to match final approved received quantities (including variance & extra items)
  * - Recalculates PO subtotal, totalGst, and grandTotal
- * - Transitions linked PO status to 'Complete Receiving'
+ * - Automatically closes all linked POs (status -> 'Closed') after one-time receiving
  */
 export function reconcilePurchaseOrdersWithGRN(
   orders: PurchaseOrder[],
@@ -174,22 +365,52 @@ export function reconcilePurchaseOrdersWithGRN(
   grnRcvNumber?: string,
   generatedBillNumber?: string
 ): PurchaseOrder[] {
-  const firstLinkedPoId = linkedPoIds[0];
+  const normalizedLinkedPoIds = new Set(linkedPoIds.map((id) => id.trim()).filter(Boolean));
+  const matchesPoRef = (gi: GRNReconciliationItem, po: PurchaseOrder) =>
+    (Boolean(gi.poId) && gi.poId === po.id) ||
+    (Boolean(gi.poNumber) &&
+      gi.poNumber.trim().toUpperCase() === po.poNumber.trim().toUpperCase());
+
+  const firstLinkedPoId =
+    linkedPoIds[0] ||
+    orders.find((po) => grnItems.some((gi) => matchesPoRef(gi, po)))?.id;
 
   return orders.map((po) => {
     const isLinked =
-      linkedPoIds.includes(po.id) ||
-      grnItems.some((gi) => gi.poId === po.id || gi.poNumber === po.poNumber);
+      normalizedLinkedPoIds.has(po.id) || grnItems.some((gi) => matchesPoRef(gi, po));
 
     if (!isLinked) return po;
 
-    // 1. Reconcile existing PO line items against GRN received quantities and rates
+    // 1. Reconcile existing PO line items against final approved GRN received quantities and rates
+    const usedGrnItemIds = new Set<string>();
+    const poGrnItems = grnItems.filter((gi) => matchesPoRef(gi, po));
+
     const updatedLineItems: POLineItem[] = po.items.map((poItem) => {
-      const matched = grnItems.find(
-        (gi) =>
-          (gi.poId === po.id || gi.poNumber === po.poNumber) &&
-          gi.itemCode === poItem.itemCode
-      );
+      const code = (poItem.itemCode || '').trim().toUpperCase();
+      const name = (poItem.itemName || '').trim().toUpperCase();
+      const size = (poItem.itemSize || '').trim().toUpperCase();
+
+      const matched =
+        poGrnItems.find(
+          (gi) =>
+            !usedGrnItemIds.has(gi.id) &&
+            Boolean(code) &&
+            (gi.itemCode || '').trim().toUpperCase() === code &&
+            (gi.itemName || '').trim().toUpperCase() === name &&
+            (gi.itemSize || '').trim().toUpperCase() === size
+        ) ||
+        poGrnItems.find(
+          (gi) =>
+            !usedGrnItemIds.has(gi.id) &&
+            Boolean(code) &&
+            (gi.itemCode || '').trim().toUpperCase() === code
+        ) ||
+        poGrnItems.find(
+          (gi) =>
+            !usedGrnItemIds.has(gi.id) &&
+            (gi.itemName || '').trim().toUpperCase() === name &&
+            (gi.itemSize || '').trim().toUpperCase() === size
+        );
 
       if (!matched) {
         return {
@@ -201,6 +422,7 @@ export function reconcilePurchaseOrdersWithGRN(
         };
       }
 
+      usedGrnItemIds.add(matched.id);
       const reconciledQty = matched.receivedQuantity;
       const reconciledRate = matched.receivedRate;
       const gst = matched.gstPercent ?? poItem.gstPercent;
@@ -253,7 +475,7 @@ export function reconcilePurchaseOrdersWithGRN(
       subtotal: reconciledTotals.subtotal,
       totalGst: reconciledTotals.totalGst,
       grandTotal: reconciledTotals.grandTotal,
-      status: 'Complete Receiving' as POStatus,
+      status: 'Closed' as POStatus,
       reconciledGrnNumber: grnRcvNumber || po.reconciledGrnNumber,
       generatedBillNumber: generatedBillNumber || po.generatedBillNumber,
       lastUpdated: 'Today',

@@ -3,8 +3,6 @@ import assert from 'node:assert/strict';
 import {
   INITIAL_BASE_UNITS,
   calculateConverterStats,
-  filterConverters,
-  toggleConverterStatus,
   toggleBaseUnitStatus,
   createBaseUnit,
   createConverter,
@@ -13,13 +11,17 @@ import {
   updateConverter,
   deleteConverter,
 } from './uomManagement';
-import { UnitConverter } from '../types/uomManagement';
+import { BaseUnit, UnitConverter } from '../types/uomManagement';
 
-test('Initial base units count is 4 and all active', () => {
-  assert.equal(INITIAL_BASE_UNITS.length, 4);
-  assert.equal(INITIAL_BASE_UNITS.every((b) => b.status === 'Active'), true);
-  const codes = INITIAL_BASE_UNITS.map((b) => b.code);
-  assert.deepEqual(codes, ['UOM-ROLL', 'UOM-SHEET', 'UOM-PIECE', 'UOM-KG']);
+const SAMPLE_BASE_UNITS: BaseUnit[] = [
+  { id: 'bu-1', code: 'UOM-ROLL', name: 'ROLL', status: 'Active', lastUpdated: 'Today' },
+  { id: 'bu-2', code: 'UOM-SHEET', name: 'SHEET', status: 'Active', lastUpdated: 'Today' },
+  { id: 'bu-3', code: 'UOM-PIECE', name: 'PIECE', status: 'Active', lastUpdated: 'Today' },
+  { id: 'bu-4', code: 'UOM-KG', name: 'KILOGRAM (KG)', status: 'Active', lastUpdated: 'Today' },
+];
+
+test('INITIAL_BASE_UNITS starts empty after permanent data wipe', () => {
+  assert.equal(INITIAL_BASE_UNITS.length, 0);
 });
 
 test('calculateConverterStats returns accurate counts', () => {
@@ -52,7 +54,7 @@ test('calculateConverterStats returns accurate counts', () => {
 });
 
 test('createBaseUnit adds new unit and normalizes code', () => {
-  const updated = createBaseUnit(INITIAL_BASE_UNITS, {
+  const updated = createBaseUnit(SAMPLE_BASE_UNITS, {
     code: 'uom-box',
     name: 'Box Unit',
     status: 'Active',
@@ -80,7 +82,7 @@ test('createConverter builds proper ratio string and adds converter', () => {
 });
 
 test('toggleBaseUnitStatus toggles active and inactive', () => {
-  const toggled = toggleBaseUnitStatus(INITIAL_BASE_UNITS, 'bu-1');
+  const toggled = toggleBaseUnitStatus(SAMPLE_BASE_UNITS, 'bu-1');
   const target = toggled.find((b) => b.id === 'bu-1');
   assert.equal(target?.status, 'Inactive');
 
@@ -90,7 +92,7 @@ test('toggleBaseUnitStatus toggles active and inactive', () => {
 });
 
 test('updateBaseUnit and deleteBaseUnit update and remove base units', () => {
-  const updated = updateBaseUnit(INITIAL_BASE_UNITS, 'bu-1', {
+  const updated = updateBaseUnit(SAMPLE_BASE_UNITS, 'bu-1', {
     code: 'uom-rl',
     name: 'ROLL SPOOL',
   });

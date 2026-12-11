@@ -27,15 +27,6 @@ export const INITIAL_USERS: ERPUser[] = [
     isCurrentUser: true,
     createdAt: '2024-01-15',
   },
-  {
-    id: 'user-2',
-    name: 'Mahesh',
-    userId: 'Mahesh',
-    role: 'Admin',
-    status: 'Active',
-    isCurrentUser: false,
-    createdAt: '2024-02-01',
-  },
 ];
 
 export function calculateUserStats(users: ERPUser[], modulesCount: number = ERP_MODULES.length): UserStats {

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   ArrowLeft,
   RotateCw,
@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   Receipt,
   AlertTriangle,
+  Lock,
 } from 'lucide-react';
 import { PurchaseOrder } from '../types/purchaseOrders';
 import { ItemRecord } from '../types/itemManagement';
@@ -26,6 +27,11 @@ import {
   calculateLineAmount,
   reconcilePurchaseOrdersWithGRN,
   formatINR,
+  getAvailablePOsForReceiving,
+  hasActiveGrnForPO,
+  isPOClosedOrReceived,
+  normalizeVendorName,
+  validateGrnSubmission,
 } from '../utils/purchaseOrders';
 import {
   fetchErpStoreFromSupabase,
@@ -115,55 +121,76 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'create'>('list');
 
+  const normalizeGrnRecords = (rawList: any[]): GRNRecord[] =>
+    rawList.map((g: any) => {
+      const rawItems = Array.isArray(g.items) ? g.items : [];
+      const normalizedItems: GRNLineItem[] = rawItems.map((it: any) => {
+        const ordQty = Number(it.orderedQuantity ?? it.orderedQty ?? 0);
+        const recQty = Number(it.receivedQuantity ?? it.receivingQty ?? ordQty);
+        const ordRate = Number(it.orderedRate ?? it.rate ?? 0);
+        const recRate = Number(it.receivedRate ?? it.receivingRate ?? ordRate);
+        const gst = Number(it.gstPercent ?? 0);
+        return {
+          id: String(it.id || `grn-item-${Math.random()}`),
+          poId: it.poId,
+          poNumber: String(it.poNumber || 'EXTRA'),
+          itemCode: String(it.itemCode || ''),
+          itemName: String(it.itemName || ''),
+          itemSize: String(it.itemSize || ''),
+          uom: String(it.uom || 'ROLL'),
+          orderedQuantity: ordQty,
+          receivedQuantity: recQty,
+          orderedRate: ordRate,
+          receivedRate: recRate,
+          gstPercent: gst,
+          amount: Number(it.amount ?? calculateLineAmount(recRate, recQty, gst)),
+        };
+      });
+
+      const derivedPoIds = Array.from(
+        new Set([
+          ...(Array.isArray(g.linkedPoIds) ? g.linkedPoIds : []),
+          ...normalizedItems
+            .map((it) => it.poId)
+            .filter((pid): pid is string => Boolean(pid && String(pid).trim())),
+        ])
+      );
+      const derivedPoNumbers = Array.from(
+        new Set([
+          ...(Array.isArray(g.linkedPoNumbers) ? g.linkedPoNumbers : []),
+          ...normalizedItems
+            .map((it) => it.poNumber)
+            .filter((pn) => Boolean(pn && pn !== 'EXTRA')),
+        ])
+      );
+
+      return {
+        ...g,
+        linkedPoIds: derivedPoIds,
+        linkedPoNumbers: derivedPoNumbers,
+        items: normalizedItems,
+        totalUnitsOrdered: Number(
+          g.totalUnitsOrdered ??
+            normalizedItems.reduce((s, i) => s + i.orderedQuantity, 0)
+        ),
+        totalUnitsReceived: Number(
+          g.totalUnitsReceived ??
+            normalizedItems.reduce((s, i) => s + i.receivedQuantity, 0)
+        ),
+        subtotal: Number(g.subtotal ?? g.totalAmount ?? 0),
+        totalGst: Number(g.totalGst ?? 0),
+        totalAmount: Number(g.totalAmount ?? 0),
+        hasDiscrepancy: Boolean(g.hasDiscrepancy),
+      };
+    });
+
   const [grnList, setGrnList] = useState<GRNRecord[]>(() => {
     try {
       const saved = localStorage.getItem('ssa_grn_records');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed.map((g: any) => {
-            const rawItems = Array.isArray(g.items) ? g.items : [];
-            const normalizedItems: GRNLineItem[] = rawItems.map((it: any) => {
-              const ordQty = Number(it.orderedQuantity ?? it.orderedQty ?? 0);
-              const recQty = Number(it.receivedQuantity ?? it.receivingQty ?? ordQty);
-              const ordRate = Number(it.orderedRate ?? it.rate ?? 0);
-              const recRate = Number(it.receivedRate ?? it.receivingRate ?? ordRate);
-              const gst = Number(it.gstPercent ?? 0);
-              return {
-                id: String(it.id || `grn-item-${Math.random()}`),
-                poId: it.poId,
-                poNumber: String(it.poNumber || 'EXTRA'),
-                itemCode: String(it.itemCode || ''),
-                itemName: String(it.itemName || ''),
-                itemSize: String(it.itemSize || ''),
-                uom: String(it.uom || 'ROLL'),
-                orderedQuantity: ordQty,
-                receivedQuantity: recQty,
-                orderedRate: ordRate,
-                receivedRate: recRate,
-                gstPercent: gst,
-                amount: Number(it.amount ?? calculateLineAmount(recRate, recQty, gst)),
-              };
-            });
-            return {
-              ...g,
-              linkedPoIds: Array.isArray(g.linkedPoIds) ? g.linkedPoIds : [],
-              linkedPoNumbers: Array.isArray(g.linkedPoNumbers) ? g.linkedPoNumbers : [],
-              items: normalizedItems,
-              totalUnitsOrdered: Number(
-                g.totalUnitsOrdered ??
-                  normalizedItems.reduce((s, i) => s + i.orderedQuantity, 0)
-              ),
-              totalUnitsReceived: Number(
-                g.totalUnitsReceived ??
-                  normalizedItems.reduce((s, i) => s + i.receivedQuantity, 0)
-              ),
-              subtotal: Number(g.subtotal ?? g.totalAmount ?? 0),
-              totalGst: Number(g.totalGst ?? 0),
-              totalAmount: Number(g.totalAmount ?? 0),
-              hasDiscrepancy: Boolean(g.hasDiscrepancy),
-            };
-          });
+          return normalizeGrnRecords(parsed);
         }
       }
     } catch {
@@ -193,8 +220,25 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         fetchErpStoreFromSupabase<VendorBillRecord[]>('ssa_vendor_bills'),
       ]);
       if (!active) return;
-      if (Array.isArray(remoteGrns) && remoteGrns.length > 0) setGrnList(remoteGrns);
-      if (Array.isArray(remoteBills) && remoteBills.length > 0) setVendorBills(remoteBills);
+      if (Array.isArray(remoteGrns) && remoteGrns.length > 0) {
+        const normalizedRemote = normalizeGrnRecords(remoteGrns);
+        setGrnList((prev) => {
+          if (prev.length === 0) return normalizedRemote;
+          const existingIds = new Set(prev.map((g) => g.id));
+          const merged = [
+            ...prev,
+            ...normalizedRemote.filter((g) => !existingIds.has(g.id)),
+          ];
+          return merged;
+        });
+      }
+      if (Array.isArray(remoteBills) && remoteBills.length > 0) {
+        setVendorBills((prev) => {
+          if (prev.length === 0) return remoteBills;
+          const existingIds = new Set(prev.map((b) => b.id));
+          return [...prev, ...remoteBills.filter((b) => !existingIds.has(b.id))];
+        });
+      }
     })();
     return () => {
       active = false;
@@ -239,6 +283,13 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   const [selectedPoIds, setSelectedPoIds] = useState<string[]>([]);
   const [stackedItems, setStackedItems] = useState<GRNLineItem[]>([]);
 
+  // Submit / approval guards & inline validation error
+  const [isSubmittingGrn, setIsSubmittingGrn] = useState(false);
+  const submittingGrnRef = useRef(false);
+  const [approvingGrnId, setApprovingGrnId] = useState<string | null>(null);
+  const approvingGrnRef = useRef<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
   // Extra item picker modal state
   const [showExtraItemModal, setShowExtraItemModal] = useState(false);
   const [extraItemSearch, setExtraItemSearch] = useState('');
@@ -282,22 +333,62 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     };
   };
 
-  // Available POs to receive
+  // Strict single-vendor lock derived from the first selected PO
+  const lockedVendorName = useMemo(() => {
+    if (selectedPoIds.length === 0) return '';
+    const firstPo = orders.find((o) => o.id === selectedPoIds[0]);
+    return firstPo?.vendorName?.trim() || selectedVendor.trim();
+  }, [selectedPoIds, orders, selectedVendor]);
+
+  const isVendorLocked = selectedPoIds.length > 0 && Boolean(lockedVendorName);
+
+  // Deduplicated vendor dropdown options (parties + existing PO vendors + active selection)
+  const vendorDropdownOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const options: Array<{ value: string; label: string }> = [];
+
+    for (const p of partyList) {
+      const name = p.name.trim();
+      const key = normalizeVendorName(name);
+      if (name && !seen.has(key)) {
+        seen.add(key);
+        options.push({ value: name, label: `${name} (${p.code})` });
+      }
+    }
+
+    for (const po of orders) {
+      const name = po.vendorName.trim();
+      const key = normalizeVendorName(name);
+      if (name && !seen.has(key)) {
+        seen.add(key);
+        options.push({ value: name, label: name });
+      }
+    }
+
+    const activeName = (isVendorLocked ? lockedVendorName : selectedVendor).trim();
+    const activeKey = normalizeVendorName(activeName);
+    if (activeName && !seen.has(activeKey)) {
+      seen.add(activeKey);
+      options.push({ value: activeName, label: activeName });
+    }
+
+    return options;
+  }, [partyList, orders, isVendorLocked, lockedVendorName, selectedVendor]);
+
+  // Available POs to receive (strictly excludes Closed/Received POs and any PO with an active GRN)
   const availablePOs = useMemo(
-    () =>
-      orders.filter(
-        (o) =>
-          o.status === 'Pending Receiving' ||
-          o.status === 'Pending Sending Vendor' ||
-          o.status === 'Pending Approval'
-      ),
-    [orders]
+    () => getAvailablePOsForReceiving(orders, grnList),
+    [orders, grnList]
   );
 
-  // Filtered POs for dropdown search in Create GRN
+  // Filtered POs for dropdown search in Create GRN (enforces one-time receiving & single-vendor lock)
   const matchingPOs = useMemo(() => {
+    const activeVendorFilter = isVendorLocked
+      ? lockedVendorName
+      : selectedVendor.trim() || undefined;
+    const eligiblePOs = getAvailablePOsForReceiving(orders, grnList, activeVendorFilter);
     const q = poSearchQuery.trim().toLowerCase();
-    return orders.filter((po) => {
+    return eligiblePOs.filter((po) => {
       if (selectedPoIds.includes(po.id)) return false;
       if (!q) return true;
       return (
@@ -305,7 +396,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         po.vendorName.toLowerCase().includes(q)
       );
     });
-  }, [orders, poSearchQuery, selectedPoIds]);
+  }, [orders, grnList, isVendorLocked, lockedVendorName, selectedVendor, poSearchQuery, selectedPoIds]);
 
   // Summary card counts
   const pendingApprovalGrns = useMemo(
@@ -370,10 +461,21 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     setSelectedPoIds([]);
     setStackedItems([]);
     setPoSearchQuery('');
+    setShowPoDropdown(false);
+    setFormError(null);
+    submittingGrnRef.current = false;
+    setIsSubmittingGrn(false);
     setViewMode('create');
   };
 
   const handleOpenCreateReceivingForPO = (po: PurchaseOrder) => {
+    if (isPOClosedOrReceived(po) || hasActiveGrnForPO(po, grnList)) {
+      showToast(
+        `Purchase Order ${po.poNumber} has already been received or closed and cannot be received again.`
+      );
+      return;
+    }
+
     const nextNum = grnList.length + 1;
     setRcvNumber(`RCV-${String(nextNum).padStart(3, '0')}`);
     setReceivingMode('Warehouse');
@@ -409,13 +511,40 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     setStackedItems(newItems);
     setPoSearchQuery('');
     setShowPoDropdown(false);
+    setFormError(null);
+    submittingGrnRef.current = false;
+    setIsSubmittingGrn(false);
     setViewMode('create');
   };
 
   const handleSelectPO = (po: PurchaseOrder) => {
     if (selectedPoIds.includes(po.id)) return;
+
+    // One-time receiving guard
+    if (isPOClosedOrReceived(po) || hasActiveGrnForPO(po, grnList)) {
+      const msg = `Purchase Order ${po.poNumber} has already been received or closed and cannot be selected again.`;
+      setFormError(msg);
+      showToast(msg);
+      setShowPoDropdown(false);
+      return;
+    }
+
+    // Strict single-vendor lock guard
+    if (
+      isVendorLocked &&
+      normalizeVendorName(po.vendorName) !== normalizeVendorName(lockedVendorName)
+    ) {
+      const msg = `Vendor is locked to "${lockedVendorName}". Remove all selected POs first to receive from "${po.vendorName}".`;
+      setFormError(msg);
+      showToast(msg);
+      setShowPoDropdown(false);
+      return;
+    }
+
+    setFormError(null);
     setSelectedPoIds((prev) => [...prev, po.id]);
-    if (!selectedVendor) {
+    // Always lock vendor to the selected PO's vendor when selecting the first PO
+    if (selectedPoIds.length === 0) {
       setSelectedVendor(po.vendorName);
     }
     const newItems: GRNLineItem[] = po.items.map((item) => {
@@ -446,8 +575,15 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   };
 
   const handleRemoveSelectedPO = (poId: string) => {
-    setSelectedPoIds((prev) => prev.filter((id) => id !== poId));
+    const nextPoIds = selectedPoIds.filter((id) => id !== poId);
+    setSelectedPoIds(nextPoIds);
     setStackedItems((prev) => prev.filter((item) => item.poId !== poId));
+    setShowPoDropdown(false);
+    setFormError(null);
+    // Unlock and reset vendor filter once all POs have been deselected
+    if (nextPoIds.length === 0) {
+      setSelectedVendor('');
+    }
   };
 
   const handleAddExtraItem = (catalogItem: ItemRecord) => {
@@ -499,62 +635,113 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   };
 
   const handleRemoveStackedItem = (id: string) => {
-    setStackedItems((prev) => prev.filter((i) => i.id !== id));
+    const targetItem = stackedItems.find((i) => i.id === id);
+    const nextItems = stackedItems.filter((i) => i.id !== id);
+    setStackedItems(nextItems);
+    setFormError(null);
+
+    // If the removed item was the last item for a selected PO, deselect that PO and unlock vendor if none remain
+    if (targetItem?.poId) {
+      const stillHasPoItems = nextItems.some((i) => i.poId === targetItem.poId);
+      if (!stillHasPoItems) {
+        const nextPoIds = selectedPoIds.filter((pid) => pid !== targetItem.poId);
+        setSelectedPoIds(nextPoIds);
+        if (nextPoIds.length === 0) {
+          setSelectedVendor('');
+        }
+      }
+    }
   };
 
   // Step 1: Save GRN into 'Pending Approval' for verification
   const handleConfirmSaveReceiving = () => {
+    if (submittingGrnRef.current || isSubmittingGrn) return;
     if (stackedItems.length === 0) return;
 
-    const linkedPoNumbers = Array.from(
-      new Set(stackedItems.map((i) => i.poNumber).filter((p) => p !== 'EXTRA'))
-    );
+    const validation = validateGrnSubmission({
+      selectedPoIds,
+      stackedItems,
+      orders,
+      existingGrns: grnList,
+      lockedVendorName: isVendorLocked ? lockedVendorName : selectedVendor,
+    });
 
-    const matchedCustomer = partyList.find((p) => p.name === targetCustomerName);
-    const newGrn: GRNRecord = {
-      id: `grn-${Date.now()}`,
-      rcvNumber: rcvNumber.trim() || `RCV-${String(grnList.length + 1).padStart(3, '0')}`,
-      mode: receivingMode,
-      vendorName: selectedVendor.trim() || 'Apex Packaging & Boards',
-      targetCustomerId: receivingMode === 'Direct Shipment' ? matchedCustomer?.id : undefined,
-      targetCustomerName:
-        receivingMode === 'Direct Shipment' ? targetCustomerName.trim() || undefined : undefined,
-      targetDeliveryAddress:
-        receivingMode === 'Direct Shipment'
-          ? targetDeliveryAddress.trim() || matchedCustomer?.address || undefined
-          : undefined,
-      receivingDate,
-      challanNo: challanNo.trim(),
-      remarks: remarks.trim(),
-      linkedPoIds: selectedPoIds,
-      linkedPoNumbers,
-      items: stackedItems,
-      totalUnitsOrdered: createTotals.totalOrdered,
-      totalUnitsReceived: createTotals.totalReceived,
-      subtotal: createTotals.subtotal,
-      totalGst: createTotals.totalGst,
-      totalAmount: createTotals.totalAmount,
-      hasDiscrepancy: createTotals.hasDiscrepancy,
-      status: 'Pending Approval',
-      createdAt: new Date().toISOString(),
-    };
-
-    let linkedSoNumber: string | undefined;
-    if (receivingMode === 'Direct Shipment' && onAutoLinkSaleOrder) {
-      const generatedSo = onAutoLinkSaleOrder(newGrn);
-      if (generatedSo) {
-        linkedSoNumber = generatedSo;
-        newGrn.linkedSoNumber = generatedSo;
-      }
+    if (!validation.valid) {
+      const msg = validation.error || 'Unable to save receiving. Please check selected POs.';
+      setFormError(msg);
+      showToast(msg);
+      return;
     }
 
-    saveGrnList([newGrn, ...grnList]);
-    setViewMode('list');
-    showToast(
-      receivingMode === 'Direct Shipment' && linkedSoNumber
-        ? `Direct Shipment GRN ${newGrn.rcvNumber} recorded & auto-linked Sale Order ${linkedSoNumber} created (Warehouse stock unchanged).`
-        : `Goods Receipt ${newGrn.rcvNumber} recorded in Pending Approval. Click "Approve & Reconcile PO" to sync PO and generate final bill.`
-    );
+    submittingGrnRef.current = true;
+    setIsSubmittingGrn(true);
+    setFormError(null);
+
+    try {
+      const linkedPoNumbers = Array.from(
+        new Set(stackedItems.map((i) => i.poNumber).filter((p) => p !== 'EXTRA'))
+      );
+      const linkedPoIds = Array.from(
+        new Set([
+          ...selectedPoIds,
+          ...stackedItems.map((i) => i.poId).filter((pid): pid is string => Boolean(pid)),
+        ])
+      );
+
+      const matchedCustomer = partyList.find((p) => p.name === targetCustomerName);
+      const newGrn: GRNRecord = {
+        id: `grn-${Date.now()}`,
+        rcvNumber: rcvNumber.trim() || `RCV-${String(grnList.length + 1).padStart(3, '0')}`,
+        mode: receivingMode,
+        vendorName:
+          validation.resolvedVendorName || selectedVendor.trim() || 'Direct Vendor',
+        targetCustomerId: receivingMode === 'Direct Shipment' ? matchedCustomer?.id : undefined,
+        targetCustomerName:
+          receivingMode === 'Direct Shipment' ? targetCustomerName.trim() || undefined : undefined,
+        targetDeliveryAddress:
+          receivingMode === 'Direct Shipment'
+            ? targetDeliveryAddress.trim() || matchedCustomer?.address || undefined
+            : undefined,
+        receivingDate,
+        challanNo: challanNo.trim(),
+        remarks: remarks.trim(),
+        linkedPoIds,
+        linkedPoNumbers,
+        items: stackedItems,
+        totalUnitsOrdered: createTotals.totalOrdered,
+        totalUnitsReceived: createTotals.totalReceived,
+        subtotal: createTotals.subtotal,
+        totalGst: createTotals.totalGst,
+        totalAmount: createTotals.totalAmount,
+        hasDiscrepancy: createTotals.hasDiscrepancy,
+        status: 'Pending Approval',
+        createdAt: new Date().toISOString(),
+      };
+
+      let linkedSoNumber: string | undefined;
+      if (receivingMode === 'Direct Shipment' && onAutoLinkSaleOrder) {
+        const generatedSo = onAutoLinkSaleOrder(newGrn);
+        if (generatedSo) {
+          linkedSoNumber = generatedSo;
+          newGrn.linkedSoNumber = generatedSo;
+        }
+      }
+
+      saveGrnList([newGrn, ...grnList]);
+      setSelectedPoIds([]);
+      setStackedItems([]);
+      setSelectedVendor('');
+      setViewMode('list');
+      showToast(
+        receivingMode === 'Direct Shipment' && linkedSoNumber
+          ? `Direct Shipment GRN ${newGrn.rcvNumber} recorded & auto-linked Sale Order ${linkedSoNumber} created (Warehouse stock unchanged).`
+          : `Goods Receipt ${newGrn.rcvNumber} recorded in Pending Approval. Click "Approve & Reconcile PO" to sync PO and generate final bill.`
+      );
+    } catch (error) {
+      submittingGrnRef.current = false;
+      setIsSubmittingGrn(false);
+      throw error;
+    }
   };
 
   // Update line item quantities/rates inside the Verification / Approval modal prior to approval
@@ -591,91 +778,102 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     saveGrnList(grnList.map((g) => (g.id === updatedGrn.id ? updatedGrn : g)));
   };
 
-  // Step 2: Approval Hook -> Synchronize linked PO(s), transition PO to 'Complete Receiving', and generate Final Vendor Bill
+  // Step 2: Approval Hook -> Synchronize linked PO(s), close linked PO(s), and generate Final Vendor Bill
   const handleApproveAndReconcileGRN = (targetGrn: GRNRecord) => {
-    const billNum = `BILL-${String(vendorBills.length + 1).padStart(3, '0')}`;
-    const totals = computeGrnTotals(targetGrn.items);
+    if (targetGrn.status !== 'Pending Approval') return;
+    if (approvingGrnRef.current === targetGrn.id) return;
 
-    // 1. Reconcile linked Purchase Orders (line items, quantities, rates, taxes, totals, and status -> 'Complete Receiving')
-    const reconciledOrders = reconcilePurchaseOrdersWithGRN(
-      orders,
-      targetGrn.linkedPoIds || [],
-      targetGrn.items.map((item) => ({
-        id: item.id,
-        poId: item.poId,
-        poNumber: item.poNumber,
-        itemCode: item.itemCode,
-        itemName: item.itemName,
-        itemSize: item.itemSize,
-        uom: item.uom,
-        orderedQuantity: item.orderedQuantity,
-        receivedQuantity: item.receivedQuantity,
-        orderedRate: item.orderedRate,
-        receivedRate: item.receivedRate,
-        gstPercent: item.gstPercent,
-      })),
-      targetGrn.rcvNumber,
-      billNum
-    );
-    onUpdateOrders(reconciledOrders);
+    approvingGrnRef.current = targetGrn.id;
+    setApprovingGrnId(targetGrn.id);
 
-    // 2. Generate Final Vendor Bill reflecting the reconciled totals
-    const newBill: VendorBillRecord = {
-      id: `bill-${Date.now()}`,
-      billNumber: billNum,
-      grnId: targetGrn.id,
-      rcvNumber: targetGrn.rcvNumber,
-      vendorName: targetGrn.vendorName,
-      billDate: targetGrn.receivingDate,
-      linkedPoNumbers: targetGrn.linkedPoNumbers,
-      subtotal: totals.subtotal,
-      totalGst: totals.totalGst,
-      grandTotal: totals.totalAmount,
-      items: targetGrn.items,
-      status: 'Generated',
-      createdAt: new Date().toISOString(),
-    };
-    saveVendorBills([newBill, ...vendorBills]);
-    if (onVendorBillGenerated) {
-      onVendorBillGenerated(newBill);
-    }
+    try {
+      const billNum = `BILL-${String(vendorBills.length + 1).padStart(3, '0')}`;
+      const totals = computeGrnTotals(targetGrn.items);
 
-    // 3. Update GRN status to 'Pending Send a Bill' and link generated bill number
-    const updatedGrn: GRNRecord = {
-      ...targetGrn,
-      totalUnitsOrdered: totals.totalOrdered,
-      totalUnitsReceived: totals.totalReceived,
-      subtotal: totals.subtotal,
-      totalGst: totals.totalGst,
-      totalAmount: totals.totalAmount,
-      hasDiscrepancy: totals.hasDiscrepancy,
-      status: 'Pending Send a Bill',
-      generatedBillNumber: billNum,
-    };
+      // 1. Reconcile linked Purchase Orders (line items, quantities, rates, taxes, totals, and status -> 'Closed')
+      const reconciledOrders = reconcilePurchaseOrdersWithGRN(
+        orders,
+        targetGrn.linkedPoIds || [],
+        targetGrn.items.map((item) => ({
+          id: item.id,
+          poId: item.poId,
+          poNumber: item.poNumber,
+          itemCode: item.itemCode,
+          itemName: item.itemName,
+          itemSize: item.itemSize,
+          uom: item.uom,
+          orderedQuantity: item.orderedQuantity,
+          receivedQuantity: item.receivedQuantity,
+          orderedRate: item.orderedRate,
+          receivedRate: item.receivedRate,
+          gstPercent: item.gstPercent,
+        })),
+        targetGrn.rcvNumber,
+        billNum
+      );
+      onUpdateOrders(reconciledOrders);
 
-    // 4. Sync Direct Shipment auto-linked Sale Order OR add Warehouse Stock for standard GRN
-    let linkedSoNumber = updatedGrn.linkedSoNumber;
-    if (updatedGrn.mode === 'Direct Shipment' && onAutoLinkSaleOrder) {
-      const syncedSo = onAutoLinkSaleOrder(updatedGrn);
-      if (syncedSo) {
-        linkedSoNumber = syncedSo;
-        updatedGrn.linkedSoNumber = syncedSo;
+      // 2. Generate Final Vendor Bill reflecting the reconciled totals
+      const newBill: VendorBillRecord = {
+        id: `bill-${Date.now()}`,
+        billNumber: billNum,
+        grnId: targetGrn.id,
+        rcvNumber: targetGrn.rcvNumber,
+        vendorName: targetGrn.vendorName,
+        billDate: targetGrn.receivingDate,
+        linkedPoNumbers: targetGrn.linkedPoNumbers,
+        subtotal: totals.subtotal,
+        totalGst: totals.totalGst,
+        grandTotal: totals.totalAmount,
+        items: targetGrn.items,
+        status: 'Generated',
+        createdAt: new Date().toISOString(),
+      };
+      saveVendorBills([newBill, ...vendorBills]);
+      if (onVendorBillGenerated) {
+        onVendorBillGenerated(newBill);
       }
-    } else if (updatedGrn.mode === 'Warehouse' && onWarehouseStockReceived) {
-      onWarehouseStockReceived(updatedGrn);
+
+      // 3. Update GRN status to 'Pending Send a Bill' and link generated bill number
+      const updatedGrn: GRNRecord = {
+        ...targetGrn,
+        totalUnitsOrdered: totals.totalOrdered,
+        totalUnitsReceived: totals.totalReceived,
+        subtotal: totals.subtotal,
+        totalGst: totals.totalGst,
+        totalAmount: totals.totalAmount,
+        hasDiscrepancy: totals.hasDiscrepancy,
+        status: 'Pending Send a Bill',
+        generatedBillNumber: billNum,
+      };
+
+      // 4. Sync Direct Shipment auto-linked Sale Order OR add Warehouse Stock for standard GRN
+      let linkedSoNumber = updatedGrn.linkedSoNumber;
+      if (updatedGrn.mode === 'Direct Shipment' && onAutoLinkSaleOrder) {
+        const syncedSo = onAutoLinkSaleOrder(updatedGrn);
+        if (syncedSo) {
+          linkedSoNumber = syncedSo;
+          updatedGrn.linkedSoNumber = syncedSo;
+        }
+      } else if (updatedGrn.mode === 'Warehouse' && onWarehouseStockReceived) {
+        onWarehouseStockReceived(updatedGrn);
+      }
+
+      saveGrnList(grnList.map((g) => (g.id === updatedGrn.id ? updatedGrn : g)));
+
+      if (viewingGrn && viewingGrn.id === updatedGrn.id) {
+        setViewingGrn(updatedGrn);
+      }
+
+      showToast(
+        updatedGrn.mode === 'Direct Shipment' && linkedSoNumber
+          ? `GRN ${targetGrn.rcvNumber} approved! Linked PO(s) updated & Closed, Auto-linked Sale Order ${linkedSoNumber} synced, & Vendor Bill ${billNum} (${formatINR(totals.totalAmount)}) generated.`
+          : `GRN ${targetGrn.rcvNumber} approved! Linked PO(s) reconciled & Closed, and Final Vendor Bill ${billNum} (${formatINR(totals.totalAmount)}) generated.`
+      );
+    } finally {
+      approvingGrnRef.current = null;
+      setApprovingGrnId(null);
     }
-
-    saveGrnList(grnList.map((g) => (g.id === updatedGrn.id ? updatedGrn : g)));
-
-    if (viewingGrn && viewingGrn.id === updatedGrn.id) {
-      setViewingGrn(updatedGrn);
-    }
-
-    showToast(
-      updatedGrn.mode === 'Direct Shipment' && linkedSoNumber
-        ? `GRN ${targetGrn.rcvNumber} approved! Auto-linked Sale Order ${linkedSoNumber} synced (no warehouse stock change) & Vendor Bill ${billNum} (${formatINR(totals.totalAmount)}) generated.`
-        : `GRN ${targetGrn.rcvNumber} approved! Linked PO(s) reconciled & moved to Complete Receiving, and Final Vendor Bill ${billNum} (${formatINR(totals.totalAmount)}) generated.`
-    );
   };
 
   const renderDiscrepancyBadge = (item: GRNLineItem) => {
@@ -827,29 +1025,45 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
-                Vendor / Party Name
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Vendor / Party Name
+                </label>
+                {isVendorLocked && (
+                  <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-[#115e38] bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded-md">
+                    <Lock className="w-2.5 h-2.5" />
+                    <span>Locked to PO vendor</span>
+                  </span>
+                )}
+              </div>
               <div className="relative">
                 <select
-                  value={selectedVendor}
-                  onChange={(e) => setSelectedVendor(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#115e38] appearance-none pr-9 cursor-pointer"
+                  aria-label="Vendor / Party Name"
+                  value={isVendorLocked ? lockedVendorName : selectedVendor}
+                  disabled={isVendorLocked}
+                  onChange={(e) => {
+                    if (isVendorLocked) return;
+                    setSelectedVendor(e.target.value);
+                    setFormError(null);
+                  }}
+                  className={`w-full px-3.5 py-2.5 text-xs border rounded-xl appearance-none pr-9 focus:outline-none focus:ring-1 focus:ring-[#115e38] ${
+                    isVendorLocked
+                      ? 'bg-emerald-50/50 border-emerald-200 text-slate-900 font-semibold cursor-not-allowed'
+                      : 'bg-white border-[#e2e8f0] text-slate-700 cursor-pointer'
+                  }`}
                 >
                   <option value="">Auto-filled on PO select or pick vendor...</option>
-                  {partyList.map((p) => (
-                    <option key={p.id} value={p.name}>
-                      {p.name} ({p.code})
+                  {vendorDropdownOptions.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
                     </option>
                   ))}
-                  <option value="Apex Packaging & Boards">
-                    Apex Packaging & Boards (VND-001)
-                  </option>
-                  <option value="National Adhesives & Tapes">
-                    National Adhesives & Tapes (VND-002)
-                  </option>
                 </select>
-                <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                {isVendorLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-[#115e38] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                ) : (
+                  <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                )}
               </div>
             </div>
 
@@ -958,15 +1172,37 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           )}
         </div>
 
+        {/* Inline Validation Error Banner */}
+        {formError && (
+          <div
+            role="alert"
+            className="bg-red-50 border border-red-200 rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-xs text-red-800"
+          >
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-600 shrink-0" />
+              <span className="font-medium">{formError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFormError(null)}
+              className="text-red-500 hover:text-red-700 cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* 2. Search & Select Purchase Orders (PO) Card */}
         <div className="bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs space-y-3 relative">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
               <h2 className="text-sm font-bold text-slate-900">
                 2. Search & Select Purchase Orders (PO)
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Search and pick one or more POs. Each selected PO&apos;s items will stack below automatically.
+                {isVendorLocked
+                  ? `Showing only open, unreceived POs for locked vendor "${lockedVendorName}". Remove all selected POs to switch vendor.`
+                  : 'Search and pick one or more open POs from a single vendor. Each PO can only be received once.'}
               </p>
             </div>
             <span className="text-xs font-mono text-slate-500 shrink-0">
@@ -976,7 +1212,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
 
           {/* Selected PO Pills */}
           {selectedPoIds.length > 0 && (
-            <div className="flex items-center gap-2 flex-wrap pt-1">
+            <div className="relative z-20 flex items-center gap-2 flex-wrap pt-1">
               {selectedPoIds.map((poId) => {
                 const poObj = orders.find((o) => o.id === poId);
                 if (!poObj) return null;
@@ -989,6 +1225,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                     <span className="text-slate-500 font-normal">({poObj.vendorName})</span>
                     <button
                       type="button"
+                      aria-label={`Remove ${poObj.poNumber}`}
                       onClick={() => handleRemoveSelectedPO(poId)}
                       className="text-slate-400 hover:text-red-600 ml-1 cursor-pointer"
                     >
@@ -1007,11 +1244,18 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               type="text"
               value={poSearchQuery}
               onFocus={() => setShowPoDropdown(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setShowPoDropdown(false);
+              }}
               onChange={(e) => {
                 setPoSearchQuery(e.target.value);
                 setShowPoDropdown(true);
               }}
-              placeholder="Type PO number (e.g. PO-101) or vendor name to search and add..."
+              placeholder={
+                isVendorLocked
+                  ? `Search open POs for ${lockedVendorName}...`
+                  : 'Type PO number (e.g. PO-101) or vendor name to search and add...'
+              }
               className="w-full pl-10 pr-9 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
             />
             {showPoDropdown && (
@@ -1047,7 +1291,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                     ))
                   ) : (
                     <div className="p-4 text-center text-xs text-slate-400">
-                      No matching Purchase Orders available to stack.
+                      {isVendorLocked
+                        ? `No other open, unreceived Purchase Orders available for ${lockedVendorName}.`
+                        : 'No matching open, unreceived Purchase Orders available to stack.'}
                     </div>
                   )}
                 </div>
@@ -1238,23 +1484,29 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           <div className="flex items-center gap-2.5 self-end sm:self-auto">
             <button
               type="button"
-              onClick={() => setViewMode('list')}
-              className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer"
+              disabled={isSubmittingGrn}
+              onClick={() => {
+                submittingGrnRef.current = false;
+                setIsSubmittingGrn(false);
+                setFormError(null);
+                setViewMode('list');
+              }}
+              className="px-4 py-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={stackedItems.length === 0}
+              disabled={stackedItems.length === 0 || isSubmittingGrn}
               onClick={handleConfirmSaveReceiving}
               className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
-                stackedItems.length > 0
+                stackedItems.length > 0 && !isSubmittingGrn
                   ? 'bg-[#115e38] hover:bg-[#0d4a2c] text-white cursor-pointer shadow-xs'
                   : 'bg-[#115e38]/50 text-white/90 cursor-not-allowed'
               }`}
             >
               <PackageCheck className="w-4 h-4" />
-              <span>Confirm & Save Receiving</span>
+              <span>{isSubmittingGrn ? 'Saving...' : 'Confirm & Save Receiving'}</span>
             </button>
           </div>
         </div>
@@ -1652,11 +1904,16 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                           {isPendingApproval && (
                             <button
                               type="button"
+                              disabled={approvingGrnId === grn.id}
                               onClick={() => handleApproveAndReconcileGRN(grn)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-[11px] font-semibold cursor-pointer shadow-xs"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-[11px] font-semibold cursor-pointer shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
                             >
                               <CheckCircle2 className="w-3 h-3" />
-                              <span>Approve & Reconcile PO</span>
+                              <span>
+                                {approvingGrnId === grn.id
+                                  ? 'Approving...'
+                                  : 'Approve & Reconcile PO'}
+                              </span>
                             </button>
                           )}
 
@@ -1875,11 +2132,16 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                 {viewingGrn.status === 'Pending Approval' && (
                   <button
                     type="button"
+                    disabled={approvingGrnId === viewingGrn.id}
                     onClick={() => handleApproveAndReconcileGRN(viewingGrn)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-xl text-xs font-semibold cursor-pointer shadow-xs"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-xl text-xs font-semibold cursor-pointer shadow-xs disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Approve, Sync PO & Generate Final Bill</span>
+                    <span>
+                      {approvingGrnId === viewingGrn.id
+                        ? 'Approving...'
+                        : 'Approve, Sync PO & Generate Final Bill'}
+                    </span>
                   </button>
                 )}
               </div>

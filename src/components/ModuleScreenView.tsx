@@ -55,7 +55,7 @@ export const ModuleScreenView: React.FC<ModuleScreenViewProps> = ({
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
           <div className="text-xs text-slate-400 uppercase font-semibold">Authorized Accounts</div>
           <div className="text-xl font-bold text-slate-900 mt-2 font-mono">
-            2 Admins
+            1 Admin
           </div>
           <p className="text-xs text-slate-500 mt-2">
             Configured through User Management & RBAC rules.

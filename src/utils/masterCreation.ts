@@ -3,344 +3,115 @@ import {
   MasterCounts,
   MasterFilterTab,
 } from '../types/masterCreation';
+import { ItemRecord } from '../types/itemManagement';
+import { PartyRecord } from '../types/partyManagement';
+import { BaseUnit, UnitConverter } from '../types/uomManagement';
 
-export const INITIAL_MASTER_RECORDS: MasterRecord[] = [
-  // 4 UoM Records
-  {
-    id: 'uom-1',
-    code: 'UOM-ROLL',
-    name: 'ROLL',
-    subText: 'Standard Continuous Spool / Roll',
-    type: 'UoM',
-    typeLabel: 'UoM',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'uom-2',
-    code: 'UOM-SHEET',
-    name: 'SHEET',
-    subText: 'Flat Cut Caliper Sheet Spec',
-    type: 'UoM',
-    typeLabel: 'UoM',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'uom-3',
-    code: 'UOM-PIECE',
-    name: 'PIECE',
-    subText: 'Discrete Unit Pack Piece',
-    type: 'UoM',
-    typeLabel: 'UoM',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'uom-4',
-    code: 'UOM-KG',
-    name: 'KILOGRAM (KG)',
-    subText: 'Metric Net Weight · 1000g Basis',
-    type: 'UoM',
-    typeLabel: 'UoM',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
+export const INITIAL_MASTER_RECORDS: MasterRecord[] = [];
 
-  // 2 Party Records
-  {
-    id: 'vnd-1',
-    code: 'VND-001',
-    name: 'Apex Packaging & Boards',
-    subText: 'Supplier Code: APX-992 · Raw Board & Corrugated Sheets',
-    type: 'Party',
-    typeLabel: 'Party · Vendor',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'vnd-2',
-    code: 'VND-002',
-    name: 'National Adhesives & Tapes',
-    subText: 'Supplier Code: NAT-410 · Industrial Solvent & Hot Melts',
-    type: 'Party',
-    typeLabel: 'Party · Vendor',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
+export interface UnifiedMasterInputs {
+  masterRecords: MasterRecord[];
+  itemsList: ItemRecord[];
+  partyList: PartyRecord[];
+  baseUnits?: BaseUnit[];
+  converters?: UnitConverter[];
+}
 
-  // 27 Items Records
-  {
-    id: 'itm-1',
-    code: 'ITM-01',
-    name: 'ADHESIVE TAPE - ABRO MASKING',
-    subText: 'Size: 1 INCH X 25 MTR · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-2',
-    code: 'ITM-02',
-    name: 'MUDA BOARD - PREMIUM RIGID',
-    subText: 'Size: 32 X 40 INCH · 2.5 MM · SHEET',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-3',
-    code: 'ITM-03',
-    name: 'KRAFT LINER BOARD',
-    subText: 'Size: 250 GSM · REEL 48 INCH · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-4',
-    code: 'ITM-04',
-    name: 'BOPP PACKAGING TAPE CLEAR',
-    subText: 'Size: 2 INCH X 65 MTR · 45 MIC · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-5',
-    code: 'ITM-05',
-    name: 'BOPP PACKAGING TAPE BROWN',
-    subText: 'Size: 2 INCH X 65 MTR · 48 MIC · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-6',
-    code: 'ITM-06',
-    name: 'CORRUGATED BOX 3-PLY',
-    subText: 'Size: 12 X 9 X 6 INCH · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-7',
-    code: 'ITM-07',
-    name: 'CORRUGATED BOX 5-PLY HEAVY',
-    subText: 'Size: 18 X 14 X 10 INCH · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-8',
-    code: 'ITM-08',
-    name: 'STRETCH FILM WRAP INDUSTRIAL',
-    subText: 'Size: 500 MM X 23 MIC · 3 KG · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-9',
-    code: 'ITM-09',
-    name: 'BUBBLE WRAP ROLL AIR CUSHION',
-    subText: 'Size: 1 MTR X 100 MTR · 10 MM BUBBLE · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-10',
-    code: 'ITM-10',
-    name: 'AIR CUSHION POUCH',
-    subText: 'Size: 200 X 150 MM · 100/PKT · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-11',
-    code: 'ITM-11',
-    name: 'MAGNET - CIRCULAR DISC NEODYMIUM',
-    subText: 'Size: 10 MM DIA X 2 MM THICK · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-12',
-    code: 'ITM-12',
-    name: 'MAGNET - RECTANGULAR STRIP',
-    subText: 'Size: 25 X 10 X 3 MM · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-13',
-    code: 'ITM-13',
-    name: 'SELF ADHESIVE REINFORCING PAPER',
-    subText: 'Size: 70 GSM · 50 MTR ROLL · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-14',
-    code: 'ITM-14',
-    name: 'POLY STRAPPING BAND PP',
-    subText: 'Size: 12 MM X 0.6 MM · 1000 MTR · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-15',
-    code: 'ITM-15',
-    name: 'MANUAL METAL STRAP SEALS',
-    subText: 'Size: 12 MM TIN PLATED · 1000/BOX · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-16',
-    code: 'ITM-16',
-    name: 'EDGE PROTECTOR CORNER ANGLE',
-    subText: 'Size: 50 X 50 X 4 MM X 1 MTR · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-17',
-    code: 'ITM-17',
-    name: 'JELLY GLUE - BINDING GRADE',
-    subText: 'Size: HOT MELT CAKE 25 KG · KG',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-18',
-    code: 'ITM-18',
-    name: 'PVA COLD GLUE ADHESIVE',
-    subText: 'Size: GRADE D3 FAST SETTING · 50 KG DRUM · KG',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-19',
-    code: 'ITM-19',
-    name: 'HOT MELT GLUE STICKS',
-    subText: 'Size: 11 MM DIA X 300 MM · 1 KG PKT · KG',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-20',
-    code: 'ITM-20',
-    name: 'SILICA GEL DESICCANT POUCH',
-    subText: 'Size: 5 GRAM POUCHES · 500/PKT · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-21',
-    code: 'ITM-21',
-    name: 'FOAM PADDING SHEET EPE',
-    subText: 'Size: 2 MM X 1 MTR X 250 MTR · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-22',
-    code: 'ITM-22',
-    name: 'AIR BUBBLE BAG ENVELOPE',
-    subText: 'Size: 9 X 12 INCH SELF-SEAL · PIECE',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-23',
-    code: 'ITM-23',
-    name: 'TAMPER EVIDENT SECURITY TAPE',
-    subText: 'Size: 50 MM X 50 MTR RED VOID · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-24',
-    code: 'ITM-24',
-    name: 'FIBERGLASS REINFORCED TAPE',
-    subText: 'Size: 48 MM CROSS-WEAVE HEAVY · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-25',
-    code: 'ITM-25',
-    name: 'HEAT SHRINK POLY TUBE',
-    subText: 'Size: 300 MM WIDTH X 30 MIC · ROLL',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-26',
-    code: 'ITM-26',
-    name: 'GREY BOARD PAPER',
-    subText: 'Size: 1200 GSM · 30 X 40 INCH · SHEET',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'itm-27',
-    code: 'ITM-27',
-    name: 'DUPLEX BOARD COATED',
-    subText: 'Size: 300 GSM LWC · 31 X 41 INCH · SHEET',
-    type: 'Items',
-    typeLabel: 'Items',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-];
+/**
+ * Unifies explicit `masterRecords` (e.g. Categories or directly inserted `ssa_master_records` rows)
+ * with domain-specific master tables (`ssa_items`, `ssa_parties`, Base Units, and Unit Converters)
+ * so every record present in Supabase is automatically displayed and accurately counted on the
+ * Master Creation Dashboard without duplicates.
+ */
+export function buildUnifiedMasterRecords({
+  masterRecords,
+  itemsList,
+  partyList,
+  baseUnits = [],
+  converters = [],
+}: UnifiedMasterInputs): MasterRecord[] {
+  const unified: MasterRecord[] = [];
+  const seenIds = new Set<string>();
+  const seenTypeCode = new Set<string>();
+
+  const register = (record: MasterRecord) => {
+    const idKey = record.id ? record.id.trim() : '';
+    const typeCodeKey = `${record.type}::${record.code.trim().toUpperCase()}`;
+    if (idKey && seenIds.has(idKey)) return;
+    if (record.code.trim() && seenTypeCode.has(typeCodeKey)) return;
+    if (idKey) seenIds.add(idKey);
+    if (record.code.trim()) seenTypeCode.add(typeCodeKey);
+    unified.push(record);
+  };
+
+  for (const item of itemsList) {
+    const subParts = [
+      item.size ? `Size: ${item.size}` : '',
+      item.category || '',
+      item.uom || '',
+    ].filter((part) => part.trim() !== '');
+    register({
+      id: item.id,
+      code: item.code,
+      name: item.name,
+      subText: subParts.length > 0 ? subParts.join(' · ') : undefined,
+      type: 'Items',
+      typeLabel: 'Items',
+      lastUpdated: item.lastUpdated || 'Today',
+      status: item.status,
+    });
+  }
+
+  for (const party of partyList) {
+    const subParts = [
+      party.gstNumber ? `GST: ${party.gstNumber}` : '',
+      party.phoneNumber || '',
+      party.address || '',
+    ].filter((part) => part.trim() !== '');
+    register({
+      id: party.id,
+      code: party.code,
+      name: party.name,
+      subText: subParts.length > 0 ? subParts.join(' · ') : undefined,
+      type: 'Party',
+      typeLabel: `Party · ${party.partyType || 'Vendor'}`,
+      lastUpdated: party.lastUpdated || 'Today',
+      status: party.status,
+    });
+  }
+
+  for (const unit of baseUnits) {
+    register({
+      id: unit.id,
+      code: unit.code,
+      name: unit.name,
+      subText: 'Base Unit',
+      type: 'UoM',
+      typeLabel: 'UoM · Base Unit',
+      lastUpdated: unit.lastUpdated || 'Today',
+      status: unit.status,
+    });
+  }
+
+  for (const conv of converters) {
+    register({
+      id: conv.id,
+      code: conv.code,
+      name: conv.name,
+      subText: conv.ratio || `${conv.baseUnit} → ${conv.converterUnit}`,
+      type: 'UoM',
+      typeLabel: 'UoM · Converter',
+      lastUpdated: conv.lastUpdated || 'Today',
+      status: conv.status,
+    });
+  }
+
+  for (const record of masterRecords) {
+    register(record);
+  }
+
+  return unified;
+}
 
 export function calculateMasterCounts(records: MasterRecord[]): MasterCounts {
   const total = records.length;

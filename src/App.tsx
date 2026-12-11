@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Menu, Database, RefreshCw, Loader2 } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Menu } from 'lucide-react';
 import { ERPUser } from './types/erp';
 import {
   INITIAL_USERS,
@@ -25,15 +25,36 @@ import { PartyManagementView } from './components/PartyManagementView';
 import { UomManagementView } from './components/UomManagementView';
 import {
   INITIAL_MASTER_RECORDS,
+  buildUnifiedMasterRecords,
   toggleRecordStatus,
   updateMasterRecord,
   deleteMasterRecord,
 } from './utils/masterCreation';
 import { MasterRecord } from './types/masterCreation';
 import { ItemRecord } from './types/itemManagement';
-import { INITIAL_ITEMS, toggleItemStatus } from './utils/itemManagement';
+import {
+  INITIAL_ITEMS,
+  toggleItemStatus,
+  updateItem,
+  deleteItem,
+} from './utils/itemManagement';
 import { PartyRecord } from './types/partyManagement';
-import { INITIAL_PARTIES, togglePartyStatus } from './utils/partyManagement';
+import {
+  INITIAL_PARTIES,
+  togglePartyStatus,
+  updateParty,
+  deleteParty,
+} from './utils/partyManagement';
+import { BaseUnit, UnitConverter } from './types/uomManagement';
+import {
+  INITIAL_BASE_UNITS,
+  toggleBaseUnitStatus,
+  toggleConverterStatus,
+  updateBaseUnit,
+  deleteBaseUnit,
+  updateConverter,
+  deleteConverter,
+} from './utils/uomManagement';
 import { PurchaseOrdersView } from './components/PurchaseOrdersView';
 import {
   PurchaseReceivingView,
@@ -95,13 +116,7 @@ import {
 import {
   fetchErpStoreFromSupabase,
   syncErpStoreToSupabase,
-  checkSupabaseConnection,
-  syncAllLocalDataToSupabase,
-  loadMigrationLogs,
-  SupabaseConnectionStatus,
 } from './lib/supabase';
-import { MigrationLogEntry, MigrationRunSummary } from './utils/supabaseMapper';
-import { SupabaseSyncModal } from './components/SupabaseSyncModal';
 
 export default function App() {
   // Master Creation sub-view ('dashboard' | 'items' | 'party' | 'uom')
@@ -147,6 +162,33 @@ export default function App() {
       // fallback
     }
     return INITIAL_PARTIES;
+  });
+
+  // Base Units & Unit Converters state (persisted to localStorage + Supabase)
+  const [baseUnits, setBaseUnits] = useState<BaseUnit[]>(() => {
+    try {
+      const saved = localStorage.getItem('ssa_base_units');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return INITIAL_BASE_UNITS;
+  });
+
+  const [converters, setConverters] = useState<UnitConverter[]>(() => {
+    try {
+      const saved = localStorage.getItem('ssa_unit_converters');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
   });
 
   // Purchase Orders state
@@ -289,13 +331,51 @@ export default function App() {
     return [];
   });
 
-  // Hydrate records from Supabase only after connection check confirms tables exist
+  // Hydration and background sync guards to prevent pre-hydration empty-state overwrites
+  const hasHydratedRef = useRef(false);
+  const lastSyncedJsonRef = useRef<Record<string, string>>({});
+  const initialSnapshotJsonRef = useRef<Record<string, string>>({});
+  const dirtyBeforeHydrationRef = useRef<Set<string>>(new Set());
+  const lastHydrateAtRef = useRef<number>(0);
+
+  const persistCollection = useCallback((storeKey: string, value: unknown) => {
+    const serialized = JSON.stringify(value);
+    if (!(storeKey in initialSnapshotJsonRef.current)) {
+      initialSnapshotJsonRef.current[storeKey] = serialized;
+      // Skip writing initial pre-hydration state to Supabase
+      return;
+    }
+
+    if (!hasHydratedRef.current) {
+      // User mutated state before initial cloud hydration finished — cache locally and mark dirty
+      if (serialized !== initialSnapshotJsonRef.current[storeKey]) {
+        dirtyBeforeHydrationRef.current.add(storeKey);
+        try {
+          localStorage.setItem(storeKey, serialized);
+        } catch {
+          // ignore localStorage quota errors
+        }
+      }
+      return;
+    }
+
+    if (lastSyncedJsonRef.current[storeKey] === serialized) {
+      return;
+    }
+
+    lastSyncedJsonRef.current[storeKey] = serialized;
+    void syncErpStoreToSupabase(storeKey, value);
+  }, []);
+
+  // Automatically fetch all existing ERP records from Supabase on page load & background refresh
   const hydrateFromSupabase = useCallback(async () => {
     try {
       const [
         remoteMaster,
         remoteItems,
         remoteParties,
+        remoteBaseUnits,
+        remoteConverters,
         remotePOs,
         remoteUsers,
         remoteSOs,
@@ -310,6 +390,8 @@ export default function App() {
         fetchErpStoreFromSupabase<MasterRecord[]>('ssa_master_records'),
         fetchErpStoreFromSupabase<ItemRecord[]>('ssa_items_list'),
         fetchErpStoreFromSupabase<PartyRecord[]>('ssa_parties_list'),
+        fetchErpStoreFromSupabase<BaseUnit[]>('ssa_base_units'),
+        fetchErpStoreFromSupabase<UnitConverter[]>('ssa_unit_converters'),
         fetchErpStoreFromSupabase<PurchaseOrder[]>('ssa_purchase_orders'),
         fetchErpStoreFromSupabase<ERPUser[]>('ssa_erp_users'),
         fetchErpStoreFromSupabase<SaleOrder[]>('ssa_sale_orders'),
@@ -321,71 +403,125 @@ export default function App() {
         fetchErpStoreFromSupabase<TaskActivityLog[]>('ssa_task_activity_logs'),
         fetchErpStoreFromSupabase<TaskNotification[]>('ssa_task_notifications'),
       ]);
-      if (Array.isArray(remoteMaster) && remoteMaster.length > 0) setMasterRecords(remoteMaster);
-      if (Array.isArray(remoteItems) && remoteItems.length > 0) setItemsList(remoteItems);
-      if (Array.isArray(remoteParties) && remoteParties.length > 0) setPartyList(remoteParties);
-      if (Array.isArray(remotePOs)) setPurchaseOrders(remotePOs);
-      if (Array.isArray(remoteUsers) && remoteUsers.length > 0) setUsers(remoteUsers);
-      if (Array.isArray(remoteSOs)) setSaleOrders(remoteSOs);
-      if (Array.isArray(remoteBills)) setVendorBills(remoteBills);
-      if (Array.isArray(remotePayments)) setPaymentTransactions(remotePayments);
-      if (Array.isArray(remoteTasks)) setTasks(remoteTasks);
-      if (Array.isArray(remoteTaskComments)) setTaskComments(remoteTaskComments);
-      if (Array.isArray(remoteTaskAttachments)) setTaskAttachments(remoteTaskAttachments);
-      if (Array.isArray(remoteTaskLogs)) setTaskActivityLogs(remoteTaskLogs);
-      if (Array.isArray(remoteTaskNotifications)) setTaskNotifications(remoteTaskNotifications);
+
+      const applyRemoteArray = <T,>(
+        key: string,
+        remote: T[] | null,
+        setter: React.Dispatch<React.SetStateAction<T[]>>,
+        preserveNonEmptyLocal = false
+      ) => {
+        if (!Array.isArray(remote)) return;
+        if (dirtyBeforeHydrationRef.current.has(key)) return;
+
+        if (remote.length > 0) {
+          lastSyncedJsonRef.current[key] = JSON.stringify(remote);
+          setter(remote);
+        } else if (!preserveNonEmptyLocal) {
+          setter((prev) => {
+            if (prev.length === 0) {
+              lastSyncedJsonRef.current[key] = '[]';
+              return prev;
+            }
+            // Keep existing local data intact if remote is empty
+            return prev;
+          });
+        }
+      };
+
+      applyRemoteArray('ssa_master_records', remoteMaster, setMasterRecords);
+      applyRemoteArray('ssa_items_list', remoteItems, setItemsList);
+      applyRemoteArray('ssa_parties_list', remoteParties, setPartyList);
+      applyRemoteArray('ssa_base_units', remoteBaseUnits, setBaseUnits);
+      applyRemoteArray('ssa_unit_converters', remoteConverters, setConverters);
+      applyRemoteArray('ssa_purchase_orders', remotePOs, setPurchaseOrders);
+      applyRemoteArray('ssa_erp_users', remoteUsers, setUsers, true);
+      applyRemoteArray('ssa_sale_orders', remoteSOs, setSaleOrders);
+      applyRemoteArray('ssa_vendor_bills', remoteBills, setVendorBills);
+      applyRemoteArray('ssa_payment_transactions', remotePayments, setPaymentTransactions);
+      applyRemoteArray('ssa_tasks', remoteTasks, setTasks);
+      applyRemoteArray('ssa_task_comments', remoteTaskComments, setTaskComments);
+      applyRemoteArray('ssa_task_attachments', remoteTaskAttachments, setTaskAttachments);
+      applyRemoteArray('ssa_task_activity_logs', remoteTaskLogs, setTaskActivityLogs);
+      applyRemoteArray('ssa_task_notifications', remoteTaskNotifications, setTaskNotifications);
+
       setMastersLoadError(null);
     } catch {
       setMastersLoadError(
         'Unable to reload master parties from cloud storage. Using cached local master data.'
       );
+    } finally {
+      hasHydratedRef.current = true;
+      lastHydrateAtRef.current = Date.now();
+      if (dirtyBeforeHydrationRef.current.size > 0) {
+        const pendingKeys = Array.from(dirtyBeforeHydrationRef.current);
+        dirtyBeforeHydrationRef.current.clear();
+        for (const key of pendingKeys) {
+          try {
+            const raw = localStorage.getItem(key);
+            if (raw) {
+              lastSyncedJsonRef.current[key] = raw;
+              void syncErpStoreToSupabase(key, JSON.parse(raw));
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
     }
   }, []);
 
-  // Save master records, items, parties, purchase orders, sale orders, payments, and tasks to Supabase and localStorage
+  // Automatically sync state changes to Supabase and localStorage in the background
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_master_records', masterRecords);
-  }, [masterRecords]);
+    persistCollection('ssa_master_records', masterRecords);
+  }, [masterRecords, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_items_list', itemsList);
-  }, [itemsList]);
+    persistCollection('ssa_items_list', itemsList);
+  }, [itemsList, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_parties_list', partyList);
-  }, [partyList]);
+    persistCollection('ssa_parties_list', partyList);
+  }, [partyList, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_purchase_orders', purchaseOrders);
-  }, [purchaseOrders]);
+    persistCollection('ssa_base_units', baseUnits);
+  }, [baseUnits, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_sale_orders', saleOrders);
-  }, [saleOrders]);
+    persistCollection('ssa_unit_converters', converters);
+  }, [converters, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_payment_transactions', paymentTransactions);
-  }, [paymentTransactions]);
+    persistCollection('ssa_purchase_orders', purchaseOrders);
+  }, [purchaseOrders, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_tasks', tasks);
-  }, [tasks]);
+    persistCollection('ssa_sale_orders', saleOrders);
+  }, [saleOrders, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_task_comments', taskComments);
-  }, [taskComments]);
+    persistCollection('ssa_payment_transactions', paymentTransactions);
+  }, [paymentTransactions, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_task_attachments', taskAttachments);
-  }, [taskAttachments]);
+    persistCollection('ssa_tasks', tasks);
+  }, [tasks, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_task_activity_logs', taskActivityLogs);
-  }, [taskActivityLogs]);
+    persistCollection('ssa_task_comments', taskComments);
+  }, [taskComments, persistCollection]);
 
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_task_notifications', taskNotifications);
-  }, [taskNotifications]);
+    persistCollection('ssa_task_attachments', taskAttachments);
+  }, [taskAttachments, persistCollection]);
+
+  useEffect(() => {
+    persistCollection('ssa_task_activity_logs', taskActivityLogs);
+  }, [taskActivityLogs, persistCollection]);
+
+  useEffect(() => {
+    persistCollection('ssa_task_notifications', taskNotifications);
+  }, [taskNotifications, persistCollection]);
 
   // Automatically evaluate deduplicated Due Today and Overdue reminders whenever tasks update
   useEffect(() => {
@@ -527,7 +663,53 @@ export default function App() {
     }
   }, [hydrateFromSupabase]);
 
+  // Unified Master Directory records (Items + Parties + UoMs + Master Records)
+  const unifiedMasterRecords = useMemo(
+    () =>
+      buildUnifiedMasterRecords({
+        masterRecords,
+        itemsList,
+        partyList,
+        baseUnits,
+        converters,
+      }),
+    [masterRecords, itemsList, partyList, baseUnits, converters]
+  );
+
   const handleToggleMasterStatus = (id: string) => {
+    if (itemsList.some((i) => i.id === id)) {
+      handleToggleItemStatus(id);
+      return;
+    }
+    if (partyList.some((p) => p.id === id)) {
+      handleTogglePartyStatus(id);
+      return;
+    }
+    if (baseUnits.some((u) => u.id === id)) {
+      const updated = toggleBaseUnitStatus(baseUnits, id);
+      setBaseUnits(updated);
+      const target = updated.find((u) => u.id === id);
+      if (target) {
+        addToast(
+          target.status === 'Active' ? 'success' : 'warning',
+          `Base Unit ${target.code} (${target.name}) marked as ${target.status}.`
+        );
+      }
+      return;
+    }
+    if (converters.some((c) => c.id === id)) {
+      const updated = toggleConverterStatus(converters, id);
+      setConverters(updated);
+      const target = updated.find((c) => c.id === id);
+      if (target) {
+        addToast(
+          target.status === 'Active' ? 'success' : 'warning',
+          `Unit Converter ${target.code} (${target.name}) marked as ${target.status}.`
+        );
+      }
+      return;
+    }
+
     const updated = toggleRecordStatus(masterRecords, id);
     setMasterRecords(updated);
     const target = updated.find((r) => r.id === id);
@@ -543,6 +725,65 @@ export default function App() {
     id: string,
     updates: Partial<Pick<MasterRecord, 'code' | 'name' | 'subText' | 'type' | 'status'>>
   ) => {
+    if (itemsList.some((i) => i.id === id)) {
+      const updated = updateItem(itemsList, id, {
+        code: updates.code !== undefined ? updates.code.trim().toUpperCase() : undefined,
+        name: updates.name !== undefined ? updates.name.trim() : undefined,
+        status: updates.status,
+      });
+      setItemsList(updated);
+      const target = updated.find((i) => i.id === id);
+      if (target) {
+        addToast('success', `Updated item ${target.code} (${target.name}).`);
+      }
+      return;
+    }
+    if (partyList.some((p) => p.id === id)) {
+      const updated = updateParty(partyList, id, {
+        name: updates.name,
+        status: updates.status,
+      });
+      setPartyList(
+        updates.code !== undefined
+          ? updated.map((p) =>
+              p.id === id ? { ...p, code: updates.code!.trim().toUpperCase() } : p
+            )
+          : updated
+      );
+      const target = updated.find((p) => p.id === id);
+      if (target) {
+        addToast('success', `Updated party ${updates.code?.trim().toUpperCase() || target.code} (${target.name}).`);
+      }
+      return;
+    }
+    if (baseUnits.some((u) => u.id === id)) {
+      const updated = updateBaseUnit(baseUnits, id, {
+        code: updates.code,
+        name: updates.name,
+        status: updates.status,
+      });
+      setBaseUnits(updated);
+      const target = updated.find((u) => u.id === id);
+      if (target) {
+        addToast('success', `Updated base unit ${target.code} (${target.name}).`);
+      }
+      return;
+    }
+    if (converters.some((c) => c.id === id)) {
+      const updated = updateConverter(converters, id, {
+        code: updates.code,
+        name: updates.name,
+        ratio: updates.subText,
+        status: updates.status,
+      });
+      setConverters(updated);
+      const target = updated.find((c) => c.id === id);
+      if (target) {
+        addToast('success', `Updated unit converter ${target.code} (${target.name}).`);
+      }
+      return;
+    }
+
     const updated = updateMasterRecord(masterRecords, id, updates);
     setMasterRecords(updated);
     const target = updated.find((r) => r.id === id);
@@ -552,6 +793,35 @@ export default function App() {
   };
 
   const handleDeleteMasterRecord = (id: string) => {
+    const itemTarget = itemsList.find((i) => i.id === id);
+    if (itemTarget) {
+      setItemsList(deleteItem(itemsList, id));
+      setMasterRecords((prev) => deleteMasterRecord(prev, id));
+      addToast('success', `Deleted item ${itemTarget.code} (${itemTarget.name}).`);
+      return;
+    }
+    const partyTarget = partyList.find((p) => p.id === id);
+    if (partyTarget) {
+      setPartyList(deleteParty(partyList, id));
+      setMasterRecords((prev) => deleteMasterRecord(prev, id));
+      addToast('success', `Deleted party ${partyTarget.code} (${partyTarget.name}).`);
+      return;
+    }
+    const baseUnitTarget = baseUnits.find((u) => u.id === id);
+    if (baseUnitTarget) {
+      setBaseUnits(deleteBaseUnit(baseUnits, id));
+      setMasterRecords((prev) => deleteMasterRecord(prev, id));
+      addToast('success', `Deleted base unit ${baseUnitTarget.code} (${baseUnitTarget.name}).`);
+      return;
+    }
+    const converterTarget = converters.find((c) => c.id === id);
+    if (converterTarget) {
+      setConverters(deleteConverter(converters, id));
+      setMasterRecords((prev) => deleteMasterRecord(prev, id));
+      addToast('success', `Deleted unit converter ${converterTarget.code} (${converterTarget.name}).`);
+      return;
+    }
+
     const target = masterRecords.find((r) => r.id === id);
     const updated = deleteMasterRecord(masterRecords, id);
     setMasterRecords(updated);
@@ -616,26 +886,10 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  // Supabase connectivity & manual sync modal states
-  const [supabaseModalOpen, setSupabaseModalOpen] = useState(false);
-  const [isCheckingConnection, setIsCheckingConnection] = useState(true);
-  const [isSyncingSupabase, setIsSyncingSupabase] = useState(false);
-  const [lastSyncSummary, setLastSyncSummary] = useState<MigrationRunSummary | null>(null);
-  const [migrationLogs, setMigrationLogs] = useState<MigrationLogEntry[]>(() => loadMigrationLogs());
-  const [connectionStatus, setConnectionStatus] = useState<SupabaseConnectionStatus>({
-    state: 'checking',
-    latencyMs: null,
-    checkedAt: new Date().toISOString(),
-    projectHost: null,
-    message: 'Checking Supabase database connectivity...',
-    missingTables: [],
-    remoteTableCounts: {},
-  });
-
-  // Persist users to Supabase and localStorage
+  // Persist users to Supabase and localStorage in the background
   useEffect(() => {
-    void syncErpStoreToSupabase('ssa_erp_users', users);
-  }, [users]);
+    persistCollection('ssa_erp_users', users);
+  }, [users, persistCollection]);
 
   const addToast = useCallback((type: 'success' | 'warning' | 'info', message: string) => {
     const id = `${Date.now()}-${Math.random()}`;
@@ -645,83 +899,22 @@ export default function App() {
     }, 5000);
   }, []);
 
-  const handleRefreshSupabaseConnection = useCallback(async () => {
-    setIsCheckingConnection(true);
-    const status = await checkSupabaseConnection();
-    setConnectionStatus(status);
-    setIsCheckingConnection(false);
-    if (status.state === 'connected') {
-      await hydrateFromSupabase();
-    }
-  }, [hydrateFromSupabase]);
-
+  // Automatically hydrate from Supabase on initial page load and keep synced on focus/reconnect
   useEffect(() => {
-    void handleRefreshSupabaseConnection();
-  }, [handleRefreshSupabaseConnection]);
+    void hydrateFromSupabase();
 
-  const handleSyncLocalDataToSupabase = useCallback(async () => {
-    if (isSyncingSupabase) return;
-    setIsSyncingSupabase(true);
-    try {
-      // Ensure latest in-memory collections are flushed to localStorage before migrating
-      try {
-        localStorage.setItem('ssa_master_records', JSON.stringify(masterRecords));
-        localStorage.setItem('ssa_items_list', JSON.stringify(itemsList));
-        localStorage.setItem('ssa_parties_list', JSON.stringify(partyList));
-        localStorage.setItem('ssa_purchase_orders', JSON.stringify(purchaseOrders));
-        localStorage.setItem('ssa_sale_orders', JSON.stringify(saleOrders));
-        localStorage.setItem('ssa_payment_transactions', JSON.stringify(paymentTransactions));
-        localStorage.setItem('ssa_erp_users', JSON.stringify(users));
-        localStorage.setItem('ssa_tasks', JSON.stringify(tasks));
-        localStorage.setItem('ssa_task_comments', JSON.stringify(taskComments));
-        localStorage.setItem('ssa_task_attachments', JSON.stringify(taskAttachments));
-        localStorage.setItem('ssa_task_activity_logs', JSON.stringify(taskActivityLogs));
-        localStorage.setItem('ssa_task_notifications', JSON.stringify(taskNotifications));
-      } catch {
-        // ignore storage quota errors
-      }
+    const handleBackgroundRefresh = () => {
+      if (Date.now() - lastHydrateAtRef.current < 15000) return;
+      void hydrateFromSupabase();
+    };
 
-      const summary = await syncAllLocalDataToSupabase();
-      setLastSyncSummary(summary);
-      setMigrationLogs(loadMigrationLogs());
-
-      const updatedStatus = await checkSupabaseConnection();
-      setConnectionStatus(updatedStatus);
-
-      if (summary.success) {
-        addToast(
-          'success',
-          `Successfully synced ${summary.totalRecordsSynced} ${
-            summary.totalRecordsSynced === 1 ? 'record' : 'records'
-          } across ${summary.tablesSynced} Supabase tables.`
-        );
-      } else {
-        addToast(
-          'warning',
-          summary.errorMessage
-            ? `${summary.errorMessage} (${summary.totalRecordsFound} local records validated).`
-            : `Migration finished with warnings (${summary.totalRecordsSynced}/${summary.totalRecordsFound} synced).`
-        );
-      }
-    } finally {
-      setIsSyncingSupabase(false);
-    }
-  }, [
-    isSyncingSupabase,
-    masterRecords,
-    itemsList,
-    partyList,
-    purchaseOrders,
-    saleOrders,
-    paymentTransactions,
-    users,
-    tasks,
-    taskComments,
-    taskAttachments,
-    taskActivityLogs,
-    taskNotifications,
-    addToast,
-  ]);
+    window.addEventListener('focus', handleBackgroundRefresh);
+    window.addEventListener('online', handleBackgroundRefresh);
+    return () => {
+      window.removeEventListener('focus', handleBackgroundRefresh);
+      window.removeEventListener('online', handleBackgroundRefresh);
+    };
+  }, [hydrateFromSupabase]);
 
   const handleDismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -1142,94 +1335,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Right: Supabase Connection Status Badge & Manual Sync Trigger */}
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setSupabaseModalOpen(true)}
-              aria-label={`Supabase connection status: ${
-                isCheckingConnection
-                  ? 'Checking'
-                  : connectionStatus.state === 'connected'
-                  ? 'Connected'
-                  : connectionStatus.state === 'schema_missing'
-                  ? 'Schema Setup Required'
-                  : connectionStatus.state === 'error'
-                  ? 'Error'
-                  : 'Local Mode'
-              }. Open database sync and migration logs`}
-              className={`inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
-                isCheckingConnection
-                  ? 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                  : connectionStatus.state === 'connected'
-                  ? 'bg-emerald-50/80 border-emerald-200 text-[#115e38] hover:bg-emerald-100/70'
-                  : connectionStatus.state === 'error'
-                  ? 'bg-rose-50 border-rose-200 text-rose-700 hover:bg-rose-100/70'
-                  : 'bg-amber-50/80 border-amber-200 text-amber-800 hover:bg-amber-100/70'
-              }`}
-            >
-              <span className="relative flex h-2 w-2 shrink-0">
-                {connectionStatus.state === 'connected' && !isCheckingConnection && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60" />
-                )}
-                <span
-                  className={`relative inline-flex rounded-full h-2 w-2 ${
-                    isCheckingConnection
-                      ? 'bg-slate-400'
-                      : connectionStatus.state === 'connected'
-                      ? 'bg-[#115e38]'
-                      : connectionStatus.state === 'error'
-                      ? 'bg-rose-500'
-                      : 'bg-amber-500'
-                  }`}
-                />
-              </span>
-              <Database className="w-3.5 h-3.5 shrink-0" />
-              <span className="hidden sm:inline">
-                {isCheckingConnection
-                  ? 'Checking DB...'
-                  : connectionStatus.state === 'connected'
-                  ? 'Supabase Connected'
-                  : connectionStatus.state === 'schema_missing'
-                  ? 'Supabase · Setup SQL'
-                  : connectionStatus.state === 'error'
-                  ? 'Supabase Error'
-                  : 'Supabase Local Mode'}
-              </span>
-              <span className="sm:hidden">
-                {connectionStatus.state === 'connected'
-                  ? 'DB Live'
-                  : connectionStatus.state === 'schema_missing'
-                  ? 'DB SQL'
-                  : 'DB Local'}
-              </span>
-              {connectionStatus.state === 'connected' && connectionStatus.latencyMs !== null && (
-                <span className="hidden lg:inline text-[11px] font-mono opacity-75">
-                  {connectionStatus.latencyMs}ms
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleSyncLocalDataToSupabase()}
-              disabled={isSyncingSupabase}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#115e38] hover:bg-[#0d4a2c] disabled:opacity-65 shadow-2xs transition-colors"
-            >
-              {isSyncingSupabase ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                  <span className="hidden sm:inline">Syncing...</span>
-                </>
-              ) : (
-                <>
-                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Sync Local Data to Supabase</span>
-                  <span className="sm:hidden">Sync</span>
-                </>
-              )}
-            </button>
-          </div>
         </header>
 
         {/* Content Body */}
@@ -1253,12 +1358,16 @@ export default function App() {
               />
             ) : masterSubView === 'uom' ? (
               <UomManagementView
+                baseUnits={baseUnits}
+                converters={converters}
+                onUpdateBaseUnits={setBaseUnits}
+                onUpdateConverters={setConverters}
                 onBackToDashboard={() => setMasterSubView('dashboard')}
                 onNotify={(msg) => addToast('success', msg)}
               />
             ) : (
               <MasterCreationDashboard
-                records={masterRecords}
+                records={unifiedMasterRecords}
                 onToggleStatus={handleToggleMasterStatus}
                 onUpdateRecord={handleUpdateMasterRecord}
                 onDeleteRecord={handleDeleteMasterRecord}
@@ -1403,19 +1512,6 @@ export default function App() {
           onConfirm={handleConfirmDelete}
         />
       )}
-
-      <SupabaseSyncModal
-        isOpen={supabaseModalOpen}
-        onClose={() => setSupabaseModalOpen(false)}
-        connectionStatus={connectionStatus}
-        isCheckingConnection={isCheckingConnection}
-        isSyncing={isSyncingSupabase}
-        lastSyncSummary={lastSyncSummary}
-        migrationLogs={migrationLogs}
-        onRefreshConnection={handleRefreshSupabaseConnection}
-        onTriggerSync={handleSyncLocalDataToSupabase}
-        onLogsCleared={() => setMigrationLogs([])}
-      />
 
       {/* Toast notifications */}
       <Toast toasts={toasts} onDismiss={handleDismissToast} />

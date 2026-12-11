@@ -8,6 +8,8 @@ import {
   createPurchaseOrder,
   changeLineItemProduct,
   reconcilePurchaseOrdersWithGRN,
+  getAvailablePOsForReceiving,
+  validateGrnSubmission,
   formatINR,
 } from './purchaseOrders';
 import { POLineItem, PurchaseOrder } from '../types/purchaseOrders';
@@ -39,7 +41,7 @@ test('calculatePOTotals computes subtotal, GST and grandTotal accurately', () =>
   assert.equal(formatINR(totals.grandTotal), '₹20.30');
 });
 
-test('calculatePOCounts counts states accurately including pendingReceiving', () => {
+test('calculatePOCounts counts states accurately including pendingReceiving and Closed', () => {
   const orders: PurchaseOrder[] = [
     {
       id: 'po-1',
@@ -80,14 +82,28 @@ test('calculatePOCounts counts states accurately including pendingReceiving', ()
       createdAt: '',
       lastUpdated: 'Today',
     },
+    {
+      id: 'po-4',
+      poNumber: 'PO-104',
+      vendorName: 'Vendor 4',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 400,
+      totalGst: 0,
+      grandTotal: 400,
+      status: 'Closed',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
   ];
 
   const counts = calculatePOCounts(orders);
-  assert.equal(counts.allReport, 3);
+  assert.equal(counts.allReport, 4);
   assert.equal(counts.pendingApproval, 1);
   assert.equal(counts.pendingSendingVendor, 1);
   assert.equal(counts.pendingReceiving, 1);
-  assert.equal(counts.completeReceiving, 0);
+  assert.equal(counts.completeReceiving, 1);
+  assert.equal(filterPurchaseOrders(orders, 'Complete Receiving', '').length, 1);
 });
 
 test('createPurchaseOrder adds order with calculated totals and default Pending Approval status', () => {
@@ -153,7 +169,7 @@ test('changeLineItemProduct updates line item details and recalculates amount co
   assert.equal(updated[0].amount, 40.6);
 });
 
-test('reconcilePurchaseOrdersWithGRN reconciles over-quantities, rates, extra items, totals, and transitions PO to Complete Receiving', () => {
+test('reconcilePurchaseOrdersWithGRN reconciles over-quantities, rates, extra items, totals, and transitions PO to Closed', () => {
   const orders: PurchaseOrder[] = [
     {
       id: 'po-101',
@@ -219,7 +235,7 @@ test('reconcilePurchaseOrdersWithGRN reconciles over-quantities, rates, extra it
     'BILL-001'
   );
 
-  assert.equal(reconciled[0].status, 'Complete Receiving');
+  assert.equal(reconciled[0].status, 'Closed');
   assert.equal(reconciled[0].reconciledGrnNumber, 'RCV-001');
   assert.equal(reconciled[0].generatedBillNumber, 'BILL-001');
   assert.equal(reconciled[0].items.length, 2);
@@ -236,4 +252,273 @@ test('reconcilePurchaseOrdersWithGRN reconciles over-quantities, rates, extra it
   assert.equal(reconciled[0].subtotal, 300);
   assert.equal(reconciled[0].totalGst, 20);
   assert.equal(reconciled[0].grandTotal, 320);
+});
+
+test('getAvailablePOsForReceiving excludes POs with active GRNs or Closed status and filters by locked vendor', () => {
+  const orders: PurchaseOrder[] = [
+    {
+      id: 'po-1',
+      poNumber: 'PO-101',
+      vendorName: 'Vendor Alpha',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 100,
+      totalGst: 0,
+      grandTotal: 100,
+      status: 'Pending Receiving',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+    {
+      id: 'po-2',
+      poNumber: 'PO-102',
+      vendorName: 'Vendor Alpha',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 200,
+      totalGst: 0,
+      grandTotal: 200,
+      status: 'Pending Approval',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+    {
+      id: 'po-3',
+      poNumber: 'PO-103',
+      vendorName: 'Vendor Beta',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 300,
+      totalGst: 0,
+      grandTotal: 300,
+      status: 'Pending Receiving',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+    {
+      id: 'po-4',
+      poNumber: 'PO-104',
+      vendorName: 'Vendor Alpha',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 400,
+      totalGst: 0,
+      grandTotal: 400,
+      status: 'Closed',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+  ];
+
+  // PO-101 already has a Pending Approval GRN -> immediately excluded
+  const grns = [
+    {
+      id: 'grn-1',
+      status: 'Pending Approval',
+      linkedPoIds: ['po-1'],
+      linkedPoNumbers: ['PO-101'],
+    },
+  ];
+
+  const allAvailable = getAvailablePOsForReceiving(orders, grns);
+  assert.deepEqual(
+    allAvailable.map((p) => p.poNumber),
+    ['PO-102', 'PO-103']
+  );
+
+  // Locked to Vendor Alpha -> strictly excludes Vendor Beta
+  const vendorAlphaOnly = getAvailablePOsForReceiving(orders, grns, 'Vendor Alpha');
+  assert.deepEqual(
+    vendorAlphaOnly.map((p) => p.poNumber),
+    ['PO-102']
+  );
+});
+
+test('validateGrnSubmission blocks duplicate PO receiving and cross-vendor PO mixing', () => {
+  const orders: PurchaseOrder[] = [
+    {
+      id: 'po-1',
+      poNumber: 'PO-101',
+      vendorName: 'Vendor Alpha',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 100,
+      totalGst: 0,
+      grandTotal: 100,
+      status: 'Pending Receiving',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+    {
+      id: 'po-2',
+      poNumber: 'PO-102',
+      vendorName: 'Vendor Alpha',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 150,
+      totalGst: 0,
+      grandTotal: 150,
+      status: 'Pending Receiving',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+    {
+      id: 'po-3',
+      poNumber: 'PO-103',
+      vendorName: 'Vendor Beta',
+      purchaseDate: '12/09/2026',
+      items: [],
+      subtotal: 200,
+      totalGst: 0,
+      grandTotal: 200,
+      status: 'Pending Receiving',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+  ];
+
+  // 1. Valid multi-PO selection for same vendor
+  const sameVendorRes = validateGrnSubmission({
+    selectedPoIds: ['po-1', 'po-2'],
+    stackedItems: [
+      { poId: 'po-1', poNumber: 'PO-101' },
+      { poId: 'po-2', poNumber: 'PO-102' },
+    ],
+    orders,
+    existingGrns: [],
+    lockedVendorName: 'Vendor Alpha',
+  });
+  assert.equal(sameVendorRes.valid, true);
+  assert.equal(sameVendorRes.resolvedVendorName, 'Vendor Alpha');
+
+  // 2. Blocked: mixing two different vendors in one GRN
+  const mixedVendorRes = validateGrnSubmission({
+    selectedPoIds: ['po-1', 'po-3'],
+    stackedItems: [
+      { poId: 'po-1', poNumber: 'PO-101' },
+      { poId: 'po-3', poNumber: 'PO-103' },
+    ],
+    orders,
+    existingGrns: [],
+    lockedVendorName: 'Vendor Alpha',
+  });
+  assert.equal(mixedVendorRes.valid, false);
+  assert.match(mixedVendorRes.error || '', /one vendor/i);
+
+  // 3. Blocked: PO already has an active GRN
+  const duplicateRes = validateGrnSubmission({
+    selectedPoIds: ['po-1'],
+    stackedItems: [{ poId: 'po-1', poNumber: 'PO-101' }],
+    orders,
+    existingGrns: [
+      {
+        id: 'grn-existing',
+        status: 'Pending Approval',
+        linkedPoIds: ['po-1'],
+        linkedPoNumbers: ['PO-101'],
+      },
+    ],
+    lockedVendorName: 'Vendor Alpha',
+  });
+  assert.equal(duplicateRes.valid, false);
+  assert.match(duplicateRes.error || '', /already been received or closed/i);
+});
+
+test('reconcilePurchaseOrdersWithGRN closes multiple linked POs from the same vendor and handles empty item codes', () => {
+  const orders: PurchaseOrder[] = [
+    {
+      id: 'po-1',
+      poNumber: 'PO-201',
+      vendorName: 'Vendor Alpha',
+      purchaseDate: '12/09/2026',
+      items: [
+        {
+          id: 'l-1',
+          itemCode: '',
+          itemName: 'CUSTOM BOARD',
+          itemSize: '10X10',
+          rate: 40,
+          gstPercent: 18,
+          uom: 'SHEET',
+          qty: 2,
+          amount: 94.4,
+        },
+      ],
+      subtotal: 80,
+      totalGst: 14.4,
+      grandTotal: 94.4,
+      status: 'Pending Receiving',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+    {
+      id: 'po-2',
+      poNumber: 'PO-202',
+      vendorName: 'Vendor Alpha',
+      purchaseDate: '12/09/2026',
+      items: [
+        {
+          id: 'l-2',
+          itemCode: 'ITM-09',
+          itemName: 'PACKING TAPE',
+          itemSize: '2 INCH',
+          rate: 30,
+          gstPercent: 0,
+          uom: 'ROLL',
+          qty: 3,
+          amount: 90,
+        },
+      ],
+      subtotal: 90,
+      totalGst: 0,
+      grandTotal: 90,
+      status: 'Pending Receiving',
+      createdAt: '',
+      lastUpdated: 'Today',
+    },
+  ];
+
+  const reconciled = reconcilePurchaseOrdersWithGRN(
+    orders,
+    ['po-1', 'po-2'],
+    [
+      {
+        id: 'g-1',
+        poId: 'po-1',
+        poNumber: 'PO-201',
+        itemCode: '',
+        itemName: 'CUSTOM BOARD',
+        itemSize: '10X10',
+        uom: 'SHEET',
+        orderedQuantity: 2,
+        receivedQuantity: 5,
+        orderedRate: 40,
+        receivedRate: 40,
+        gstPercent: 18,
+      },
+      {
+        id: 'g-2',
+        poId: 'po-2',
+        poNumber: 'PO-202',
+        itemCode: 'ITM-09',
+        itemName: 'PACKING TAPE',
+        itemSize: '2 INCH',
+        uom: 'ROLL',
+        orderedQuantity: 3,
+        receivedQuantity: 4,
+        orderedRate: 30,
+        receivedRate: 30,
+        gstPercent: 0,
+      },
+    ],
+    'RCV-010',
+    'BILL-010'
+  );
+
+  assert.equal(reconciled[0].status, 'Closed');
+  assert.equal(reconciled[0].items[0].qty, 5);
+  assert.equal(reconciled[0].grandTotal, 236);
+  assert.equal(reconciled[1].status, 'Closed');
+  assert.equal(reconciled[1].items[0].qty, 4);
+  assert.equal(reconciled[1].grandTotal, 120);
 });

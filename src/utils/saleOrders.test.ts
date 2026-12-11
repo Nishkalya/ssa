@@ -59,11 +59,21 @@ test('calculateSOLineAmount and calculateSOTotals compute GST and grand totals a
 });
 
 test('Direct Sale Order CRUD tracks and restores Warehouse Stock cleanly', () => {
-  const baseStock = getInitialWarehouseStock(
+  assert.equal(DEFAULT_INITIAL_WAREHOUSE_STOCK, 0);
+  assert.equal(INITIAL_SALE_ORDERS.length, 0);
+
+  const emptyStock = getInitialWarehouseStock(
     [{ code: 'ITM-01' }, { code: 'ITM-02' }],
     []
   );
-  assert.equal(baseStock['ITM-01'], DEFAULT_INITIAL_WAREHOUSE_STOCK);
+  assert.equal(emptyStock['ITM-01'], 0);
+
+  // Receive 120 units into warehouse stock via GRN
+  const baseStock = applyWarehouseGrnStockReceipt(emptyStock, 'Warehouse', [
+    { itemCode: 'ITM-01', receivedQuantity: 120 },
+    { itemCode: 'ITM-02', receivedQuantity: 120 },
+  ]);
+  assert.equal(baseStock['ITM-01'], 120);
 
   // Create Direct SO consuming 15 units of ITM-01
   const { orders: afterCreate, created } = createDirectSaleOrder(
@@ -95,7 +105,7 @@ test('Direct Sale Order CRUD tracks and restores Warehouse Stock cleanly', () =>
   assert.equal(created.grandTotal, 531);
 
   const stockAfterCreate = applySaleOrderWarehouseStockDelta(baseStock, null, created);
-  assert.equal(getAvailableStockForSku(stockAfterCreate, 'ITM-01'), DEFAULT_INITIAL_WAREHOUSE_STOCK - 15);
+  assert.equal(getAvailableStockForSku(stockAfterCreate, 'ITM-01'), 105);
 
   // Edit Direct SO to consume 25 units instead of 15
   const { orders: afterUpdate, previous, updated } = updateSaleOrder(afterCreate, created.id, {
@@ -104,20 +114,43 @@ test('Direct Sale Order CRUD tracks and restores Warehouse Stock cleanly', () =>
   assert.ok(previous && updated);
   assert.equal(updated.subtotal, 750);
   const stockAfterUpdate = applySaleOrderWarehouseStockDelta(stockAfterCreate, previous, updated);
-  assert.equal(getAvailableStockForSku(stockAfterUpdate, 'ITM-01'), DEFAULT_INITIAL_WAREHOUSE_STOCK - 25);
+  assert.equal(getAvailableStockForSku(stockAfterUpdate, 'ITM-01'), 95);
 
   // Delete Direct SO restores full stock
   const { orders: afterDelete, deleted } = deleteSaleOrder(afterUpdate, created.id);
   assert.equal(afterDelete.length, 0);
   const stockAfterDelete = applySaleOrderWarehouseStockDelta(stockAfterUpdate, deleted, null);
-  assert.equal(getAvailableStockForSku(stockAfterDelete, 'ITM-01'), DEFAULT_INITIAL_WAREHOUSE_STOCK);
+  assert.equal(getAvailableStockForSku(stockAfterDelete, 'ITM-01'), 120);
 });
 
 test('Auto-Linked Sale Order from Direct Shipment GRN does NOT modify Warehouse Stock and is idempotent on approval', () => {
   const initialStock = getInitialWarehouseStock([{ code: 'ITM-01' }, { code: 'ITM-02' }], []);
+  const { orders: baseOrders } = createDirectSaleOrder(
+    [],
+    {
+      soNumber: 'SO-101',
+      orderDate: '12/09/2026',
+      customerName: 'Apex Packaging & Boards',
+      deliveryAddress: 'Plot 42, Industrial Area, New Delhi',
+      items: [
+        {
+          id: 'l-seed',
+          itemCode: 'ITM-01',
+          itemName: 'ADHESIVE TAPE',
+          itemSize: '1 INCH',
+          uom: 'ROLL',
+          qty: 10,
+          rate: 25,
+          gstPercent: 18,
+          amount: 295,
+        },
+      ],
+    },
+    NOW_ISO
+  );
 
   // Standard Warehouse GRN should NOT create an auto-linked SO, and DOES add stock
-  const warehouseGrnResult = upsertAutoLinkedSaleOrderFromGRN(INITIAL_SALE_ORDERS, {
+  const warehouseGrnResult = upsertAutoLinkedSaleOrderFromGRN(baseOrders, {
     id: 'grn-wh-1',
     rcvNumber: 'RCV-001',
     mode: 'Warehouse',
@@ -139,7 +172,7 @@ test('Auto-Linked Sale Order from Direct Shipment GRN does NOT modify Warehouse 
     ],
   });
   assert.equal(warehouseGrnResult.linkedOrder, null);
-  assert.equal(warehouseGrnResult.orders.length, INITIAL_SALE_ORDERS.length);
+  assert.equal(warehouseGrnResult.orders.length, baseOrders.length);
 
   const stockAfterWhGrn = applyWarehouseGrnStockReceipt(initialStock, 'Warehouse', [
     { itemCode: 'ITM-01', receivedQuantity: 50 },
@@ -148,7 +181,7 @@ test('Auto-Linked Sale Order from Direct Shipment GRN does NOT modify Warehouse 
 
   // Direct Shipment GRN auto-generates Party-to-Party SO without touching Warehouse Stock
   const directGrnCreate = upsertAutoLinkedSaleOrderFromGRN(
-    INITIAL_SALE_ORDERS,
+    baseOrders,
     {
       id: 'grn-ds-1',
       rcvNumber: 'RCV-002',

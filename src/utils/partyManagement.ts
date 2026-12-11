@@ -7,30 +7,7 @@ import {
   PartyValidationErrors,
 } from '../types/partyManagement';
 
-export const INITIAL_PARTIES: PartyRecord[] = [
-  {
-    id: 'pty-1',
-    code: 'VND-001',
-    name: 'Apex Packaging & Boards',
-    partyType: 'Customer',
-    gstNumber: '07AAAAA0000A1Z5',
-    phoneNumber: '9811023456',
-    address: 'Plot 42, Industrial Area, Phase II, New Delhi',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-  {
-    id: 'pty-2',
-    code: 'VND-002',
-    name: 'National Adhesives & Tapes',
-    partyType: 'Customer',
-    gstNumber: '07BBBBB1111B1Z6',
-    phoneNumber: '9811098765',
-    address: 'B-12, Sector 5, Noida, Uttar Pradesh',
-    lastUpdated: 'Today',
-    status: 'Active',
-  },
-];
+export const INITIAL_PARTIES: PartyRecord[] = [];
 
 export function calculatePartyCounts(parties: PartyRecord[]): PartyCounts {
   const total = parties.length;

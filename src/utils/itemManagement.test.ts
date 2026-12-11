@@ -8,15 +8,14 @@ import {
   calculateItemCounts,
 } from './itemManagement';
 
-test('deleteItem removes matching item and updates counts', () => {
-  const initialLength = INITIAL_ITEMS.length;
-  const updated = deleteItem(INITIAL_ITEMS, 'item-1');
-  assert.equal(updated.length, initialLength - 1);
-  assert.equal(updated.find((i) => i.id === 'item-1'), undefined);
-  assert.equal(calculateItemCounts(updated).total, initialLength - 1);
-});
+test('INITIAL_ITEMS starts empty and addItem, updateItem, deleteItem work cleanly', () => {
+  assert.equal(INITIAL_ITEMS.length, 0);
+  assert.deepEqual(calculateItemCounts(INITIAL_ITEMS), {
+    total: 0,
+    active: 0,
+    inactive: 0,
+  });
 
-test('addItem and updateItem work together cleanly', () => {
   const added = addItem(INITIAL_ITEMS, {
     code: 'ITM-99',
     name: 'CUSTOM STRAP',
@@ -25,9 +24,13 @@ test('addItem and updateItem work together cleanly', () => {
     uom: 'ROLL',
     status: 'Active',
   });
-  assert.equal(added.length, INITIAL_ITEMS.length + 1);
+  assert.equal(added.length, 1);
   const newId = added[0].id;
 
   const edited = updateItem(added, newId, { name: 'CUSTOM STRAP HEAVY' });
   assert.equal(edited.find((i) => i.id === newId)?.name, 'CUSTOM STRAP HEAVY');
+
+  const afterDelete = deleteItem(edited, newId);
+  assert.equal(afterDelete.length, 0);
+  assert.equal(calculateItemCounts(afterDelete).total, 0);
 });

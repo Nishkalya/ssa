@@ -28,11 +28,19 @@ import {
 } from '../utils/uomManagement';
 
 interface UomManagementViewProps {
+  baseUnits?: BaseUnit[];
+  converters?: UnitConverter[];
+  onUpdateBaseUnits?: (units: BaseUnit[]) => void;
+  onUpdateConverters?: (converters: UnitConverter[]) => void;
   onBackToDashboard: () => void;
   onNotify?: (message: string) => void;
 }
 
 export const UomManagementView: React.FC<UomManagementViewProps> = ({
+  baseUnits: controlledBaseUnits,
+  converters: controlledConverters,
+  onUpdateBaseUnits,
+  onUpdateConverters,
   onBackToDashboard,
   onNotify,
 }) => {
@@ -42,9 +50,29 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
     'directory' | 'create-base-unit' | 'create-converter'
   >('directory');
 
-  // State
-  const [baseUnits, setBaseUnits] = useState<BaseUnit[]>(INITIAL_BASE_UNITS);
-  const [converters, setConverters] = useState<UnitConverter[]>([]);
+  // State (controlled when lifted into App.tsx for Supabase/localStorage persistence)
+  const [internalBaseUnits, setInternalBaseUnits] = useState<BaseUnit[]>(INITIAL_BASE_UNITS);
+  const [internalConverters, setInternalConverters] = useState<UnitConverter[]>([]);
+
+  const baseUnits = controlledBaseUnits ?? internalBaseUnits;
+  const converters = controlledConverters ?? internalConverters;
+
+  const setBaseUnits = (next: BaseUnit[]) => {
+    if (onUpdateBaseUnits) {
+      onUpdateBaseUnits(next);
+    } else {
+      setInternalBaseUnits(next);
+    }
+  };
+
+  const setConverters = (next: UnitConverter[]) => {
+    if (onUpdateConverters) {
+      onUpdateConverters(next);
+    } else {
+      setInternalConverters(next);
+    }
+  };
+
   const [activeTab, setActiveTab] = useState<UomFilterTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
 

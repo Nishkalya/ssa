@@ -707,6 +707,434 @@ export function mapTaskNotificationToRow(
   };
 }
 
+export function mapRowToMasterRecord(row: Record<string, any>): MasterRecord {
+  const rawType = String(row.type || 'Items');
+  const type: MasterRecord['type'] =
+    rawType === 'Items' || rawType === 'Party' || rawType === 'UoM' || rawType === 'Category'
+      ? rawType
+      : 'Items';
+  return {
+    id: String(row.id || ''),
+    code: String(row.code || ''),
+    name: String(row.name || ''),
+    subText: row.sub_text != null && String(row.sub_text).trim() !== '' ? String(row.sub_text) : undefined,
+    type,
+    typeLabel: String(row.type_label || type),
+    lastUpdated: String(row.last_updated || 'Today'),
+    status: String(row.status || 'Active') === 'Inactive' ? 'Inactive' : 'Active',
+  };
+}
+
+export function mapRowToItemRecord(row: Record<string, any>): ItemRecord {
+  return {
+    id: String(row.id || ''),
+    code: String(row.code || ''),
+    name: String(row.name || ''),
+    size: String(row.size || ''),
+    category: String(row.category || ''),
+    uom: String(row.uom || 'ROLL'),
+    lastUpdated: String(row.last_updated || 'Today'),
+    status: String(row.status || 'Active') === 'Inactive' ? 'Inactive' : 'Active',
+  };
+}
+
+export function mapRowToPartyRecord(row: Record<string, any>): PartyRecord {
+  const rawPartyType = String(row.party_type || 'Vendor');
+  const partyType: PartyRecord['partyType'] =
+    rawPartyType === 'Customer' || rawPartyType === 'Both' ? rawPartyType : 'Vendor';
+  return {
+    id: String(row.id || ''),
+    code: String(row.code || ''),
+    name: String(row.name || ''),
+    partyType,
+    gstNumber: row.gst_number ? String(row.gst_number) : undefined,
+    phoneNumber: row.phone_number ? String(row.phone_number) : undefined,
+    address: row.address ? String(row.address) : undefined,
+    lastUpdated: String(row.last_updated || 'Today'),
+    status: String(row.status || 'Active') === 'Inactive' ? 'Inactive' : 'Active',
+  };
+}
+
+export function mapRowToPurchaseOrder(row: Record<string, any>): PurchaseOrder {
+  const rawStatus = String(row.status || 'Pending Approval');
+  const status: PurchaseOrder['status'] =
+    rawStatus === 'Pending Approval' ||
+    rawStatus === 'Pending Sending Vendor' ||
+    rawStatus === 'Pending Receiving' ||
+    rawStatus === 'Complete Receiving' ||
+    rawStatus === 'Closed' ||
+    rawStatus === 'All Purchase Report' ||
+    rawStatus === 'Draft'
+      ? rawStatus
+      : 'Pending Approval';
+  return {
+    id: String(row.id || ''),
+    poNumber: String(row.po_number || ''),
+    vendorName: String(row.vendor_name || ''),
+    purchaseDate: String(row.purchase_date || ''),
+    items: Array.isArray(row.items) ? row.items : [],
+    subtotal: toNumeric(row.subtotal, 0),
+    totalGst: toNumeric(row.total_gst, 0),
+    grandTotal: toNumeric(row.grand_total, 0),
+    status,
+    reconciledGrnNumber: row.reconciled_grn_number ? String(row.reconciled_grn_number) : undefined,
+    generatedBillNumber: row.generated_bill_number ? String(row.generated_bill_number) : undefined,
+    createdAt: String(row.created_at || ''),
+    lastUpdated: String(row.last_updated || 'Today'),
+  };
+}
+
+export function mapRowToGrnRecord(row: Record<string, any>): Record<string, any> {
+  return {
+    id: String(row.id || ''),
+    rcvNumber: String(row.rcv_number || ''),
+    mode: String(row.mode || 'Warehouse'),
+    vendorName: String(row.vendor_name || ''),
+    receivingDate: String(row.receiving_date || ''),
+    challanNo: row.challan_no ? String(row.challan_no) : '',
+    remarks: row.remarks ? String(row.remarks) : '',
+    linkedPoIds: Array.isArray(row.linked_po_ids) ? row.linked_po_ids.map(String) : [],
+    linkedPoNumbers: Array.isArray(row.linked_po_numbers) ? row.linked_po_numbers.map(String) : [],
+    items: Array.isArray(row.items) ? row.items : [],
+    totalUnitsOrdered: toNumeric(row.total_units_ordered, 0),
+    totalUnitsReceived: toNumeric(row.total_units_received, 0),
+    subtotal: toNumeric(row.subtotal, 0),
+    totalGst: toNumeric(row.total_gst, 0),
+    totalAmount: toNumeric(row.total_amount, 0),
+    hasDiscrepancy: Boolean(row.has_discrepancy),
+    status: String(row.status || 'Pending Approval'),
+    generatedBillNumber: row.generated_bill_number ? String(row.generated_bill_number) : undefined,
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+export function mapRowToVendorBill(row: Record<string, any>): Record<string, any> {
+  return {
+    id: String(row.id || ''),
+    billNumber: String(row.bill_number || ''),
+    grnId: String(row.grn_id || ''),
+    rcvNumber: String(row.rcv_number || ''),
+    vendorName: String(row.vendor_name || ''),
+    billDate: String(row.bill_date || ''),
+    linkedPoNumbers: Array.isArray(row.linked_po_numbers) ? row.linked_po_numbers.map(String) : [],
+    subtotal: toNumeric(row.subtotal, 0),
+    totalGst: toNumeric(row.total_gst, 0),
+    grandTotal: toNumeric(row.grand_total, 0),
+    items: Array.isArray(row.items) ? row.items : [],
+    status: String(row.status || 'Generated'),
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+export function mapRowToErpUser(row: Record<string, any>): ERPUser {
+  const rawRole = String(row.role || 'Staff');
+  const role: ERPUser['role'] =
+    rawRole === 'Admin' || rawRole === 'Manager' || rawRole === 'Staff' ? rawRole : 'Staff';
+  const rawStatus = String(row.status || 'Active');
+  const status: ERPUser['status'] = rawStatus === 'Locked' ? 'Locked' : 'Active';
+  return {
+    id: String(row.id || ''),
+    name: String(row.name || ''),
+    userId: String(row.user_id || ''),
+    role,
+    status,
+    isCurrentUser: Boolean(row.is_current_user),
+    permissions:
+      row.permissions && typeof row.permissions === 'object'
+        ? (row.permissions as ERPUser['permissions'])
+        : undefined,
+    createdAt: row.created_at ? String(row.created_at) : undefined,
+  };
+}
+
+export function mapRowsToSaleOrders(
+  orderRows: Record<string, any>[],
+  itemRows: Record<string, any>[] = []
+): SaleOrder[] {
+  const itemsByOrderId = new Map<string, SaleOrderLineItem[]>();
+  for (const itemRow of itemRows) {
+    const orderId = String(itemRow.sale_order_id || '');
+    if (!orderId) continue;
+    const mappedItem: SaleOrderLineItem = {
+      id: String(itemRow.id || ''),
+      itemId: itemRow.item_id ? String(itemRow.item_id) : undefined,
+      itemCode: String(itemRow.item_code || ''),
+      itemName: String(itemRow.item_name || ''),
+      itemSize: String(itemRow.item_size || ''),
+      uom: String(itemRow.uom || 'ROLL'),
+      qty: toNumeric(itemRow.qty, 0),
+      rate: toNumeric(itemRow.rate, 0),
+      gstPercent: toNumeric(itemRow.gst_percent, 0),
+      amount: toNumeric(itemRow.amount, 0),
+    };
+    const existing = itemsByOrderId.get(orderId) || [];
+    existing.push(mappedItem);
+    itemsByOrderId.set(orderId, existing);
+  }
+
+  return orderRows.map((row) => {
+    const id = String(row.id || '');
+    const orderType: SaleOrder['orderType'] =
+      String(row.order_type || 'Direct') === 'Party-to-Party' ? 'Party-to-Party' : 'Direct';
+    const rawStatus = String(row.status || 'Pending Dispatch');
+    const status: SaleOrder['status'] =
+      rawStatus === 'Completed' ? 'Completed' : 'Pending Dispatch';
+    return {
+      id,
+      soNumber: String(row.so_number || ''),
+      orderDate: String(row.order_date || ''),
+      customerId: row.customer_id ? String(row.customer_id) : undefined,
+      customerName: String(row.customer_name || ''),
+      deliveryAddress: String(row.delivery_address || ''),
+      orderType,
+      status,
+      items: itemsByOrderId.get(id) || [],
+      subtotal: toNumeric(row.subtotal, 0),
+      totalGst: toNumeric(row.total_gst, 0),
+      grandTotal: toNumeric(row.grand_total, 0),
+      affectsWarehouseStock: Boolean(row.affects_warehouse_stock),
+      linkedGrnId: row.linked_grn_id ? String(row.linked_grn_id) : undefined,
+      linkedGrnNumber: row.linked_grn_number ? String(row.linked_grn_number) : undefined,
+      linkedPoNumbers: Array.isArray(row.linked_po_numbers)
+        ? row.linked_po_numbers.map(String)
+        : undefined,
+      remarks: row.remarks ? String(row.remarks) : undefined,
+      createdAt: String(row.created_at || ''),
+      lastUpdated: String(row.last_updated || 'Today'),
+    };
+  });
+}
+
+export function mapRowToPaymentTransaction(row: Record<string, any>): PaymentTransaction {
+  const entryType: PaymentTransaction['entryType'] =
+    String(row.entry_type || 'Vendor') === 'Sale Order' ? 'Sale Order' : 'Vendor';
+  const rawMode = String(row.payment_mode || 'UPI');
+  const paymentMode: PaymentTransaction['paymentMode'] =
+    rawMode === 'UPI' ||
+    rawMode === 'NEFT/RTGS' ||
+    rawMode === 'Bank Transfer' ||
+    rawMode === 'Cash' ||
+    rawMode === 'Cheque'
+      ? rawMode
+      : 'UPI';
+  return {
+    id: String(row.id || ''),
+    docId: String(row.doc_id || ''),
+    docNumber: String(row.doc_number || ''),
+    entryType,
+    partyName: String(row.party_name || ''),
+    paymentDate: String(row.payment_date || ''),
+    amount: toNumeric(row.amount, 0),
+    isAdvance: Boolean(row.is_advance),
+    paymentMode,
+    referenceNo: row.reference_no ? String(row.reference_no) : '',
+    remarks: row.remarks ? String(row.remarks) : '',
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+export function mapRowToTask(row: Record<string, any>): TaskRecord {
+  const rawPriority = String(row.priority || 'Medium');
+  const priority: TaskRecord['priority'] =
+    rawPriority === 'Low' ||
+    rawPriority === 'Medium' ||
+    rawPriority === 'High' ||
+    rawPriority === 'Urgent'
+      ? rawPriority
+      : 'Medium';
+  const rawStatus = String(row.status || 'Pending');
+  const status: TaskRecord['status'] =
+    rawStatus === 'Pending' ||
+    rawStatus === 'In Progress' ||
+    rawStatus === 'Completed' ||
+    rawStatus === 'On Hold'
+      ? rawStatus
+      : 'Pending';
+  const rawDepartment = String(row.department || 'Operations');
+  const department: TaskRecord['department'] =
+    rawDepartment === 'Administration' ||
+    rawDepartment === 'Operations' ||
+    rawDepartment === 'Sales & Marketing' ||
+    rawDepartment === 'Accounts & Finance' ||
+    rawDepartment === 'Inventory & Warehouse' ||
+    rawDepartment === 'Procurement'
+      ? rawDepartment
+      : 'Operations';
+  return {
+    id: String(row.id || ''),
+    title: String(row.title || ''),
+    description: String(row.description || ''),
+    startDate: String(row.start_date || ''),
+    dueDate: String(row.due_date || ''),
+    priority,
+    status,
+    assignedEmployeeId: String(row.assigned_employee_id || ''),
+    assignedEmployeeName: String(row.assigned_employee_name || ''),
+    department,
+    createdById: String(row.created_by_id || ''),
+    createdByName: String(row.created_by_name || ''),
+    sortOrder: Math.round(toNumeric(row.sort_order, 0)),
+    completedAt: row.completed_at ? String(row.completed_at) : null,
+    createdAt: String(row.created_at || ''),
+    updatedAt: String(row.updated_at || ''),
+  };
+}
+
+export function mapRowToTaskComment(row: Record<string, any>): TaskComment {
+  const rawRole = String(row.author_role || 'Staff');
+  const authorRole: TaskComment['authorRole'] =
+    rawRole === 'Admin' || rawRole === 'Manager' || rawRole === 'Staff' ? rawRole : 'Staff';
+  return {
+    id: String(row.id || ''),
+    taskId: String(row.task_id || ''),
+    authorId: String(row.author_id || ''),
+    authorName: String(row.author_name || ''),
+    authorRole,
+    body: String(row.body || ''),
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+export function mapRowToTaskAttachment(row: Record<string, any>): TaskAttachment {
+  return {
+    id: String(row.id || ''),
+    taskId: String(row.task_id || ''),
+    fileName: String(row.file_name || ''),
+    fileSize: Math.max(0, Math.round(toNumeric(row.file_size, 0))),
+    mimeType: String(row.mime_type || 'application/octet-stream'),
+    dataUrl: String(row.data_url || ''),
+    uploadedById: String(row.uploaded_by_id || ''),
+    uploadedByName: String(row.uploaded_by_name || ''),
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+export function mapRowToTaskActivityLog(row: Record<string, any>): TaskActivityLog {
+  return {
+    id: String(row.id || ''),
+    taskId: String(row.task_id || ''),
+    actorId: String(row.actor_id || ''),
+    actorName: String(row.actor_name || ''),
+    action: String(row.action || ''),
+    details: String(row.details || ''),
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+export function mapRowToTaskNotification(row: Record<string, any>): TaskNotification {
+  const rawType = String(row.type || 'task_assigned');
+  const type: TaskNotification['type'] =
+    rawType === 'task_assigned' ||
+    rawType === 'due_today' ||
+    rawType === 'overdue' ||
+    rawType === 'task_completed' ||
+    rawType === 'new_comment'
+      ? rawType
+      : 'task_assigned';
+  return {
+    id: String(row.id || ''),
+    taskId: String(row.task_id || ''),
+    recipientUserId: String(row.recipient_user_id || ''),
+    type,
+    title: String(row.title || ''),
+    message: String(row.message || ''),
+    dedupeKey: String(row.dedupe_key || row.id || ''),
+    isRead: Boolean(row.is_read),
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+/**
+ * Maps relational rows returned from Supabase back into frontend domain models for a given storeKey.
+ */
+export function mapRelationalRowsForStoreKey(
+  storeKey: string,
+  primaryRows: Record<string, any>[],
+  childRows: Record<string, any>[] = []
+): unknown[] {
+  switch (storeKey) {
+    case 'ssa_master_records':
+      return primaryRows.map(mapRowToMasterRecord);
+    case 'ssa_items_list':
+      return primaryRows.map(mapRowToItemRecord);
+    case 'ssa_parties_list':
+      return primaryRows.map(mapRowToPartyRecord);
+    case 'ssa_purchase_orders':
+      return primaryRows.map(mapRowToPurchaseOrder);
+    case 'ssa_grn_records':
+      return primaryRows.map(mapRowToGrnRecord);
+    case 'ssa_vendor_bills':
+      return primaryRows.map(mapRowToVendorBill);
+    case 'ssa_erp_users':
+      return primaryRows.map(mapRowToErpUser);
+    case 'ssa_sale_orders':
+      return mapRowsToSaleOrders(primaryRows, childRows);
+    case 'ssa_payment_transactions':
+      return primaryRows.map(mapRowToPaymentTransaction);
+    case 'ssa_tasks':
+      return primaryRows.map(mapRowToTask);
+    case 'ssa_task_comments':
+      return primaryRows.map(mapRowToTaskComment);
+    case 'ssa_task_attachments':
+      return primaryRows.map(mapRowToTaskAttachment);
+    case 'ssa_task_activity_logs':
+      return primaryRows.map(mapRowToTaskActivityLog);
+    case 'ssa_task_notifications':
+      return primaryRows.map(mapRowToTaskNotification);
+    default:
+      return primaryRows;
+  }
+}
+
+/**
+ * Merges relational table rows (primary source of truth) with snapshot rows from `ssa_erp_store`.
+ * Ensures records stored in either place are always visible without duplicates.
+ */
+export function mergeHydratedRecords<T extends Record<string, any>>(
+  relationalRecords: T[],
+  storeRecords: T[]
+): T[] {
+  if (relationalRecords.length === 0) return [...storeRecords];
+  if (storeRecords.length === 0) return [...relationalRecords];
+
+  const storeById = new Map<string, T>();
+  for (const item of storeRecords) {
+    if (item && typeof item.id === 'string' && item.id) {
+      storeById.set(item.id, item);
+    }
+  }
+
+  const seenIds = new Set<string>();
+  const merged: T[] = [];
+
+  for (const rel of relationalRecords) {
+    const id = rel && typeof rel.id === 'string' ? rel.id : '';
+    if (id) seenIds.add(id);
+    const snapshot = id ? storeById.get(id) : undefined;
+    // Preserve nested `items` from snapshot if relational child table was empty/unpopulated
+    if (
+      snapshot &&
+      Array.isArray(rel.items) &&
+      rel.items.length === 0 &&
+      Array.isArray(snapshot.items) &&
+      snapshot.items.length > 0
+    ) {
+      merged.push({ ...rel, items: snapshot.items });
+    } else {
+      merged.push(rel);
+    }
+  }
+
+  for (const snap of storeRecords) {
+    const id = snap && typeof snap.id === 'string' ? snap.id : '';
+    if (id && seenIds.has(id)) continue;
+    if (id) seenIds.add(id);
+    merged.push(snap);
+  }
+
+  return merged;
+}
+
 /**
  * Authoritative schema mapping matching `supabase_schema.sql` exact column names.
  */
