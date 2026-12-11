@@ -127,7 +127,7 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
           <span>Back to Dashboard</span>
         </button>
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight leading-tight">
             Items Management
           </h1>
@@ -211,17 +211,17 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
         </div>
 
         {/* Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="overflow-x-auto w-full">
+          <table className="w-full min-w-[760px] text-xs text-left">
             <thead>
               <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold tracking-wider text-[11px]">
-                <th className="py-2.5 px-5 w-28">Code</th>
-                <th className="py-2.5 px-5">Name / Size</th>
-                <th className="py-2.5 px-5 w-28">Category</th>
-                <th className="py-2.5 px-5 w-28">UoM</th>
-                <th className="py-2.5 px-5 w-28">Last updated</th>
-                <th className="py-2.5 px-5 w-44">Status (Click to Toggle)</th>
-                <th className="py-2.5 px-5 w-44 text-right">Actions</th>
+                <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Code</th>
+                <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">Name / Size</th>
+                <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Category</th>
+                <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">UoM</th>
+                <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Last updated</th>
+                <th className="py-2.5 px-4 sm:px-5 w-44 whitespace-nowrap">Status (Click to Toggle)</th>
+                <th className="py-2.5 px-4 sm:px-5 w-44 text-right whitespace-nowrap">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">

@@ -475,18 +475,18 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         </div>
 
         {/* 3. Line Items Table */}
-        <div className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs relative z-10">
-          <div className="overflow-visible min-h-[220px]">
-            <table className="w-full text-xs text-left">
+        <div className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs relative z-10 overflow-hidden">
+          <div className="overflow-x-auto w-full min-h-[220px]">
+            <table className="w-full min-w-[760px] text-xs text-left">
               <thead>
                 <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold text-[11px]">
-                  <th className="py-2.5 px-5">Item</th>
-                  <th className="py-2.5 px-5 w-32">Rate</th>
-                  <th className="py-2.5 px-5 w-24">GST</th>
-                  <th className="py-2.5 px-5 w-28">UOM</th>
-                  <th className="py-2.5 px-5 w-24 text-center">Qty</th>
-                  <th className="py-2.5 px-5 w-28 text-right">Amount</th>
-                  <th className="py-2.5 px-5 w-20 text-center">Action</th>
+                  <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">Item</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-32 whitespace-nowrap">Rate</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-24 whitespace-nowrap">GST</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">UOM</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-24 text-center whitespace-nowrap">Qty</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-28 text-right whitespace-nowrap">Amount</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-20 text-center whitespace-nowrap">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -759,7 +759,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
 
         {/* 4. Subtotal & Grand Total Card (Aligned Right) */}
         <div className="flex justify-end">
-          <div className="bg-white border border-[#e2e8f0] rounded-xl p-4 shadow-xs w-72 space-y-2.5">
+          <div className="bg-white border border-[#e2e8f0] rounded-xl p-4 shadow-xs w-full sm:w-72 space-y-2.5">
             <div className="flex items-center justify-between text-xs text-slate-600">
               <span>Subtotal</span>
               <span className="font-mono font-semibold text-slate-900">
@@ -782,25 +782,25 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         </div>
 
         {/* 5. Bottom Action Buttons */}
-        <div className="flex items-center justify-end gap-3 pt-2">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 sm:gap-3 pt-2">
           <button
             type="button"
             onClick={() => setViewMode('directory')}
-            className="px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
+            className="px-4 sm:px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
           >
             Cancel
           </button>
           <button
             type="button"
             onClick={() => handleSavePO('Draft')}
-            className="px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
+            className="px-4 sm:px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
           >
             Save as Draft
           </button>
           <button
             type="button"
             onClick={() => handleSavePO('Pending Approval')}
-            className="px-5 py-2 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
+            className="px-4 sm:px-5 py-2 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <Check className="w-4 h-4" />
             <span>Create Purchase Order</span>
@@ -827,7 +827,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           Purchase Order
         </h1>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             onClick={onNavigateToReceiving}
             className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
@@ -910,17 +910,17 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
       {/* Directory Table / Empty State */}
       <section className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs overflow-hidden">
         {filteredOrders.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
+          <div className="overflow-x-auto w-full">
+            <table className="w-full min-w-[780px] text-xs text-left">
               <thead>
                 <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold text-[11px]">
-                  <th className="py-2.5 px-5 w-28">PO Number</th>
-                  <th className="py-2.5 px-5">Vendor / Supplier</th>
-                  <th className="py-2.5 px-5 w-28">Date</th>
-                  <th className="py-2.5 px-5 w-24">Items</th>
-                  <th className="py-2.5 px-5 w-28 text-right">Grand Total</th>
-                  <th className="py-2.5 px-5 w-36">Status</th>
-                  <th className="py-2.5 px-5 w-44 text-center">Actions</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">PO Number</th>
+                  <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">Vendor / Supplier</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Date</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-24 whitespace-nowrap">Items</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-28 text-right whitespace-nowrap">Grand Total</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-36 whitespace-nowrap">Status</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-44 text-center whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -931,20 +931,20 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                     po.status === 'Complete Receiving' || po.status === 'Closed';
                   return (
                     <tr key={po.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-5 font-mono font-semibold text-slate-900">
+                      <td className="py-3 px-4 sm:px-5 font-mono font-semibold text-slate-900 whitespace-nowrap">
                         {po.poNumber}
                       </td>
-                      <td className="py-3 px-5 font-medium text-slate-900">
+                      <td className="py-3 px-4 sm:px-5 font-medium text-slate-900">
                         {po.vendorName}
                       </td>
-                      <td className="py-3 px-5 text-slate-500">{po.purchaseDate}</td>
-                      <td className="py-3 px-5 text-slate-600">
+                      <td className="py-3 px-4 sm:px-5 text-slate-500 whitespace-nowrap">{po.purchaseDate}</td>
+                      <td className="py-3 px-4 sm:px-5 text-slate-600 whitespace-nowrap">
                         {po.items.length} {po.items.length === 1 ? 'item' : 'items'}
                       </td>
-                      <td className="py-3 px-5 text-right font-mono font-bold text-slate-900">
+                      <td className="py-3 px-4 sm:px-5 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                         {formatINR(po.grandTotal)}
                       </td>
-                      <td className="py-3 px-5">
+                      <td className="py-3 px-4 sm:px-5 whitespace-nowrap">
                         <span
                           className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
                             isDispatched
@@ -1015,7 +1015,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         )}
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-[#e2e8f0] bg-white flex items-center justify-between text-xs text-slate-500">
+        <div className="px-4 sm:px-5 py-3 border-t border-[#e2e8f0] bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
           <div>
             Showing <span className="font-semibold text-slate-800">{filteredOrders.length}</span> of{' '}
             <span className="font-semibold text-slate-800">{orders.length}</span> purchase orders
@@ -1065,7 +1065,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
             <div className="p-6 overflow-y-auto space-y-4">
               <div className="text-xs font-bold text-slate-700 uppercase tracking-wider">Order Line Items ({viewingPo.items.length})</div>
               <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-xs text-left">
+                <table className="w-full min-w-[560px] text-xs text-left">
                   <thead>
                     <tr className="bg-slate-100 text-slate-600 font-semibold">
                       <th className="py-2.5 px-4">Item Code & Name</th>

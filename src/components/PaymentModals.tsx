@@ -635,7 +635,7 @@ export const PaymentVoucherDetailsModal: React.FC<PaymentVoucherDetailsModalProp
             {row.transactions.length > 0 ? (
               <div className="border border-slate-200 rounded-xl overflow-hidden">
                 <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
+                  <table className="w-full min-w-[520px] text-xs text-left">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                         <th className="py-2.5 px-4">Date</th>

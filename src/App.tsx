@@ -1170,7 +1170,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#fafbfc] flex text-slate-800 antialiased font-sans">
+    <div className="min-h-screen w-full overflow-x-hidden bg-[#fafbfc] flex text-slate-800 antialiased font-sans">
       {/* Sidebar Navigation */}
       <Sidebar
         activeScreenId={activeScreenId}
@@ -1192,29 +1192,33 @@ export default function App() {
       />
 
       {/* Main View Area */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
+      <div className="flex-1 flex flex-col min-w-0 w-full h-screen overflow-y-auto overflow-x-hidden">
         {/* Unified Top Header Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 px-4 md:px-6 lg:px-8 h-14 bg-white border-b border-slate-200 shrink-0">
-          {/* Left: Mobile drawer trigger & brand OR Desktop active module breadcrumb */}
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 px-3 sm:px-5 lg:px-8 h-14 bg-white border-b border-slate-200 shrink-0">
+          {/* Left: Mobile/Tablet drawer trigger & brand + active module breadcrumb */}
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="md:hidden p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0"
+              className="lg:hidden p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0 cursor-pointer"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex md:hidden items-center gap-2 min-w-0">
+            <div className="flex lg:hidden items-center gap-2 min-w-0">
               <div className="w-7 h-7 bg-black rounded-lg flex items-center justify-center text-white font-bold text-xs shrink-0">
                 SA
               </div>
-              <span className="text-xs font-bold text-slate-900 uppercase truncate">
+              <span className="text-xs font-bold text-slate-900 uppercase shrink-0">
                 Shobhit Sales
+              </span>
+              <span className="hidden sm:inline text-slate-300 shrink-0">/</span>
+              <span className="hidden sm:inline text-xs font-semibold text-slate-700 truncate">
+                {ERP_MODULES.find((m) => m.id === activeScreenId)?.name || 'Master Creation'}
               </span>
             </div>
 
-            <div className="hidden md:flex items-center gap-2 min-w-0">
+            <div className="hidden lg:flex items-center gap-2 min-w-0">
               <span className="text-xs font-medium text-slate-400">ERP Workspace</span>
               <span className="text-slate-300">/</span>
               <span className="text-xs font-semibold text-slate-800 truncate">
@@ -1226,7 +1230,7 @@ export default function App() {
         </header>
 
         {/* Content Body */}
-        <main className="flex-1 px-6 lg:px-8 py-6 w-full">
+        <main className="flex-1 px-3 sm:px-5 lg:px-8 py-4 sm:py-6 w-full min-w-0">
           {supabaseError && (
             <div
               role="alert"

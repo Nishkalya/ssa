@@ -360,7 +360,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
       <div
         role="tablist"
         aria-label="Payment ledger mode switcher"
-        className="grid grid-cols-1 md:grid-cols-3 gap-3.5"
+        className="grid grid-cols-1 xl:grid-cols-3 gap-3.5"
       >
         {/* Tab Card 1: Vendor Payment */}
         <button
@@ -368,13 +368,13 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           role="tab"
           aria-selected={activeTab === 'vendor'}
           onClick={() => handleSwitchTab('vendor')}
-          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
             activeTab === 'vendor'
               ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
           }`}
         >
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-start gap-2.5 min-w-0">
               <div
                 className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
@@ -404,11 +404,11 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
               {summaries.vendor.totalDocs} docs
             </span>
           </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs font-mono">
+          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-mono">
             <span className="text-[#166534] font-semibold">
               Paid {formatINR(summaries.vendor.totalPaid)}
             </span>
-            <span className="text-slate-300">/</span>
+            <span className="text-slate-300 hidden sm:inline">/</span>
             <span className="text-amber-700 font-semibold">
               Due {formatINR(summaries.vendor.balanceDue)}
             </span>
@@ -421,13 +421,13 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           role="tab"
           aria-selected={activeTab === 'sales'}
           onClick={() => handleSwitchTab('sales')}
-          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
             activeTab === 'sales'
               ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
           }`}
         >
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-start gap-2.5 min-w-0">
               <div
                 className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
@@ -457,11 +457,11 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
               {summaries.sales.totalDocs} docs
             </span>
           </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs font-mono">
+          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-mono">
             <span className="text-[#166534] font-semibold">
               Received {formatINR(summaries.sales.totalReceived)}
             </span>
-            <span className="text-slate-300">/</span>
+            <span className="text-slate-300 hidden sm:inline">/</span>
             <span className="text-amber-700 font-semibold">
               Due {formatINR(summaries.sales.balanceReceivable)}
             </span>
@@ -474,13 +474,13 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           role="tab"
           aria-selected={activeTab === 'both'}
           onClick={() => handleSwitchTab('both')}
-          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between ${
+          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
             activeTab === 'both'
               ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
           }`}
         >
-          <div className="flex items-start justify-between gap-3">
+          <div className="flex items-start justify-between gap-2.5">
             <div className="flex items-start gap-2.5 min-w-0">
               <div
                 className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
@@ -510,7 +510,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
               {summaries.both.totalEntries} total
             </span>
           </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex items-center justify-between text-xs font-mono">
+          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-mono">
             <span className="text-slate-500 font-sans font-medium">Net Cashflow</span>
             <span
               className={`font-bold ${
@@ -524,7 +524,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
       </div>
 
       {/* 3. DYNAMIC 4-CARD KPI STRIP (UPDATES PER ACTIVE TAB) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         {activeTab === 'vendor' ? (
           <>
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
@@ -747,8 +747,8 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           </div>
 
           {/* Right: Date Range Pickers + Search Box */}
-          <div className="flex flex-wrap items-center gap-2.5 flex-1 md:flex-initial justify-end">
-            <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-2.5 w-full xl:w-auto xl:justify-end">
+            <div className="flex items-center gap-1.5 flex-1 sm:flex-initial min-w-[140px]">
               <label
                 htmlFor="payment-from-date"
                 className="text-[11px] font-semibold text-slate-500 whitespace-nowrap flex items-center gap-1"
@@ -762,11 +762,11 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 aria-label="From Date"
                 value={fromDate}
                 onChange={(e) => setFromDate(e.target.value)}
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0D5C46]"
+                className="w-full sm:w-auto px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0D5C46]"
               />
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 flex-1 sm:flex-initial min-w-[130px]">
               <label
                 htmlFor="payment-to-date"
                 className="text-[11px] font-semibold text-slate-500 whitespace-nowrap"
@@ -779,7 +779,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 aria-label="To Date"
                 value={toDate}
                 onChange={(e) => setToDate(e.target.value)}
-                className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0D5C46]"
+                className="w-full sm:w-auto px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0D5C46]"
               />
             </div>
 
@@ -843,21 +843,21 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
       {/* 5. DYNAMIC LEDGER DATA TABLE */}
       <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
         {filteredRows.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
+          <div className="overflow-x-auto w-full">
+            <table className="w-full min-w-[900px] text-xs text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold text-[11px] leading-tight">
-                  <th className="py-2.5 pl-3 pr-2">Invoice / Voucher</th>
-                  {activeTab === 'both' && <th className="py-2.5 px-2">Type</th>}
+                  <th className="py-2.5 pl-3 pr-2 whitespace-nowrap">Invoice / Voucher</th>
+                  {activeTab === 'both' && <th className="py-2.5 px-2 whitespace-nowrap">Type</th>}
                   <th className="py-2.5 px-2 whitespace-nowrap">Date</th>
-                  <th className="py-2.5 px-2">Party (Vendor / Customer)</th>
-                  <th className="py-2.5 px-2">Source Ref (PO / SO / RCV)</th>
-                  <th className="py-2.5 px-2 text-right">GST</th>
-                  <th className="py-2.5 px-2 text-right">Total Amount</th>
-                  <th className="py-2.5 px-2 text-right">Paid / Received</th>
-                  <th className="py-2.5 px-2 text-right">Balance Due</th>
-                  <th className="py-2.5 px-2">Status</th>
-                  <th className="py-2.5 pl-2 pr-3 text-center">Action</th>
+                  <th className="py-2.5 px-2 whitespace-nowrap">Party (Vendor / Customer)</th>
+                  <th className="py-2.5 px-2 whitespace-nowrap">Source Ref (PO / SO / RCV)</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">GST</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">Total Amount</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">Paid / Received</th>
+                  <th className="py-2.5 px-2 text-right whitespace-nowrap">Balance Due</th>
+                  <th className="py-2.5 px-2 whitespace-nowrap">Status</th>
+                  <th className="py-2.5 pl-2 pr-3 text-center whitespace-nowrap">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

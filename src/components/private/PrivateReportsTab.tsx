@@ -493,7 +493,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Date</th>
@@ -544,7 +544,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Date</th>
@@ -601,7 +601,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Purchase No</th>
@@ -664,7 +664,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Challan No</th>
@@ -726,7 +726,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Code</th>
@@ -781,7 +781,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Customer Name</th>
@@ -834,7 +834,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Supplier Name</th>
@@ -887,7 +887,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Type</th>
@@ -950,7 +950,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
             </span>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[680px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Date</th>

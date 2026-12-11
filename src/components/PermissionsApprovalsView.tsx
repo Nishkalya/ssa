@@ -42,15 +42,15 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
         </div>
 
         {/* Matrix Grid */}
-        <div className="mt-5 overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="mt-5 overflow-x-auto w-full">
+          <table className="w-full min-w-[680px] text-xs text-left">
             <thead>
               <tr className="border-b border-slate-200 text-slate-400 font-semibold tracking-wider uppercase text-[11px]">
-                <th className="py-2.5 px-3">Module</th>
-                <th className="py-2.5 px-3">Approval Rule</th>
-                <th className="py-2.5 px-3">Access Level</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Module</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Approval Rule</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">Access Level</th>
                 {users.map((u) => (
-                  <th key={u.id} className="py-2.5 px-3 text-center">
+                  <th key={u.id} className="py-2.5 px-3 text-center whitespace-nowrap">
                     {u.name} ({u.role})
                   </th>
                 ))}
@@ -104,9 +104,9 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
       {/* User Quick Config Action Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {users.map((u) => (
-          <div key={u.id} className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex items-center justify-between">
-            <div>
-              <div className="flex items-center gap-2">
+          <div key={u.id} className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-bold text-slate-900">{u.name}</span>
                 {u.isCurrentUser && (
                   <span className="text-xs text-slate-400 font-normal">(You)</span>
@@ -115,13 +115,13 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
                   {u.status}
                 </span>
               </div>
-              <div className="text-xs text-slate-500 mt-1">
+              <div className="text-xs text-slate-500 mt-1 break-words">
                 Login ID: <span className="font-mono text-slate-700">{u.userId}</span> · Department: {u.role}
               </div>
             </div>
             <button
               onClick={() => onOpenUserPermissions(u)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-semibold hover:bg-teal-50 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-semibold hover:bg-teal-50 transition-colors shrink-0 cursor-pointer"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
               Tune Privileges

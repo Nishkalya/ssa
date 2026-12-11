@@ -111,27 +111,27 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
         </div>
 
         {/* Tab switch at top right */}
-        <div className="inline-flex items-center p-1 bg-slate-100/90 border border-slate-200/90 rounded-xl self-start sm:self-auto shrink-0 shadow-2xs">
+        <div className="flex flex-wrap sm:inline-flex items-center gap-1 p-1 bg-slate-100/90 border border-slate-200/90 rounded-xl self-start sm:self-auto w-full sm:w-auto shadow-2xs">
           <button
             onClick={() => onTabChange('users')}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'users'
                 ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Users className="w-3.5 h-3.5" />
+            <Users className="w-3.5 h-3.5 shrink-0" />
             <span>Users (Create & List)</span>
           </button>
           <button
             onClick={() => onTabChange('permissions')}
-            className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all ${
+            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
               activeTab === 'permissions'
                 ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60 font-semibold'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <ShieldCheck className="w-3.5 h-3.5" />
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
             <span>Permissions & Approvals</span>
           </button>
         </div>
@@ -140,7 +140,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       <hr className="border-slate-200/90" />
 
       {/* Card 1: Create New User */}
-      <section className="bg-white border border-slate-200/90 rounded-2xl p-6 shadow-xs">
+      <section className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-xs">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-5">
           <UserPlus className="w-4 h-4 text-emerald-800" />
           <span>Create New User</span>
@@ -287,7 +287,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
       {/* Card 2: All ERP Users Table */}
       <section className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
         {/* Table Card Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-slate-200">
           <h2 className="text-sm font-bold text-slate-900 tracking-tight">
             All ERP Users
           </h2>
@@ -297,15 +297,15 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
         </div>
 
         {/* Responsive Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="overflow-x-auto w-full">
+          <table className="w-full min-w-[740px] text-xs text-left">
             <thead>
               <tr className="border-b border-slate-200/80 bg-white text-slate-400 font-semibold tracking-wider uppercase text-[11px]">
-                <th className="py-3 px-6">NAME</th>
-                <th className="py-3 px-6">USER ID</th>
-                <th className="py-3 px-6">ROLE</th>
-                <th className="py-3 px-6">STATUS</th>
-                <th className="py-3 px-6 text-right">ACTIONS</th>
+                <th className="py-3 px-4 sm:px-6 whitespace-nowrap">NAME</th>
+                <th className="py-3 px-4 sm:px-6 whitespace-nowrap">USER ID</th>
+                <th className="py-3 px-4 sm:px-6 whitespace-nowrap">ROLE</th>
+                <th className="py-3 px-4 sm:px-6 whitespace-nowrap">STATUS</th>
+                <th className="py-3 px-4 sm:px-6 text-right whitespace-nowrap">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">

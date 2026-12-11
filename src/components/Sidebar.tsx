@@ -81,7 +81,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {onCloseMobile && (
           <button
             onClick={onCloseMobile}
-            className="md:hidden p-1 text-slate-400 hover:text-slate-600 rounded-lg"
+            className="lg:hidden p-1 text-slate-400 hover:text-slate-600 rounded-lg cursor-pointer"
             aria-label="Close menu"
           >
             <X className="w-5 h-5" />
@@ -179,20 +179,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   return (
     <>
-      {/* Desktop view */}
-      <div className="hidden md:block">{sidebarContent}</div>
+      {/* Desktop view (1024px+) */}
+      <div className="hidden lg:block">{sidebarContent}</div>
 
-      {/* Mobile drawer backdrop */}
+      {/* Mobile & Tablet drawer backdrop (< 1024px) */}
       {mobileOpen && (
         <div
           onClick={onCloseMobile}
-          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-40 bg-black/40 backdrop-blur-xs lg:hidden"
         />
       )}
 
-      {/* Mobile drawer */}
+      {/* Mobile & Tablet drawer (< 1024px) */}
       <div
-        className={`fixed inset-y-0 left-0 z-50 transform md:hidden transition-transform duration-200 ease-in-out ${
+        className={`fixed inset-y-0 left-0 z-50 transform lg:hidden transition-transform duration-200 ease-in-out ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >

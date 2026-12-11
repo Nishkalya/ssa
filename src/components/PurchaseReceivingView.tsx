@@ -1371,7 +1371,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           ) : (
             <div className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
               <div className="overflow-x-auto">
-                <table className="w-full text-xs text-left">
+                <table className="w-full min-w-[820px] text-xs text-left">
                   <thead>
                     <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold text-[11px]">
                       <th className="py-2.5 px-4 w-24">PO Ref</th>
@@ -1625,12 +1625,12 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       <hr className="border-[#e2e8f0]" />
 
       {/* Filter Tabs (Single Horizontal Slidebar Matching Purchase Orders Format) & Search Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
         {/* Horizontal Single-Line Scrollable Card-Shaped Tabs */}
         <div
           role="tablist"
           aria-label="Purchase Receiving categories"
-          className="flex items-center gap-2 flex-nowrap overflow-x-auto scroll-smooth pb-1 md:pb-0 min-w-0"
+          className="flex items-center gap-2 flex-nowrap overflow-x-auto scroll-smooth pb-1 lg:pb-0 min-w-0"
         >
           <button
             type="button"
@@ -1690,7 +1690,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         </div>
 
         {/* Search input matching Purchase Orders */}
-        <div className="relative w-full md:w-80 shrink-0">
+        <div className="relative w-full lg:w-80 shrink-0">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -1746,17 +1746,17 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           </div>
         ) : (
           <div className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
+            <div className="overflow-x-auto w-full">
+              <table className="w-full min-w-[780px] text-xs text-left">
                 <thead>
                   <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold text-[11px]">
-                    <th className="py-2.5 px-5 w-28">PO Number</th>
-                    <th className="py-2.5 px-5">Vendor / Supplier</th>
-                    <th className="py-2.5 px-5 w-28">Date</th>
-                    <th className="py-2.5 px-5 w-24">Items</th>
-                    <th className="py-2.5 px-5 w-32 text-right">Grand Total</th>
-                    <th className="py-2.5 px-5 w-44">Status</th>
-                    <th className="py-2.5 px-5 w-40 text-center">Actions</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">PO Number</th>
+                    <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">Vendor / Supplier</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Date</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-24 whitespace-nowrap">Items</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-32 text-right whitespace-nowrap">Grand Total</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-44 whitespace-nowrap">Status</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-40 text-center whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1822,18 +1822,18 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         </div>
       ) : (
         <div className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
+          <div className="overflow-x-auto w-full">
+            <table className="w-full min-w-[880px] text-xs text-left">
               <thead>
                 <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold text-[11px]">
-                  <th className="py-2.5 px-5">RCV Number</th>
-                  <th className="py-2.5 px-4">Date</th>
-                  <th className="py-2.5 px-4">Vendor / Party</th>
-                  <th className="py-2.5 px-4">Linked POs</th>
-                  <th className="py-2.5 px-4 text-center">Ordered vs Received</th>
-                  <th className="py-2.5 px-4 text-right">Reconciled Total</th>
-                  <th className="py-2.5 px-4">Status / Bill</th>
-                  <th className="py-2.5 px-5 text-center">Actions</th>
+                  <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">RCV Number</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Date</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Vendor / Party</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Linked POs</th>
+                  <th className="py-2.5 px-4 text-center whitespace-nowrap">Ordered vs Received</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Reconciled Total</th>
+                  <th className="py-2.5 px-4 whitespace-nowrap">Status / Bill</th>
+                  <th className="py-2.5 px-4 sm:px-5 text-center whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -1997,7 +1997,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               )}
 
               <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                <table className="w-full text-xs text-left">
+                <table className="w-full min-w-[680px] text-xs text-left">
                   <thead>
                     <tr className="bg-slate-100 text-slate-600 font-semibold">
                       <th className="py-2.5 px-4">PO Ref</th>
@@ -2181,8 +2181,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4">
-              <table className="w-full text-xs text-left border border-slate-200 rounded-xl overflow-hidden">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full min-w-[560px] text-xs text-left">
                 <thead>
                   <tr className="bg-slate-100 text-slate-600 font-semibold">
                     <th className="py-2.5 px-4">Item</th>
@@ -2217,9 +2218,10 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                   ))}
                 </tbody>
               </table>
+              </div>
 
               <div className="flex justify-end">
-                <div className="w-64 space-y-1.5 text-xs">
+                <div className="w-full sm:w-64 space-y-1.5 text-xs">
                   <div className="flex justify-between text-slate-600">
                     <span>Reconciled Subtotal:</span>
                     <span className="font-mono">{formatINR(viewingBill.subtotal)}</span>

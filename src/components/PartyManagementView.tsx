@@ -129,7 +129,7 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
           <span>Back to Dashboard</span>
         </button>
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight leading-tight">
             Party Management
           </h1>
@@ -246,8 +246,8 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
         </div>
 
         {/* Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="overflow-x-auto w-full">
+          <table className="w-full min-w-[760px] text-xs text-left">
             <thead>
               <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold tracking-wider text-[11px]">
                 <th className="py-2.5 px-5 w-28">Code</th>

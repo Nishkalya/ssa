@@ -400,7 +400,7 @@ export const PrivateSaleChallanTab: React.FC<PrivateSaleChallanTabProps> = ({
                 </button>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
+                <table className="w-full min-w-[720px] text-left border-collapse">
                   <thead>
                     <tr className="border-b border-slate-200 text-[10px] font-semibold text-slate-500 uppercase">
                       <th className="py-2 px-3">Private Item</th>
@@ -640,7 +640,7 @@ export const PrivateSaleChallanTab: React.FC<PrivateSaleChallanTabProps> = ({
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
+          <table className="w-full min-w-[720px] text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                 <th className="py-2.5 px-4">Challan / Invoice</th>

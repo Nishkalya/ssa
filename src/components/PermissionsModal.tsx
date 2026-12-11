@@ -137,8 +137,8 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
         </div>
 
         {/* Table of 14 modules */}
-        <div className="flex-1 overflow-y-auto px-6 py-2">
-          <table className="w-full text-xs text-left">
+        <div className="flex-1 overflow-y-auto overflow-x-auto px-4 sm:px-6 py-2">
+          <table className="w-full min-w-[520px] text-xs text-left">
             <thead>
               <tr className="border-b border-slate-200 text-slate-400 font-semibold tracking-wider uppercase text-[11px]">
                 <th className="py-3 px-2">ERP Module (14 Total)</th>

@@ -171,7 +171,7 @@ export const PrivateInvoiceModal: React.FC<PrivateInvoiceModalProps> = ({
 
           {/* Line Items Table */}
           <div className="overflow-x-auto border border-slate-200 rounded-lg">
-            <table className="w-full text-left border-collapse text-xs">
+            <table className="w-full min-w-[540px] text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-100 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-700">
                   <th className="py-2.5 px-3 w-10">#</th>

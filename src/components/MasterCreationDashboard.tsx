@@ -138,7 +138,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
       </div>
 
       {/* 2. Horizontal 4-Card Row */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         {/* Card 1: Items */}
         <button
           onClick={() => handleCardClick('Items')}
@@ -259,7 +259,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
       {/* 3. "All Master Records" Directory Card & Table */}
       <section className="bg-white border border-[#e2e8f0] rounded-2xl shadow-xs overflow-hidden">
         {/* Card Header Row */}
-        <div className="p-5 sm:p-6 pb-4 border-b border-[#e2e8f0]">
+        <div className="p-4 sm:p-6 pb-4 border-b border-[#e2e8f0]">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
               <h2 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
@@ -294,16 +294,16 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
         </div>
 
         {/* Data Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
+        <div className="overflow-x-auto w-full">
+          <table className="w-full min-w-[700px] text-xs text-left">
             <thead>
               <tr className="border-b border-[#e2e8f0] bg-slate-50/60 text-slate-400 font-semibold tracking-wider uppercase text-[11px]">
-                <th className="py-3 px-6 w-32">CODE</th>
-                <th className="py-3 px-6">NAME</th>
-                <th className="py-3 px-6 w-36">TYPE</th>
-                <th className="py-3 px-6 w-32">LAST UPDATED</th>
-                <th className="py-3 px-6 w-32 text-right">STATUS</th>
-                <th className="py-3 px-6 w-44 text-right">ACTIONS</th>
+                <th className="py-3 px-4 sm:px-6 w-32 whitespace-nowrap">CODE</th>
+                <th className="py-3 px-4 sm:px-6 whitespace-nowrap">NAME</th>
+                <th className="py-3 px-4 sm:px-6 w-36 whitespace-nowrap">TYPE</th>
+                <th className="py-3 px-4 sm:px-6 w-32 whitespace-nowrap">LAST UPDATED</th>
+                <th className="py-3 px-4 sm:px-6 w-32 text-right whitespace-nowrap">STATUS</th>
+                <th className="py-3 px-4 sm:px-6 w-44 text-right whitespace-nowrap">ACTIONS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -434,7 +434,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
         )}
 
         {/* Table Footer */}
-        <div className="px-6 py-3.5 border-t border-[#e2e8f0] bg-slate-50/50 flex items-center justify-between text-xs text-slate-500">
+        <div className="px-4 sm:px-6 py-3.5 border-t border-[#e2e8f0] bg-slate-50/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
           <div>
             Showing <span className="font-semibold text-slate-800 font-mono">{filteredRecords.length}</span> of{' '}
             <span className="font-semibold text-slate-800 font-mono">{counts.total}</span> records

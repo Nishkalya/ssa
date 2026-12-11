@@ -548,12 +548,12 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
           <span>Back to Dashboard</span>
         </button>
 
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight leading-tight">
             UoM Management
           </h1>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
               onClick={() => setViewMode('create-base-unit')}
               className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
@@ -654,16 +654,16 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
 
         {/* If ActiveTab is BaseUnits */}
         {activeTab === 'BaseUnits' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
+          <div className="overflow-x-auto w-full">
+            <table className="w-full min-w-[680px] text-xs text-left">
               <thead>
                 <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold tracking-wider text-[11px]">
-                  <th className="py-2.5 px-5 w-32">Code</th>
-                  <th className="py-2.5 px-5">Name</th>
-                  <th className="py-2.5 px-5 w-32">Type</th>
-                  <th className="py-2.5 px-5 w-32">Last updated</th>
-                  <th className="py-2.5 px-5 w-44">Status (Click to Toggle)</th>
-                  <th className="py-2.5 px-5 w-44 text-right">Actions</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-32 whitespace-nowrap">Code</th>
+                  <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">Name</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-32 whitespace-nowrap">Type</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-32 whitespace-nowrap">Last updated</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-44 whitespace-nowrap">Status (Click to Toggle)</th>
+                  <th className="py-2.5 px-4 sm:px-5 w-44 text-right whitespace-nowrap">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -737,18 +737,18 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
         ) : (
           /* Converters Table (Matching Image 1) */
           <div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs text-left">
+            <div className="overflow-x-auto w-full">
+              <table className="w-full min-w-[840px] text-xs text-left">
                 <thead>
                   <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold tracking-wider text-[11px]">
-                    <th className="py-2.5 px-5 w-28">Code</th>
-                    <th className="py-2.5 px-5">Name</th>
-                    <th className="py-2.5 px-5 w-28">Base Unit</th>
-                    <th className="py-2.5 px-5 w-28">Converter Unit</th>
-                    <th className="py-2.5 px-5 w-32">Conversion Ratio</th>
-                    <th className="py-2.5 px-5 w-28">Last updated</th>
-                    <th className="py-2.5 px-5 w-44">Status (Click to Toggle)</th>
-                    <th className="py-2.5 px-5 w-44 text-right">Actions</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Code</th>
+                    <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">Name</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Base Unit</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Converter Unit</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-32 whitespace-nowrap">Conversion Ratio</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Last updated</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-44 whitespace-nowrap">Status (Click to Toggle)</th>
+                    <th className="py-2.5 px-4 sm:px-5 w-44 text-right whitespace-nowrap">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -825,7 +825,7 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
         )}
 
         {/* Table Footer */}
-        <div className="px-5 py-3 border-t border-[#e2e8f0] bg-white flex items-center justify-between text-xs text-slate-500">
+        <div className="px-4 sm:px-5 py-3 border-t border-[#e2e8f0] bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-500">
           <div>
             {activeTab === 'BaseUnits' ? (
               <>

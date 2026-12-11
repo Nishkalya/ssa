@@ -477,7 +477,7 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
               </div>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[640px] text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <th className="py-2.5 px-4">Code</th>
@@ -664,7 +664,7 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
               <p className="text-[11px] text-slate-500">Stored exclusively in private_customers</p>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[640px] text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <th className="py-2.5 px-4">Customer Name</th>
@@ -836,7 +836,7 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
               <p className="text-[11px] text-slate-500">Stored exclusively in private_suppliers</p>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[640px] text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <th className="py-2.5 px-4">Supplier Name</th>
