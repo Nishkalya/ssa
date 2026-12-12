@@ -81,6 +81,7 @@ const loadTaskMgmtView = () => import('./components/TaskManagementView');
 const loadPrivateCashView = () => import('./components/PrivateCashInventoryView');
 const loadMarketingSalesView = () => import('./components/MarketingSalesView');
 const loadMarketingAdminView = () => import('./components/MarketingSalesAdminView');
+const loadReportView = () => import('./components/ReportView');
 
 const ItemsManagementView = lazy(() =>
   loadItemsView().then((m) => ({ default: m.ItemsManagementView }))
@@ -124,6 +125,9 @@ const MarketingSalesView = lazy(() =>
 const MarketingSalesAdminView = lazy(() =>
   loadMarketingAdminView().then((m) => ({ default: m.MarketingSalesAdminView }))
 );
+const ReportView = lazy(() =>
+  loadReportView().then((m) => ({ default: m.ReportView }))
+);
 
 const PermissionsModal = lazy(() =>
   import('./components/PermissionsModal').then((m) => ({ default: m.PermissionsModal }))
@@ -148,6 +152,7 @@ const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   'private-cash-inventory': loadPrivateCashView,
   'marketing-sales': loadMarketingSalesView,
   'marketing-sales-admin': loadMarketingAdminView,
+  report: loadReportView,
 };
 
 const ModuleLoadingSkeleton: React.FC = () => (
@@ -418,6 +423,20 @@ export default function App() {
     return [];
   });
 
+  // GRN Records read-only mirror (for live Procurement & GRN and Inventory Valuation reports)
+  const [grnRecords, setGrnRecords] = useState<GRNRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem('ssa_grn_records');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+
   // Payment Transactions state (AP + AR settlements)
   const [paymentTransactions, setPaymentTransactions, hydratePaymentTransactions] =
     useSupabaseCollection<PaymentTransaction>(
@@ -502,6 +521,7 @@ export default function App() {
           const [
             remotePOs,
             remoteSOs,
+            remoteGrns,
             remoteBills,
             remotePayments,
             remoteTasks,
@@ -515,6 +535,7 @@ export default function App() {
           ] = await Promise.all([
             fetchErpStoreFromSupabase<PurchaseOrder[]>('ssa_purchase_orders'),
             fetchErpStoreFromSupabase<SaleOrder[]>('ssa_sale_orders'),
+            fetchErpStoreFromSupabase<GRNRecord[]>('ssa_grn_records'),
             fetchErpStoreFromSupabase<VendorBillRecord[]>('ssa_vendor_bills'),
             fetchErpStoreFromSupabase<PaymentTransaction[]>('ssa_payment_transactions'),
             fetchErpStoreFromSupabase<TaskRecord[]>('ssa_tasks'),
@@ -529,6 +550,9 @@ export default function App() {
 
           hydratePurchaseOrders(remotePOs);
           hydrateSaleOrders(remoteSOs);
+          if (Array.isArray(remoteGrns) && remoteGrns.length > 0) {
+            setGrnRecords(remoteGrns);
+          }
           if (Array.isArray(remoteBills) && remoteBills.length > 0) {
             setVendorBills(remoteBills);
           }
@@ -676,6 +700,7 @@ export default function App() {
   };
 
   const handleWarehouseStockReceived = (grn: GRNRecord) => {
+    setGrnRecords((prev) => [grn, ...prev.filter((g) => g.id !== grn.id)]);
     setWarehouseStock((prev) =>
       applyWarehouseGrnStockReceipt(prev, grn.mode, grn.items)
     );
@@ -702,6 +727,11 @@ export default function App() {
 
   const handleRefreshPaymentData = useCallback(async () => {
     try {
+      const savedGrns = localStorage.getItem('ssa_grn_records');
+      if (savedGrns) {
+        const parsedGrns = JSON.parse(savedGrns);
+        if (Array.isArray(parsedGrns) && parsedGrns.length > 0) setGrnRecords(parsedGrns);
+      }
       const savedBills = localStorage.getItem('ssa_vendor_bills');
       if (savedBills) {
         const parsed = JSON.parse(savedBills);
@@ -1786,6 +1816,19 @@ export default function App() {
                 onReturnStock={handleReturnMarketingStock}
                 onRecordPayment={handleRecordMarketingPayment}
                 onEraseAllData={handleEraseAllMarketingData}
+              />
+            ) : activeScreenId === 'report' ? (
+              <ReportView
+                purchaseOrders={purchaseOrders}
+                grnRecords={grnRecords}
+                vendorBills={vendorBills}
+                saleOrders={saleOrders}
+                itemsList={itemsList}
+                partyList={partyList}
+                warehouseStock={warehouseStock}
+                paymentTransactions={paymentTransactions}
+                onRefreshData={handleRefreshPaymentData}
+                onNotify={addToast}
               />
             ) : (
               <ModuleScreenView
