@@ -1,31 +1,35 @@
 import React, { useState } from 'react';
-import { X, KeyRound, Eye, EyeOff, Check } from 'lucide-react';
+import { X, KeyRound, Eye, EyeOff } from 'lucide-react';
 import { ERPUser } from '../types/erp';
+import { hashPassword } from '../utils/userManagement';
 
 interface ResetPasswordModalProps {
   user: ERPUser;
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (message: string) => void;
+  onResetPassword: (userId: string, passwordHash: string) => void;
 }
 
 export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
   user,
   isOpen,
   onClose,
-  onSuccess,
+  onResetPassword,
 }) => {
-  if (!isOpen) return null;
-
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  if (!isOpen) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newPassword || newPassword.length < 4) {
-      setError('Password must be at least 4 characters');
+    if (isSaving) return;
+
+    if (!newPassword || newPassword.length < 3) {
+      setError('Password must be at least 3 characters');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -33,8 +37,16 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
       return;
     }
 
-    onSuccess(`Password successfully reset for user ${user.userId}`);
-    onClose();
+    setIsSaving(true);
+    try {
+      const passwordHash = await hashPassword(newPassword);
+      onResetPassword(user.id, passwordHash);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update password');
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -48,12 +60,16 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
             </div>
             <div>
               <h3 className="text-sm font-bold text-slate-900">Reset User Password</h3>
-              <p className="text-xs text-slate-500">For account: <span className="font-semibold text-slate-800">{user.name}</span> ({user.userId})</p>
+              <p className="text-xs text-slate-500">
+                For account: <span className="font-semibold text-slate-800">{user.name}</span> ({user.userId})
+              </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100"
+            aria-label="Close reset password modal"
+            className="p-1 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -62,17 +78,21 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {error && (
-            <div className="p-3 text-xs bg-red-50 text-red-700 border border-red-200 rounded-lg">
+            <div role="alert" className="p-3 text-xs bg-red-50 text-red-700 border border-red-200 rounded-lg">
               {error}
             </div>
           )}
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+            <label
+              htmlFor="reset-new-password"
+              className="block text-xs font-semibold text-slate-700 mb-1.5"
+            >
               New Password
             </label>
             <div className="relative">
               <input
+                id="reset-new-password"
                 type={showPassword ? 'text' : 'password'}
                 value={newPassword}
                 onChange={(e) => {
@@ -85,7 +105,8 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -93,10 +114,14 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+            <label
+              htmlFor="reset-confirm-password"
+              className="block text-xs font-semibold text-slate-700 mb-1.5"
+            >
               Confirm Password
             </label>
             <input
+              id="reset-confirm-password"
               type={showPassword ? 'text' : 'password'}
               value={confirmPassword}
               onChange={(e) => {
@@ -112,15 +137,16 @@ export const ResetPasswordModal: React.FC<ResetPasswordModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="px-5 py-2 bg-[#084c35] hover:bg-[#063f2b] text-white rounded-xl text-xs font-semibold shadow-xs"
+              disabled={isSaving}
+              className="px-5 py-2 bg-[#084c35] hover:bg-[#063f2b] disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
             >
-              Update Password
+              {isSaving ? 'Updating...' : 'Update Password'}
             </button>
           </div>
         </form>

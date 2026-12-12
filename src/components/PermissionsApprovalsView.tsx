@@ -1,16 +1,22 @@
 import React from 'react';
-import { ShieldCheck, CheckCircle2, Lock, ArrowLeft, SlidersHorizontal, AlertCircle } from 'lucide-react';
+import { ShieldCheck, CheckCircle2, ArrowLeft, SlidersHorizontal } from 'lucide-react';
 import { ERPUser } from '../types/erp';
-import { ERP_MODULES } from '../utils/userManagement';
+import {
+  ERP_MODULES,
+  getPermittedModules,
+  getUserModulePermissions,
+} from '../utils/userManagement';
 
 interface PermissionsApprovalsViewProps {
   users: ERPUser[];
+  currentUserId: string;
   onOpenUserPermissions: (user: ERPUser) => void;
   onBackToUsers: () => void;
 }
 
 export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> = ({
   users,
+  currentUserId,
   onOpenUserPermissions,
   onBackToUsers,
 }) => {
@@ -28,13 +34,14 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
                 14 Enterprise Workspace Modules & Approval Policy
               </h2>
               <p className="text-xs text-slate-500">
-                Centralized RBAC permissions, fiscal audit locks, and multi-tier transaction authorization
+                Live RBAC module matrix enforced upon user sign-in
               </p>
             </div>
           </div>
           <button
+            type="button"
             onClick={onBackToUsers}
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Back to User List
@@ -79,17 +86,33 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
                     </span>
                   </td>
                   {users.map((u) => {
-                    const isAdmin = u.role === 'Admin';
+                    const perms = getUserModulePermissions(u, mod.id);
+                    const hasAll =
+                      perms.canRead &&
+                      perms.canCreate &&
+                      perms.canEdit &&
+                      perms.canDelete &&
+                      perms.canApprove;
+                    const hasAnyWrite = perms.canCreate || perms.canEdit || perms.canApprove;
+                    const label = !perms.canRead
+                      ? 'No Access'
+                      : hasAll
+                      ? 'Full Access'
+                      : hasAnyWrite
+                      ? 'Read & Write'
+                      : 'Read Only';
+                    const badgeClass = !perms.canRead
+                      ? 'bg-slate-100 text-slate-400'
+                      : hasAll
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/50'
+                      : hasAnyWrite
+                      ? 'bg-teal-50 text-teal-800 border border-teal-200/50'
+                      : 'bg-amber-50 text-amber-800 border border-amber-200/50';
+
                     return (
-                      <td key={u.id} className="py-3 px-3 text-center">
-                        <span
-                          className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${
-                            isAdmin
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/50'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          {isAdmin ? 'Full Access' : 'Restricted'}
+                      <td key={u.id} className="py-3 px-3 text-center whitespace-nowrap">
+                        <span className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium ${badgeClass}`}>
+                          {label}
                         </span>
                       </td>
                     );
@@ -103,31 +126,36 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
 
       {/* User Quick Config Action Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {users.map((u) => (
-          <div key={u.id} className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-bold text-slate-900">{u.name}</span>
-                {u.isCurrentUser && (
-                  <span className="text-xs text-slate-400 font-normal">(You)</span>
-                )}
-                <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700">
-                  {u.status}
-                </span>
-              </div>
-              <div className="text-xs text-slate-500 mt-1 break-words">
-                Login ID: <span className="font-mono text-slate-700">{u.userId}</span> · Department: {u.role}
-              </div>
-            </div>
-            <button
-              onClick={() => onOpenUserPermissions(u)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-semibold hover:bg-teal-50 transition-colors shrink-0 cursor-pointer"
+        {users.map((u) => {
+          const permittedCount = getPermittedModules(u, ERP_MODULES).length;
+          const isSelf = u.id === currentUserId;
+          return (
+            <div
+              key={u.id}
+              className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 shadow-xs flex flex-wrap items-center justify-between gap-3"
             >
-              <SlidersHorizontal className="w-3.5 h-3.5" />
-              Tune Privileges
-            </button>
-          </div>
-        ))}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold text-slate-900">{u.name}</span>
+                  {isSelf && <span className="text-xs text-slate-400 font-normal">(You)</span>}
+                  <span className="text-[11px] font-medium text-emerald-700">{u.status}</span>
+                </div>
+                <div className="text-xs text-slate-500 mt-1 break-words tabular-nums">
+                  Login ID: <span className="font-mono text-slate-700">{u.userId}</span> · Department:{' '}
+                  {u.role} · {permittedCount}/{ERP_MODULES.length} modules
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenUserPermissions(u)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-semibold hover:bg-teal-50 transition-colors shrink-0 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Tune Privileges
+              </button>
+            </div>
+          );
+        })}
       </div>
     </div>
   );

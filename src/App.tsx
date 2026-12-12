@@ -10,13 +10,16 @@ import React, {
 } from 'react';
 import {
   AlertTriangle,
+  BarChart3,
   ClipboardList,
   CreditCard,
   Database,
   LayoutGrid,
+  Lock,
   Menu,
   ReceiptText,
   RefreshCw,
+  Users,
   X,
 } from 'lucide-react';
 import { ERPUser } from './types/erp';
@@ -27,7 +30,13 @@ import {
   toggleUserLock,
   deleteUser,
   updateUser,
+  authenticateErpUser,
+  canAccessModule,
+  getDefaultLandingScreen,
+  getPermittedModules,
+  hashPassword,
 } from './utils/userManagement';
+import { LoginPage } from './components/LoginPage';
 import { Sidebar } from './components/Sidebar';
 import { Toast, ToastMessage } from './components/Toast';
 import { MasterCreationDashboard } from './components/MasterCreationDashboard';
@@ -241,6 +250,7 @@ import {
   syncErpStoreToSupabase,
   deleteRecordsFromSupabase,
   subscribeSupabaseErrors,
+  isSupabaseConfigured,
 } from './lib/supabase';
 import {
   computeExplicitCollectionDiff,
@@ -483,6 +493,23 @@ export default function App() {
     { requireNonEmptyLocal: true }
   );
 
+  // Active authenticated user session (stored in sessionStorage for tab-refresh continuity; cleared on Sign Out)
+  const ACTIVE_SESSION_STORAGE_KEY = 'ssa_erp_active_user_id';
+  const [activeSessionUserId, setActiveSessionUserId] = useState<string | null>(() => {
+    try {
+      const saved = sessionStorage.getItem('ssa_erp_active_user_id');
+      return saved && saved.trim() ? saved.trim() : null;
+    } catch {
+      return null;
+    }
+  });
+  const [isHydratingUsers, setIsHydratingUsers] = useState<boolean>(true);
+  const [hasCompletedInitialUserHydration, setHasCompletedInitialUserHydration] = useState<boolean>(false);
+  const [authNotice, setAuthNotice] = useState<{
+    type: 'info' | 'warning' | 'success';
+    message: string;
+  } | null>(null);
+
   const lastHydrateAtRef = useRef<number>(0);
 
   // STRICT READ-ONLY staged hydration: fetches core masters first for fast mobile TTI,
@@ -584,6 +611,8 @@ export default function App() {
         setSupabaseError(msg);
       } finally {
         lastHydrateAtRef.current = Date.now();
+        setIsHydratingUsers(false);
+        setHasCompletedInitialUserHydration(true);
       }
     },
     [
@@ -944,8 +973,25 @@ export default function App() {
     }
   };
 
-  // Current active screen - defaults to master-creation as requested
-  const [activeScreenId, setActiveScreenId] = useState<string>('master-creation');
+  // Active authenticated user (null when logged out -> renders LoginPage)
+  const sessionUser = useMemo<ERPUser | null>(() => {
+    if (!activeSessionUserId) return null;
+    const found = users.find((u) => u.id === activeSessionUserId);
+    if (!found || found.status !== 'Active') return null;
+    return found;
+  }, [activeSessionUserId, users]);
+
+  const currentUser: ERPUser = sessionUser || INITIAL_USERS[0];
+
+  const permittedModules = useMemo(
+    () => (sessionUser ? getPermittedModules(sessionUser, ERP_MODULES) : []),
+    [sessionUser]
+  );
+
+  // Current active screen - automatically initialized & clamped to user's permitted modules
+  const [activeScreenId, setActiveScreenId] = useState<string>(() =>
+    getDefaultLandingScreen(INITIAL_USERS[0])
+  );
   const [, startTransition] = useTransition();
 
   // Sub-tab in User Management
@@ -960,25 +1006,6 @@ export default function App() {
   // Mobile sidebar drawer
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const handlePrefetchScreen = useCallback((screenId: string) => {
-    const loader = SCREEN_PREFETCHERS[screenId];
-    if (loader) {
-      void loader();
-    }
-  }, []);
-
-  const handleSelectScreen = useCallback((screenId: string) => {
-    startTransition(() => {
-      setActiveScreenId(screenId);
-      if (screenId === 'master-creation') {
-        setMasterSubView('dashboard');
-      }
-      if (screenId === 'user-management') {
-        setActiveTab('users');
-      }
-    });
-  }, []);
-
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
@@ -989,6 +1016,81 @@ export default function App() {
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 5000);
   }, []);
+
+  const handlePrefetchScreen = useCallback(
+    (screenId: string) => {
+      if (sessionUser && !canAccessModule(sessionUser, screenId)) return;
+      const loader = SCREEN_PREFETCHERS[screenId];
+      if (loader) {
+        void loader();
+      }
+    },
+    [sessionUser]
+  );
+
+  const handleSelectScreen = useCallback(
+    (screenId: string) => {
+      if (sessionUser && !canAccessModule(sessionUser, screenId)) {
+        const modName = ERP_MODULES.find((m) => m.id === screenId)?.name || screenId;
+        addToast('warning', `Access restricted: "${modName}" is not permitted for your account.`);
+        return;
+      }
+      startTransition(() => {
+        setActiveScreenId(screenId);
+        if (screenId === 'master-creation') {
+          setMasterSubView('dashboard');
+        }
+        if (screenId === 'user-management') {
+          setActiveTab('users');
+        }
+      });
+    },
+    [sessionUser, addToast]
+  );
+
+  // Keep activeScreenId valid whenever user permissions change or after login
+  useEffect(() => {
+    if (!sessionUser) return;
+    if (!canAccessModule(sessionUser, activeScreenId)) {
+      const landing = getDefaultLandingScreen(sessionUser);
+      if (landing && landing !== activeScreenId) {
+        setActiveScreenId(landing);
+      }
+    }
+  }, [sessionUser, activeScreenId]);
+
+  // If the signed-in account is locked, deactivated, or deleted (after hydration), immediately sign out
+  useEffect(() => {
+    if (!activeSessionUserId) return;
+    const matched = users.find((u) => u.id === activeSessionUserId);
+    if (matched && matched.status !== 'Active') {
+      try {
+        sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      setActiveSessionUserId(null);
+      setMobileMenuOpen(false);
+      setAuthNotice({
+        type: 'warning',
+        message: `Account "${matched.userId}" is now ${matched.status.toLowerCase()}. Please contact your Administrator.`,
+      });
+      return;
+    }
+    if (!matched && hasCompletedInitialUserHydration) {
+      try {
+        sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      setActiveSessionUserId(null);
+      setMobileMenuOpen(false);
+      setAuthNotice({
+        type: 'warning',
+        message: 'Your user session is no longer active. Please sign in again.',
+      });
+    }
+  }, [activeSessionUserId, users, hasCompletedInitialUserHydration]);
 
   // Subscribe to any Supabase fetch/save/delete error so failures are always visible to the user
   useEffect(() => {
@@ -1016,15 +1118,6 @@ export default function App() {
 
   const handleDismissToast = (id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
-
-  const currentUser = users.find((u) => u.isCurrentUser) || users[0] || {
-    id: 'user-1',
-    name: 'Vishal',
-    userId: 'Vishal',
-    role: 'Admin',
-    status: 'Active',
-    isCurrentUser: true,
   };
 
   const stats = calculateUserStats(users);
@@ -1214,7 +1307,7 @@ export default function App() {
     );
   };
 
-  // Actions
+  // User Management & Internal Authentication Handlers
   const handleCreateUser = (newUser: ERPUser) => {
     setUsers((prev) => [...prev, newUser]);
     addToast('success', `Created user account "${newUser.name}" (${newUser.userId}) with role ${newUser.role}`);
@@ -1223,11 +1316,11 @@ export default function App() {
   const handleToggleLock = (userId: string) => {
     const target = users.find((u) => u.id === userId);
     if (!target) return;
-    if (target.isCurrentUser) {
-      addToast('warning', 'You cannot lock your own active administrator account.');
+    if (target.id === currentUser.id) {
+      addToast('warning', 'You cannot lock your own active account.');
       return;
     }
-    const updated = toggleUserLock(users, userId);
+    const updated = toggleUserLock(users, userId, currentUser.id);
     setUsers(updated);
     const newStatus = target.status === 'Locked' ? 'Active' : 'Locked';
     addToast(
@@ -1248,18 +1341,107 @@ export default function App() {
     addToast('success', `Module permissions updated and applied.`);
   };
 
+  const handleResetPasswordSubmit = (userId: string, passwordHash: string) => {
+    const target = users.find((u) => u.id === userId);
+    const updated = updateUser(users, userId, { passwordHash });
+    setUsers(updated);
+    addToast(
+      'success',
+      `Password updated for ${target ? `${target.name} (${target.userId})` : 'user account'}.`
+    );
+  };
+
   const handleConfirmDelete = (userId: string) => {
     const target = users.find((u) => u.id === userId);
-    const updated = deleteUser(users, userId);
+    const updated = deleteUser(users, userId, currentUser.id);
     setUsers(updated);
     if (target) {
       addToast('success', `User ${target.name} (${target.userId}) removed from ERP.`);
     }
   };
 
-  const handleSignOut = () => {
-    addToast('info', 'Logged out session for Vishal (Admin). Click anywhere to resume.');
-  };
+  const activateLoggedInUser = useCallback(
+    (user: ERPUser) => {
+      try {
+        sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, user.id);
+      } catch {
+        // ignore sessionStorage quota errors
+      }
+      setActiveSessionUserId(user.id);
+      setAuthNotice(null);
+      setMobileMenuOpen(false);
+      const landing = getDefaultLandingScreen(user);
+      if (landing) {
+        setActiveScreenId(landing);
+        if (landing === 'master-creation') {
+          setMasterSubView('dashboard');
+        }
+        if (landing === 'user-management') {
+          setActiveTab('users');
+        }
+      }
+      addToast('success', `Signed in as ${user.name} (${user.role}).`);
+    },
+    [addToast]
+  );
+
+  const handleDatabaseLogin = useCallback(
+    async (rawUserId: string, rawPassword: string) => {
+      let directory = users;
+
+      // Always verify against live Supabase user directory when configured so password/role/status updates take effect immediately
+      if (isSupabaseConfigured || !hasCompletedInitialUserHydration) {
+        const remoteUsers = await fetchErpStoreFromSupabase<ERPUser[]>('ssa_erp_users');
+        if (Array.isArray(remoteUsers) && remoteUsers.length > 0) {
+          hydrateUsers(remoteUsers);
+          directory = remoteUsers;
+        }
+      }
+
+      const result = await authenticateErpUser(directory, rawUserId, rawPassword);
+      if (result.ok) {
+        activateLoggedInUser(result.user);
+      }
+      return result;
+    },
+    [users, hasCompletedInitialUserHydration, hydrateUsers, activateLoggedInUser]
+  );
+
+  const handleSetupInitialPassword = useCallback(
+    async (userId: string, newPassword: string): Promise<{ ok: boolean; error?: string }> => {
+      const target = users.find((u) => u.id === userId);
+      if (!target) {
+        return { ok: false, error: 'User account not found in database.' };
+      }
+      const passwordHash = await hashPassword(newPassword);
+      const updatedUser: ERPUser = {
+        ...target,
+        passwordHash,
+        permissions: target.permissions || undefined,
+      };
+      setUsers((prev) =>
+        prev.map((u) => (u.id === userId ? { ...u, passwordHash } : u))
+      );
+      activateLoggedInUser(updatedUser);
+      return { ok: true };
+    },
+    [users, setUsers, activateLoggedInUser]
+  );
+
+  const handleSignOut = useCallback(() => {
+    try {
+      sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setActiveSessionUserId(null);
+    setMobileMenuOpen(false);
+    setPermissionsUser(null);
+    setEditUser(null);
+    setResetUser(null);
+    setDeleteCandidate(null);
+    setAuthNotice(null);
+  }, []);
 
   // Task Management Handlers (Authorized, Audited & Deduplicated)
   const handleCreateTask = (input: TaskFormInput, newAttachments: StagedAttachment[]): TaskRecord => {
@@ -1565,9 +1747,80 @@ export default function App() {
   };
 
   const activeModuleName = useMemo(
-    () => ERP_MODULES.find((m) => m.id === activeScreenId)?.name || 'Master Creation',
+    () => ERP_MODULES.find((m) => m.id === activeScreenId)?.name || 'Workspace',
     [activeScreenId]
   );
+
+  const defaultHomeScreenId = useMemo(
+    () => getDefaultLandingScreen(currentUser),
+    [currentUser]
+  );
+
+  const defaultHomeModuleName = useMemo(
+    () => ERP_MODULES.find((m) => m.id === defaultHomeScreenId)?.name || 'Workspace',
+    [defaultHomeScreenId]
+  );
+
+  const visibleBottomNavItems = useMemo(() => {
+    const candidates = [
+      {
+        id: 'master-creation',
+        label: 'Masters',
+        icon: Database,
+        active: activeScreenId === 'master-creation',
+      },
+      {
+        id: 'purchase-orders',
+        label: 'Purchase',
+        icon: ClipboardList,
+        active:
+          activeScreenId === 'purchase-orders' || activeScreenId === 'purchase-receiving',
+      },
+      {
+        id: 'sale-orders',
+        label: 'Sales',
+        icon: ReceiptText,
+        active: activeScreenId === 'sale-orders',
+      },
+      {
+        id: 'marketing-sales',
+        label: 'Mktg Sales',
+        icon: Users,
+        active: activeScreenId === 'marketing-sales',
+      },
+      {
+        id: 'payment',
+        label: 'Payment',
+        icon: CreditCard,
+        active: activeScreenId === 'payment',
+      },
+      {
+        id: 'report',
+        label: 'Reports',
+        icon: BarChart3,
+        active: activeScreenId === 'report',
+      },
+    ];
+    return candidates
+      .filter((item) => canAccessModule(currentUser, item.id))
+      .slice(0, 4);
+  }, [currentUser, activeScreenId]);
+
+  // Native database Login Page when no active user session is present
+  if (!sessionUser) {
+    return (
+      <>
+        <LoginPage
+          onLogin={handleDatabaseLogin}
+          onSetupInitialPassword={handleSetupInitialPassword}
+          isHydratingUsers={isHydratingUsers}
+          initialNotice={authNotice}
+          onClearNotice={() => setAuthNotice(null)}
+        />
+        <Toast toasts={toasts} onDismiss={handleDismissToast} />
+      </>
+    );
+  }
 
   return (
     <div className="min-h-dvh w-full overflow-x-hidden bg-[#fafbfc] flex text-slate-800 antialiased font-sans">
@@ -1585,7 +1838,7 @@ export default function App() {
       {/* Main View Area */}
       <div className="flex-1 flex flex-col min-w-0 w-full h-dvh overflow-y-auto overflow-x-hidden">
         {/* Unified Top Header Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 px-3 sm:px-5 lg:px-8 h-14 bg-white/95 backdrop-blur-xs border-b border-slate-200 shrink-0">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 px-3 sm:px-5 lg:px-8 h-14 bg-white border-b border-slate-200 shrink-0">
           {/* Left: Mobile/Tablet drawer trigger & brand + active module breadcrumb */}
           <div className="flex items-center gap-2 min-w-0">
             <button
@@ -1656,7 +1909,28 @@ export default function App() {
           )}
 
           <Suspense fallback={<ModuleLoadingSkeleton />}>
-            {activeScreenId === 'master-creation' ? (
+            {!canAccessModule(currentUser, activeScreenId) ? (
+              <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-xl mx-auto text-center shadow-xs my-8">
+                <div className="w-11 h-11 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 mx-auto mb-4">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <h2 className="text-lg font-bold text-slate-900">Module Access Restricted</h2>
+                <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                  Your account (<span className="font-mono text-slate-700">{currentUser.userId}</span> ·{' '}
+                  {currentUser.role}) does not have permission to view{' '}
+                  <strong className="text-slate-800">{activeModuleName}</strong>.
+                </p>
+                {defaultHomeScreenId && (
+                  <button
+                    type="button"
+                    onClick={() => handleSelectScreen(defaultHomeScreenId)}
+                    className="mt-5 inline-flex items-center gap-2 px-4 py-2 bg-[#084c35] hover:bg-[#063f2b] text-white rounded-xl text-xs font-semibold cursor-pointer"
+                  >
+                    Go to {defaultHomeModuleName}
+                  </button>
+                )}
+              </div>
+            ) : activeScreenId === 'master-creation' ? (
               masterSubView === 'items' ? (
                 <ItemsManagementView
                   items={itemsList}
@@ -1706,6 +1980,7 @@ export default function App() {
               activeTab === 'users' ? (
                 <UserManagementView
                   users={users}
+                  currentUserId={currentUser.id}
                   stats={stats}
                   activeTab={activeTab}
                   onTabChange={setActiveTab}
@@ -1719,6 +1994,7 @@ export default function App() {
               ) : (
                 <PermissionsApprovalsView
                   users={users}
+                  currentUserId={currentUser.id}
                   onOpenUserPermissions={(u) => setPermissionsUser(u)}
                   onBackToUsers={() => setActiveTab('users')}
                 />
@@ -1728,7 +2004,7 @@ export default function App() {
                 orders={purchaseOrders}
                 itemsList={itemsList}
                 partyList={partyList}
-                onBackToDashboard={() => handleSelectScreen('master-creation')}
+                onBackToDashboard={() => handleSelectScreen(defaultHomeScreenId || 'master-creation')}
                 onNavigateToReceiving={() => handleSelectScreen('purchase-receiving')}
                 onCreatePO={handleCreatePO}
                 onUpdateOrders={setPurchaseOrders}
@@ -1833,7 +2109,10 @@ export default function App() {
             ) : (
               <ModuleScreenView
                 moduleId={activeScreenId}
-                onBackToUserManagement={() => handleSelectScreen('master-creation')}
+                homeModuleName={defaultHomeModuleName}
+                onBackToUserManagement={() =>
+                  handleSelectScreen(defaultHomeScreenId || 'master-creation')
+                }
               />
             )}
           </Suspense>
@@ -1842,38 +2121,15 @@ export default function App() {
         {/* Native-Style Mobile App Quick Bottom Navigation Bar (< 1024px) */}
         <nav
           aria-label="Mobile quick navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.05)] safe-area-bottom"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.05)] safe-area-bottom"
         >
-          <div className="grid grid-cols-5 h-14 max-w-full">
-            {[
-              {
-                id: 'master-creation',
-                label: 'Masters',
-                icon: Database,
-                active: activeScreenId === 'master-creation',
-              },
-              {
-                id: 'purchase-orders',
-                label: 'Purchase',
-                icon: ClipboardList,
-                active:
-                  activeScreenId === 'purchase-orders' ||
-                  activeScreenId === 'purchase-receiving',
-              },
-              {
-                id: 'sale-orders',
-                label: 'Sales',
-                icon: ReceiptText,
-                active:
-                  activeScreenId === 'sale-orders' || activeScreenId === 'marketing-sales',
-              },
-              {
-                id: 'payment',
-                label: 'Payment',
-                icon: CreditCard,
-                active: activeScreenId === 'payment',
-              },
-            ].map((item) => {
+          <div
+            className="grid h-14 max-w-full"
+            style={{
+              gridTemplateColumns: `repeat(${visibleBottomNavItems.length + 1}, minmax(0, 1fr))`,
+            }}
+          >
+            {visibleBottomNavItems.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -1925,6 +2181,7 @@ export default function App() {
         {editUser && (
           <EditUserModal
             user={editUser}
+            currentUserId={currentUser.id}
             isOpen={!!editUser}
             onClose={() => setEditUser(null)}
             onSave={handleSaveEdit}
@@ -1936,7 +2193,7 @@ export default function App() {
             user={resetUser}
             isOpen={!!resetUser}
             onClose={() => setResetUser(null)}
-            onSuccess={(msg) => addToast('success', msg)}
+            onResetPassword={handleResetPasswordSubmit}
           />
         )}
 

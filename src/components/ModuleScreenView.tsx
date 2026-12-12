@@ -4,11 +4,13 @@ import { ERP_MODULES } from '../utils/userManagement';
 
 interface ModuleScreenViewProps {
   moduleId: string;
+  homeModuleName?: string;
   onBackToUserManagement: () => void;
 }
 
 export const ModuleScreenView: React.FC<ModuleScreenViewProps> = ({
   moduleId,
+  homeModuleName = 'Master Creation',
   onBackToUserManagement,
 }) => {
   const mod = ERP_MODULES.find((m) => m.id === moduleId) || ERP_MODULES[0];
@@ -30,11 +32,12 @@ export const ModuleScreenView: React.FC<ModuleScreenViewProps> = ({
           </div>
 
           <button
+            type="button"
             onClick={onBackToUserManagement}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-[#115e38] text-white rounded-xl text-xs font-semibold hover:bg-[#0d4a2c] transition-colors shadow-xs shrink-0"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-[#115e38] text-white rounded-xl text-xs font-semibold hover:bg-[#0d4a2c] transition-colors shadow-xs shrink-0 cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            Return to Master Creation
+            Return to {homeModuleName}
           </button>
         </div>
       </div>
@@ -53,9 +56,9 @@ export const ModuleScreenView: React.FC<ModuleScreenViewProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs">
-          <div className="text-xs text-slate-400 uppercase font-semibold">Authorized Accounts</div>
+          <div className="text-xs text-slate-400 uppercase font-semibold">Access Control</div>
           <div className="text-xl font-bold text-slate-900 mt-2 font-mono">
-            1 Admin
+            Role Scoped
           </div>
           <p className="text-xs text-slate-500 mt-2">
             Configured through User Management & RBAC rules.
@@ -77,17 +80,18 @@ export const ModuleScreenView: React.FC<ModuleScreenViewProps> = ({
       {/* Quick Action Prompt */}
       <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 text-center">
         <h3 className="text-sm font-bold text-slate-900">
-          Master Creation is the primary active view for this session
+          {homeModuleName} is available in your permitted workspace
         </h3>
         <p className="text-xs text-slate-500 max-w-lg mx-auto mt-1 mb-4">
-          You are currently previewing {mod.name}. To review or modify master catalog records, item SKUs, party vendors, or UoM definitions, navigate back to Master Creation.
+          You are currently viewing {mod.name}. Use the sidebar or button below to switch to another module permitted for your role.
         </p>
         <button
+          type="button"
           onClick={onBackToUserManagement}
-          className="inline-flex items-center gap-2 px-4 py-2 border border-slate-300 bg-white text-slate-800 rounded-xl text-xs font-semibold hover:bg-slate-100 transition-colors shadow-2xs"
+          className="inline-flex items-center gap-2 px-4 py-2 border border-slate-300 bg-white text-slate-800 rounded-xl text-xs font-semibold hover:bg-slate-100 transition-colors shadow-2xs cursor-pointer"
         >
           <Database className="w-4 h-4 text-[#115e38]" />
-          Switch to Master Creation Dashboard
+          Switch to {homeModuleName}
         </button>
       </div>
     </div>

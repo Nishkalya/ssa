@@ -18,7 +18,7 @@ import {
   LogOut,
   X,
 } from 'lucide-react';
-import { ERP_MODULES, filterScreens } from '../utils/userManagement';
+import { ERP_MODULES, filterScreens, getPermittedModules } from '../utils/userManagement';
 import { ERPUser } from '../types/erp';
 
 interface SidebarProps {
@@ -58,7 +58,14 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
   onCloseMobile,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-  const filteredModules = useMemo(() => filterScreens(ERP_MODULES, searchQuery), [searchQuery]);
+  const permittedModules = useMemo(
+    () => getPermittedModules(currentUser, ERP_MODULES),
+    [currentUser]
+  );
+  const filteredModules = useMemo(
+    () => filterScreens(permittedModules, searchQuery),
+    [permittedModules, searchQuery]
+  );
 
   const sidebarContent = (
     <aside className="w-[240px] max-w-[82vw] bg-white border-r border-slate-200/90 flex flex-col h-dvh select-none shrink-0 safe-area-bottom">

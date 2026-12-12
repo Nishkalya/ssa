@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { X, ShieldCheck, Check, Save } from 'lucide-react';
 import { ERPUser } from '../types/erp';
-import { ERP_MODULES } from '../utils/userManagement';
+import { ERP_MODULES, getDefaultPermissionsForRole } from '../utils/userManagement';
 
 interface PermissionsModalProps {
   user: ERPUser;
@@ -16,9 +16,7 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
   onClose,
   onSave,
 }) => {
-  if (!isOpen) return null;
-
-  // Initial module permissions
+  // Initial module permissions resolved from explicit user permissions or role defaults
   const [permissions, setPermissions] = useState<Record<string, {
     canRead: boolean;
     canCreate: boolean;
@@ -27,18 +25,16 @@ export const PermissionsModal: React.FC<PermissionsModalProps> = ({
     canApprove: boolean;
   }>>(() => {
     const initial: Record<string, any> = {};
-    const isAdmin = user.role === 'Admin';
+    const roleDefaults = getDefaultPermissionsForRole(user.role);
     ERP_MODULES.forEach((m) => {
-      initial[m.id] = user.permissions?.[m.id] || {
-        canRead: true,
-        canCreate: isAdmin,
-        canEdit: isAdmin,
-        canDelete: isAdmin && user.userId === 'Vishal',
-        canApprove: isAdmin,
-      };
+      initial[m.id] = user.permissions?.[m.id]
+        ? { ...user.permissions[m.id] }
+        : { ...(roleDefaults[m.id] || { canRead: false, canCreate: false, canEdit: false, canDelete: false, canApprove: false }) };
     });
     return initial;
   });
+
+  if (!isOpen) return null;
 
   const togglePerm = (moduleId: string, type: 'canRead' | 'canCreate' | 'canEdit' | 'canDelete' | 'canApprove') => {
     setPermissions(prev => ({

@@ -22,6 +22,7 @@ export interface ERPUser {
   id: string;
   name: string;
   userId: string;
+  passwordHash?: string;
   role: UserRole;
   status: UserStatus;
   isCurrentUser?: boolean;

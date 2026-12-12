@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS public.ssa_erp_users (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   user_id TEXT NOT NULL,
+  password_hash TEXT,
   role TEXT NOT NULL DEFAULT 'Staff',
   status TEXT NOT NULL DEFAULT 'Active',
   is_current_user BOOLEAN NOT NULL DEFAULT FALSE,
@@ -117,6 +118,10 @@ CREATE TABLE IF NOT EXISTS public.ssa_erp_users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Ensure existing deployments get the dedicated password_hash column without losing rows
+ALTER TABLE public.ssa_erp_users ADD COLUMN IF NOT EXISTS password_hash TEXT;
+CREATE INDEX IF NOT EXISTS idx_ssa_erp_users_user_id ON public.ssa_erp_users (LOWER(user_id));
 
 -- 9. Sale Orders (Direct Warehouse & Auto-Linked Party-to-Party)
 CREATE TABLE IF NOT EXISTS public.sale_orders (

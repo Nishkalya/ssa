@@ -141,6 +141,7 @@ export interface SupabaseErpUserRow {
   id: string;
   name: string;
   user_id: string;
+  password_hash: string | null;
   role: string;
   status: string;
   is_current_user: boolean;
@@ -509,17 +510,27 @@ export function mapErpUserToRow(
   record: Partial<ERPUser> & Record<string, any>,
   nowIso: string
 ): SupabaseErpUserRow {
+  const cleanPerms: Record<string, unknown> =
+    record.permissions && typeof record.permissions === 'object'
+      ? { ...(record.permissions as Record<string, unknown>) }
+      : {};
+  delete cleanPerms.__passwordHash;
+  const passwordHash =
+    typeof record.passwordHash === 'string' && record.passwordHash.trim()
+      ? record.passwordHash.trim()
+      : typeof record.password_hash === 'string' && record.password_hash.trim()
+      ? record.password_hash.trim()
+      : null;
+
   return {
     id: String(record.id || `user-${record.userId || Math.random().toString(36).slice(2, 9)}`),
     name: String(record.name || ''),
     user_id: String(record.userId || record.user_id || ''),
+    password_hash: passwordHash,
     role: String(record.role || 'Staff'),
     status: String(record.status || 'Active'),
     is_current_user: Boolean(record.isCurrentUser ?? record.is_current_user ?? false),
-    permissions:
-      record.permissions && typeof record.permissions === 'object'
-        ? (record.permissions as Record<string, unknown>)
-        : {},
+    permissions: cleanPerms,
     created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
     updated_at: nowIso,
   };
@@ -826,23 +837,47 @@ export function mapRowToVendorBill(row: Record<string, any>): Record<string, any
   };
 }
 
+const VALID_ERP_ROLES: readonly ERPUser['role'][] = [
+  'Admin',
+  'Staff',
+  'Manager',
+  'Accountant',
+  'Sales Executive',
+  'Inventory Head',
+];
+
 export function mapRowToErpUser(row: Record<string, any>): ERPUser {
-  const rawRole = String(row.role || 'Staff');
-  const role: ERPUser['role'] =
-    rawRole === 'Admin' || rawRole === 'Manager' || rawRole === 'Staff' ? rawRole : 'Staff';
+  const rawRole = String(row.role || 'Staff') as ERPUser['role'];
+  const role: ERPUser['role'] = VALID_ERP_ROLES.includes(rawRole) ? rawRole : 'Staff';
   const rawStatus = String(row.status || 'Active');
-  const status: ERPUser['status'] = rawStatus === 'Locked' ? 'Locked' : 'Active';
+  const status: ERPUser['status'] =
+    rawStatus === 'Locked' ? 'Locked' : rawStatus === 'Inactive' ? 'Inactive' : 'Active';
+
+  let passwordHash: string | undefined =
+    typeof row.password_hash === 'string' && row.password_hash.trim()
+      ? row.password_hash.trim()
+      : undefined;
+
+  let permissions: ERPUser['permissions'] | undefined;
+  if (row.permissions && typeof row.permissions === 'object') {
+    const { __passwordHash, ...restPerms } = row.permissions as Record<string, unknown>;
+    if (!passwordHash && typeof __passwordHash === 'string' && __passwordHash.trim()) {
+      passwordHash = __passwordHash.trim();
+    }
+    if (Object.keys(restPerms).length > 0) {
+      permissions = restPerms as ERPUser['permissions'];
+    }
+  }
+
   return {
     id: String(row.id || ''),
     name: String(row.name || ''),
     userId: String(row.user_id || ''),
+    ...(passwordHash ? { passwordHash } : {}),
     role,
     status,
     isCurrentUser: Boolean(row.is_current_user),
-    permissions:
-      row.permissions && typeof row.permissions === 'object'
-        ? (row.permissions as ERPUser['permissions'])
-        : undefined,
+    permissions,
     createdAt: row.created_at ? String(row.created_at) : undefined,
   };
 }
@@ -1111,6 +1146,7 @@ export function mergeHydratedRecords<T extends Record<string, any>>(
     const id = rel && typeof rel.id === 'string' ? rel.id : '';
     if (id) seenIds.add(id);
     const snapshot = id ? storeById.get(id) : undefined;
+    let nextRecord: T = rel;
     // Preserve nested `items` from snapshot if relational child table was empty/unpopulated
     if (
       snapshot &&
@@ -1119,10 +1155,18 @@ export function mergeHydratedRecords<T extends Record<string, any>>(
       Array.isArray(snapshot.items) &&
       snapshot.items.length > 0
     ) {
-      merged.push({ ...rel, items: snapshot.items });
-    } else {
-      merged.push(rel);
+      nextRecord = { ...nextRecord, items: snapshot.items };
     }
+    // Preserve passwordHash from snapshot if relational row did not carry it
+    if (
+      snapshot &&
+      !nextRecord.passwordHash &&
+      typeof snapshot.passwordHash === 'string' &&
+      snapshot.passwordHash
+    ) {
+      nextRecord = { ...nextRecord, passwordHash: snapshot.passwordHash };
+    }
+    merged.push(nextRecord);
   }
 
   for (const snap of storeRecords) {
@@ -1240,7 +1284,18 @@ export const SUPABASE_SCHEMA_MAPPINGS: readonly SchemaMappingDescriptor[] = [
     label: 'ERP Users',
     category: 'Users',
     tableName: 'ssa_erp_users',
-    columns: ['id', 'name', 'user_id', 'role', 'status', 'is_current_user', 'permissions', 'created_at', 'updated_at'],
+    columns: [
+      'id',
+      'name',
+      'user_id',
+      'password_hash',
+      'role',
+      'status',
+      'is_current_user',
+      'permissions',
+      'created_at',
+      'updated_at',
+    ],
     mapRecord: mapErpUserToRow,
   },
   {

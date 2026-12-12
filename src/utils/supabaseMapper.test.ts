@@ -208,6 +208,7 @@ test('individual relational mappers produce exact snake_case columns', () => {
       id: 'u-1',
       name: 'Vishal',
       userId: 'Vishal',
+      passwordHash: 'pbkdf2$100000$abcd$ef01',
       role: 'Admin',
       status: 'Active',
       isCurrentUser: true,
@@ -215,7 +216,9 @@ test('individual relational mappers produce exact snake_case columns', () => {
     NOW_ISO
   );
   assert.equal(userRow.user_id, 'Vishal');
+  assert.equal(userRow.password_hash, 'pbkdf2$100000$abcd$ef01');
   assert.equal(userRow.is_current_user, true);
+  assert.equal((userRow.permissions as Record<string, unknown>).__passwordHash, undefined);
 
   const soRow = mapSaleOrderToRow(
     {

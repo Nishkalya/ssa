@@ -86,6 +86,22 @@ const MAX_MIGRATION_LOGS = 25;
 export const ERP_PERMANENT_WIPE_VERSION_KEY = 'ssa_erp_permanent_wipe_v1';
 export const ERP_PERMANENT_WIPE_VERSION_VALUE = 'completed_2026_12_10';
 export const ERP_SUPABASE_WIPE_PENDING_KEY = 'ssa_erp_supabase_wipe_pending_v1';
+let legacyUsersSchemaMissingPasswordColumn = false;
+
+function toLegacyErpUserRows(rows: unknown[]): Record<string, any>[] {
+  return rows.map((row) => {
+    const r = row as Record<string, any>;
+    const { password_hash, ...rest } = r;
+    const perms =
+      rest.permissions && typeof rest.permissions === 'object'
+        ? { ...(rest.permissions as Record<string, unknown>) }
+        : {};
+    if (typeof password_hash === 'string' && password_hash.trim()) {
+      perms.__passwordHash = password_hash.trim();
+    }
+    return { ...rest, permissions: perms };
+  });
+}
 
 /**
  * Disabled no-op: startup data wipes are permanently disabled so cloud and local business data
@@ -237,13 +253,18 @@ export async function checkSupabaseConnection(): Promise<SupabaseConnectionStatu
     await Promise.all(
       SUPABASE_SCHEMA_MAPPINGS.map(async (mapping) => {
         try {
+          const selectCols = mapping.tableName === 'ssa_erp_users' ? 'id, password_hash' : 'id';
           const res = await supabase
             .from(mapping.tableName)
-            .select('id', { count: 'exact' })
+            .select(selectCols, { count: 'exact' })
             .limit(1);
           if (res.error || (typeof res.status === 'number' && res.status >= 400)) {
             remoteTableCounts[mapping.tableName] = null;
-            if (isMissingTableResponse(res.error, res.status)) {
+            if (
+              isMissingTableResponse(res.error, res.status) ||
+              (mapping.tableName === 'ssa_erp_users' &&
+                /password_hash|column/i.test(res.error?.message || ''))
+            ) {
               missingTables.push(mapping.tableName);
             }
           } else {
@@ -488,9 +509,32 @@ export async function syncErpStoreToSupabase<T>(
       try {
         for (let i = 0; i < mapped.rows.length; i += chunkSize) {
           const chunk = mapped.rows.slice(i, i + chunkSize);
-          const { error, status } = await client
+          const payloadChunk =
+            mapped.tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn
+              ? toLegacyErpUserRows(chunk)
+              : chunk;
+          let { error, status } = await client
             .from(mapped.tableName)
-            .upsert(chunk, { onConflict: 'id' });
+            .upsert(payloadChunk, { onConflict: 'id' });
+
+          // Backward compatibility: if connected DB has not yet run ALTER TABLE for ssa_erp_users.password_hash,
+          // retry without password_hash column while keeping credential hash inside permissions JSONB.
+          if (
+            mapped.tableName === 'ssa_erp_users' &&
+            !legacyUsersSchemaMissingPasswordColumn &&
+            error &&
+            (error.code === 'PGRST204' ||
+              error.code === '42703' ||
+              /password_hash|schema cache|column/i.test(error.message || ''))
+          ) {
+            legacyUsersSchemaMissingPasswordColumn = true;
+            const retryRes = await client
+              .from(mapped.tableName)
+              .upsert(toLegacyErpUserRows(chunk), { onConflict: 'id' });
+            error = retryRes.error;
+            status = retryRes.status;
+          }
+
           if (error || (typeof status === 'number' && status >= 400)) {
             const msg = error?.message || `HTTP ${status}`;
             errors.push(`${mapped.tableName}: ${msg}`);
@@ -704,9 +748,30 @@ export async function syncAllLocalDataToSupabase(): Promise<MigrationRunSummary>
         const chunkSize = 100;
         for (let i = 0; i < rows.length; i += chunkSize) {
           const chunk = rows.slice(i, i + chunkSize);
-          const { error, status } = await liveClient
+          const payloadChunk =
+            tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn
+              ? toLegacyErpUserRows(chunk)
+              : chunk;
+          let { error, status } = await liveClient
             .from(tableName)
-            .upsert(chunk, { onConflict: 'id' });
+            .upsert(payloadChunk, { onConflict: 'id' });
+
+          if (
+            tableName === 'ssa_erp_users' &&
+            !legacyUsersSchemaMissingPasswordColumn &&
+            error &&
+            (error.code === 'PGRST204' ||
+              error.code === '42703' ||
+              /password_hash|schema cache|column/i.test(error.message || ''))
+          ) {
+            legacyUsersSchemaMissingPasswordColumn = true;
+            const retryRes = await liveClient
+              .from(tableName)
+              .upsert(toLegacyErpUserRows(chunk), { onConflict: 'id' });
+            error = retryRes.error;
+            status = retryRes.status;
+          }
+
           if (error) {
             return { error: error.message };
           }
