@@ -65,7 +65,31 @@ import { SaleOrdersView } from './components/SaleOrdersView';
 import { PaymentView } from './components/PaymentView';
 import { TaskManagementView } from './components/TaskManagementView';
 import { PrivateCashInventoryView } from './components/PrivateCashInventoryView';
+import { MarketingSalesView } from './components/MarketingSalesView';
+import { MarketingSalesAdminView } from './components/MarketingSalesAdminView';
 import { StagedAttachment } from './components/TaskFormModal';
+import {
+  CreateMarketingInvoiceInput,
+  IssueStockInput,
+  MarketingInvoice,
+  MarketingPaymentRecord,
+  MarketingStockIssue,
+  RecordMarketingPaymentInput,
+} from './types/marketingSales';
+import {
+  applyMainInventoryDeduction,
+  buildMarketingInvoiceAndInitialPayment,
+  buildMarketingPaymentRecord,
+  buildStockIssueRecord,
+  computeAdminMarketingMetrics,
+  computeEmployeeStockBalances,
+  enrichMarketingInvoices,
+  formatMarketingINR,
+  getTodayIsoDate,
+  validateMarketingInvoiceInput,
+  validateMarketingPayment,
+  validateStockIssue,
+} from './utils/marketingSales';
 import { PurchaseOrder } from './types/purchaseOrders';
 import { INITIAL_PURCHASE_ORDERS } from './utils/purchaseOrders';
 import { SaleOrder, WarehouseStockMap } from './types/saleOrders';
@@ -329,6 +353,16 @@ export default function App() {
     setTaskNotificationsLocal,
   ] = useSupabaseCollection<TaskNotification>('ssa_task_notifications', []);
 
+  // Marketing Sales state (Stock Issues, Invoices, Payments)
+  const [marketingStockIssues, setMarketingStockIssues, hydrateMarketingStockIssues] =
+    useSupabaseCollection<MarketingStockIssue>('ssa_marketing_stock_issues', []);
+
+  const [marketingInvoices, setMarketingInvoices, hydrateMarketingInvoices] =
+    useSupabaseCollection<MarketingInvoice>('ssa_marketing_invoices', []);
+
+  const [marketingPayments, setMarketingPayments, hydrateMarketingPayments] =
+    useSupabaseCollection<MarketingPaymentRecord>('ssa_marketing_payments', []);
+
   // Initialize users from localStorage or default administrator account
   const [users, setUsers, hydrateUsers] = useSupabaseCollection<ERPUser>(
     'ssa_erp_users',
@@ -358,6 +392,9 @@ export default function App() {
         remoteTaskAttachments,
         remoteTaskLogs,
         remoteTaskNotifications,
+        remoteMarketingIssues,
+        remoteMarketingInvoices,
+        remoteMarketingPayments,
       ] = await Promise.all([
         fetchErpStoreFromSupabase<MasterRecord[]>('ssa_master_records'),
         fetchErpStoreFromSupabase<ItemRecord[]>('ssa_items_list'),
@@ -374,6 +411,9 @@ export default function App() {
         fetchErpStoreFromSupabase<TaskAttachment[]>('ssa_task_attachments'),
         fetchErpStoreFromSupabase<TaskActivityLog[]>('ssa_task_activity_logs'),
         fetchErpStoreFromSupabase<TaskNotification[]>('ssa_task_notifications'),
+        fetchErpStoreFromSupabase<MarketingStockIssue[]>('ssa_marketing_stock_issues'),
+        fetchErpStoreFromSupabase<MarketingInvoice[]>('ssa_marketing_invoices'),
+        fetchErpStoreFromSupabase<MarketingPaymentRecord[]>('ssa_marketing_payments'),
       ]);
 
       hydrateMasterRecords(remoteMaster);
@@ -393,6 +433,9 @@ export default function App() {
       hydrateTaskAttachments(remoteTaskAttachments);
       hydrateTaskActivityLogs(remoteTaskLogs);
       hydrateTaskNotifications(remoteTaskNotifications);
+      hydrateMarketingStockIssues(remoteMarketingIssues);
+      hydrateMarketingInvoices(remoteMarketingInvoices);
+      hydrateMarketingPayments(remoteMarketingPayments);
 
       setMastersLoadError(null);
       setSupabaseError(null);
@@ -421,6 +464,9 @@ export default function App() {
     hydrateTaskAttachments,
     hydrateTaskActivityLogs,
     hydrateTaskNotifications,
+    hydrateMarketingStockIssues,
+    hydrateMarketingInvoices,
+    hydrateMarketingPayments,
   ]);
 
   // Automatically evaluate deduplicated Due Today and Overdue reminders locally (never writes on mount)
@@ -818,6 +864,191 @@ export default function App() {
   };
 
   const stats = calculateUserStats(users);
+
+  // Marketing Sales handlers
+  const handleIssueMarketingStock = (input: IssueStockInput): { ok: boolean; error?: string } => {
+    const employee = users.find((u) => u.id === input.employeeId);
+    if (!employee) {
+      return { ok: false, error: 'Selected employee was not found.' };
+    }
+
+    const validation = validateStockIssue(input, warehouseStock);
+    if (!validation.valid) {
+      return { ok: false, error: validation.error };
+    }
+
+    const record = buildStockIssueRecord(
+      input,
+      employee,
+      marketingStockIssues,
+      currentUser.name
+    );
+
+    setMarketingStockIssues((prev) => [record, ...prev]);
+
+    if (record.deductedFromMainInventory) {
+      setWarehouseStock((prev) =>
+        applyMainInventoryDeduction(prev, record.itemCode, -record.quantity)
+      );
+    }
+
+    addToast(
+      'success',
+      `Issued ${record.quantity} ${record.uom} of ${record.itemName} to ${employee.name} (${record.issueNumber}).`
+    );
+    return { ok: true };
+  };
+
+  const handleReturnMarketingStock = (params: {
+    employeeId: string;
+    itemCode: string;
+    itemName: string;
+    itemSize: string;
+    uom: string;
+    quantity: number;
+  }): { ok: boolean; error?: string } => {
+    const employee = users.find((u) => u.id === params.employeeId);
+    if (!employee) return { ok: false, error: 'Employee not found.' };
+    if (!Number.isFinite(params.quantity) || params.quantity <= 0) {
+      return { ok: false, error: 'Return quantity must be greater than 0.' };
+    }
+
+    const balances = computeEmployeeStockBalances(
+      params.employeeId,
+      marketingStockIssues,
+      marketingInvoices
+    );
+    const bal = balances.find((b) => b.itemCode === params.itemCode.trim().toUpperCase());
+    if (!bal || params.quantity > bal.availableQty) {
+      return {
+        ok: false,
+        error: `Cannot return ${params.quantity} units. Available balance is ${bal?.availableQty ?? 0}.`,
+      };
+    }
+
+    const nextSeq = marketingStockIssues.filter((i) => i.quantity < 0).length + 1;
+    const returnRecord: MarketingStockIssue = {
+      id: `mkr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      issueNumber: `RET-${String(nextSeq).padStart(3, '0')}`,
+      employeeId: employee.id,
+      employeeName: employee.name,
+      employeeUserId: employee.userId,
+      itemCode: params.itemCode.trim().toUpperCase(),
+      itemName: params.itemName,
+      itemSize: params.itemSize,
+      uom: params.uom,
+      quantity: -Math.abs(params.quantity),
+      issueDate: getTodayIsoDate(),
+      issuedByName: currentUser.name,
+      notes: 'Unsold stock returned to Main Warehouse',
+      deductedFromMainInventory: true,
+      createdAt: new Date().toISOString(),
+    };
+
+    setMarketingStockIssues((prev) => [returnRecord, ...prev]);
+    setWarehouseStock((prev) =>
+      applyMainInventoryDeduction(prev, returnRecord.itemCode, Math.abs(params.quantity))
+    );
+    addToast(
+      'success',
+      `Returned ${params.quantity} ${params.uom} of ${params.itemName} from ${employee.name} to Main Inventory.`
+    );
+    return { ok: true };
+  };
+
+  const handleCreateMarketingInvoice = (
+    input: CreateMarketingInvoiceInput
+  ): { ok: boolean; error?: string } => {
+    const employee =
+      users.find((u) => u.id === input.employeeId) ||
+      (currentUser.id === input.employeeId ? currentUser : null);
+    if (!employee) {
+      return { ok: false, error: 'Salesperson account not found.' };
+    }
+
+    const balances = computeEmployeeStockBalances(
+      employee.id,
+      marketingStockIssues,
+      marketingInvoices
+    );
+    const check = validateMarketingInvoiceInput(input, balances);
+    if (!check.valid) {
+      return { ok: false, error: check.error };
+    }
+
+    const { invoice, initialPayment } = buildMarketingInvoiceAndInitialPayment(
+      input,
+      employee,
+      marketingInvoices,
+      check.lineItems
+    );
+
+    setMarketingInvoices((prev) => [invoice, ...prev]);
+    if (initialPayment) {
+      setMarketingPayments((prev) => [initialPayment, ...prev]);
+    }
+
+    addToast(
+      'success',
+      `Invoice ${invoice.invoiceNumber} created for ${invoice.customerName} (${formatMarketingINR(invoice.grandTotal)}).`
+    );
+    return { ok: true };
+  };
+
+  const handleRecordMarketingPayment = (
+    input: RecordMarketingPaymentInput
+  ): { ok: boolean; error?: string } => {
+    const enriched = enrichMarketingInvoices(marketingInvoices, marketingPayments);
+    const target = enriched.find((i) => i.id === input.invoiceId);
+    if (!target) {
+      return { ok: false, error: 'Invoice not found.' };
+    }
+
+    const check = validateMarketingPayment(input, target);
+    if (!check.valid) {
+      return { ok: false, error: check.error };
+    }
+
+    const payment = buildMarketingPaymentRecord(input, target, currentUser.name);
+    setMarketingPayments((prev) => [payment, ...prev]);
+    addToast(
+      'success',
+      `Recorded payment of ${formatMarketingINR(payment.amount)} against ${target.invoiceNumber}.`
+    );
+    return { ok: true };
+  };
+
+  const handleEraseAllMarketingData = (restoreRemainingToWarehouse: boolean) => {
+    if (restoreRemainingToWarehouse && marketingStockIssues.length > 0) {
+      const adminSummary = computeAdminMarketingMetrics(
+        users,
+        marketingStockIssues,
+        marketingInvoices,
+        marketingPayments
+      );
+      setWarehouseStock((prev) => {
+        let updated = { ...prev };
+        for (const emp of adminSummary.employeeRows) {
+          for (const bal of emp.stockBalances) {
+            if (bal.availableQty > 0) {
+              updated = applyMainInventoryDeduction(updated, bal.itemCode, bal.availableQty);
+            }
+          }
+        }
+        return updated;
+      });
+    }
+
+    setMarketingStockIssues([]);
+    setMarketingInvoices([]);
+    setMarketingPayments([]);
+    addToast(
+      'warning',
+      restoreRemainingToWarehouse
+        ? 'All Marketing Sales data erased and remaining field stock restored to Main Inventory.'
+        : 'All Marketing Sales data has been erased (Factorized).'
+    );
+  };
 
   // Actions
   const handleCreateUser = (newUser: ERPUser) => {
@@ -1390,6 +1621,30 @@ export default function App() {
             <PrivateCashInventoryView
               currentUser={currentUser}
               onNotify={addToast}
+            />
+          ) : activeScreenId === 'marketing-sales' ? (
+            <MarketingSalesView
+              currentUser={currentUser}
+              partyList={partyList}
+              stockIssues={marketingStockIssues}
+              invoices={marketingInvoices}
+              payments={marketingPayments}
+              onCreateInvoice={handleCreateMarketingInvoice}
+              onRecordPayment={handleRecordMarketingPayment}
+            />
+          ) : activeScreenId === 'marketing-sales-admin' ? (
+            <MarketingSalesAdminView
+              currentUser={currentUser}
+              users={users}
+              itemsList={itemsList}
+              warehouseStock={warehouseStock}
+              stockIssues={marketingStockIssues}
+              invoices={marketingInvoices}
+              payments={marketingPayments}
+              onIssueStock={handleIssueMarketingStock}
+              onReturnStock={handleReturnMarketingStock}
+              onRecordPayment={handleRecordMarketingPayment}
+              onEraseAllData={handleEraseAllMarketingData}
             />
           ) : (
             <ModuleScreenView
