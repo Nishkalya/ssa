@@ -1,5 +1,24 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { AlertTriangle, Menu, RefreshCw, X } from 'lucide-react';
+import React, {
+  Suspense,
+  lazy,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+  useTransition,
+} from 'react';
+import {
+  AlertTriangle,
+  ClipboardList,
+  CreditCard,
+  Database,
+  LayoutGrid,
+  Menu,
+  ReceiptText,
+  RefreshCw,
+  X,
+} from 'lucide-react';
 import { ERPUser } from './types/erp';
 import {
   INITIAL_USERS,
@@ -10,19 +29,8 @@ import {
   updateUser,
 } from './utils/userManagement';
 import { Sidebar } from './components/Sidebar';
-import { UserManagementView } from './components/UserManagementView';
-import { PermissionsApprovalsView } from './components/PermissionsApprovalsView';
-import { ModuleScreenView } from './components/ModuleScreenView';
-import { PermissionsModal } from './components/PermissionsModal';
-import { EditUserModal } from './components/EditUserModal';
-import { ResetPasswordModal } from './components/ResetPasswordModal';
-import { DeleteConfirmModal } from './components/DeleteConfirmModal';
 import { Toast, ToastMessage } from './components/Toast';
-
 import { MasterCreationDashboard } from './components/MasterCreationDashboard';
-import { ItemsManagementView } from './components/ItemsManagementView';
-import { PartyManagementView } from './components/PartyManagementView';
-import { UomManagementView } from './components/UomManagementView';
 import {
   INITIAL_MASTER_RECORDS,
   buildUnifiedMasterRecords,
@@ -55,19 +63,105 @@ import {
   updateConverter,
   deleteConverter,
 } from './utils/uomManagement';
-import { PurchaseOrdersView } from './components/PurchaseOrdersView';
-import {
-  PurchaseReceivingView,
-  GRNRecord,
-  VendorBillRecord,
-} from './components/PurchaseReceivingView';
-import { SaleOrdersView } from './components/SaleOrdersView';
-import { PaymentView } from './components/PaymentView';
-import { TaskManagementView } from './components/TaskManagementView';
-import { PrivateCashInventoryView } from './components/PrivateCashInventoryView';
-import { MarketingSalesView } from './components/MarketingSalesView';
-import { MarketingSalesAdminView } from './components/MarketingSalesAdminView';
-import { StagedAttachment } from './components/TaskFormModal';
+import type { GRNRecord, VendorBillRecord } from './components/PurchaseReceivingView';
+import type { StagedAttachment } from './components/TaskFormModal';
+
+// Lazy-loaded module views & modals for ultra-fast mobile initial load
+const loadItemsView = () => import('./components/ItemsManagementView');
+const loadPartyView = () => import('./components/PartyManagementView');
+const loadUomView = () => import('./components/UomManagementView');
+const loadUserMgmtView = () => import('./components/UserManagementView');
+const loadPermsView = () => import('./components/PermissionsApprovalsView');
+const loadModuleScreenView = () => import('./components/ModuleScreenView');
+const loadPurchaseOrdersView = () => import('./components/PurchaseOrdersView');
+const loadPurchaseReceivingView = () => import('./components/PurchaseReceivingView');
+const loadSaleOrdersView = () => import('./components/SaleOrdersView');
+const loadPaymentView = () => import('./components/PaymentView');
+const loadTaskMgmtView = () => import('./components/TaskManagementView');
+const loadPrivateCashView = () => import('./components/PrivateCashInventoryView');
+const loadMarketingSalesView = () => import('./components/MarketingSalesView');
+const loadMarketingAdminView = () => import('./components/MarketingSalesAdminView');
+
+const ItemsManagementView = lazy(() =>
+  loadItemsView().then((m) => ({ default: m.ItemsManagementView }))
+);
+const PartyManagementView = lazy(() =>
+  loadPartyView().then((m) => ({ default: m.PartyManagementView }))
+);
+const UomManagementView = lazy(() =>
+  loadUomView().then((m) => ({ default: m.UomManagementView }))
+);
+const UserManagementView = lazy(() =>
+  loadUserMgmtView().then((m) => ({ default: m.UserManagementView }))
+);
+const PermissionsApprovalsView = lazy(() =>
+  loadPermsView().then((m) => ({ default: m.PermissionsApprovalsView }))
+);
+const ModuleScreenView = lazy(() =>
+  loadModuleScreenView().then((m) => ({ default: m.ModuleScreenView }))
+);
+const PurchaseOrdersView = lazy(() =>
+  loadPurchaseOrdersView().then((m) => ({ default: m.PurchaseOrdersView }))
+);
+const PurchaseReceivingView = lazy(() =>
+  loadPurchaseReceivingView().then((m) => ({ default: m.PurchaseReceivingView }))
+);
+const SaleOrdersView = lazy(() =>
+  loadSaleOrdersView().then((m) => ({ default: m.SaleOrdersView }))
+);
+const PaymentView = lazy(() =>
+  loadPaymentView().then((m) => ({ default: m.PaymentView }))
+);
+const TaskManagementView = lazy(() =>
+  loadTaskMgmtView().then((m) => ({ default: m.TaskManagementView }))
+);
+const PrivateCashInventoryView = lazy(() =>
+  loadPrivateCashView().then((m) => ({ default: m.PrivateCashInventoryView }))
+);
+const MarketingSalesView = lazy(() =>
+  loadMarketingSalesView().then((m) => ({ default: m.MarketingSalesView }))
+);
+const MarketingSalesAdminView = lazy(() =>
+  loadMarketingAdminView().then((m) => ({ default: m.MarketingSalesAdminView }))
+);
+
+const PermissionsModal = lazy(() =>
+  import('./components/PermissionsModal').then((m) => ({ default: m.PermissionsModal }))
+);
+const EditUserModal = lazy(() =>
+  import('./components/EditUserModal').then((m) => ({ default: m.EditUserModal }))
+);
+const ResetPasswordModal = lazy(() =>
+  import('./components/ResetPasswordModal').then((m) => ({ default: m.ResetPasswordModal }))
+);
+const DeleteConfirmModal = lazy(() =>
+  import('./components/DeleteConfirmModal').then((m) => ({ default: m.DeleteConfirmModal }))
+);
+
+const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
+  'user-management': loadUserMgmtView,
+  'purchase-orders': loadPurchaseOrdersView,
+  'purchase-receiving': loadPurchaseReceivingView,
+  'sale-orders': loadSaleOrdersView,
+  payment: loadPaymentView,
+  'reminder-tasks': loadTaskMgmtView,
+  'private-cash-inventory': loadPrivateCashView,
+  'marketing-sales': loadMarketingSalesView,
+  'marketing-sales-admin': loadMarketingAdminView,
+};
+
+const ModuleLoadingSkeleton: React.FC = () => (
+  <div className="space-y-4 animate-pulse" aria-busy="true" aria-label="Loading module">
+    <div className="h-20 rounded-2xl bg-slate-200/70" />
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="h-24 rounded-xl bg-slate-200/60" />
+      <div className="h-24 rounded-xl bg-slate-200/60" />
+      <div className="h-24 rounded-xl bg-slate-200/60" />
+      <div className="h-24 rounded-xl bg-slate-200/60" />
+    </div>
+    <div className="h-56 rounded-2xl bg-slate-200/50" />
+  </div>
+);
 import {
   CreateMarketingInvoiceInput,
   IssueStockInput,
@@ -372,102 +466,122 @@ export default function App() {
 
   const lastHydrateAtRef = useRef<number>(0);
 
-  // STRICT READ-ONLY hydration: fetches existing records from Supabase via SELECT ONLY.
-  // Never writes, upserts, or deletes anything in Supabase during mount or refresh.
-  const hydrateFromSupabase = useCallback(async () => {
-    try {
-      const [
-        remoteMaster,
-        remoteItems,
-        remoteParties,
-        remoteBaseUnits,
-        remoteConverters,
-        remotePOs,
-        remoteUsers,
-        remoteSOs,
-        remoteBills,
-        remotePayments,
-        remoteTasks,
-        remoteTaskComments,
-        remoteTaskAttachments,
-        remoteTaskLogs,
-        remoteTaskNotifications,
-        remoteMarketingIssues,
-        remoteMarketingInvoices,
-        remoteMarketingPayments,
-      ] = await Promise.all([
-        fetchErpStoreFromSupabase<MasterRecord[]>('ssa_master_records'),
-        fetchErpStoreFromSupabase<ItemRecord[]>('ssa_items_list'),
-        fetchErpStoreFromSupabase<PartyRecord[]>('ssa_parties_list'),
-        fetchErpStoreFromSupabase<BaseUnit[]>('ssa_base_units'),
-        fetchErpStoreFromSupabase<UnitConverter[]>('ssa_unit_converters'),
-        fetchErpStoreFromSupabase<PurchaseOrder[]>('ssa_purchase_orders'),
-        fetchErpStoreFromSupabase<ERPUser[]>('ssa_erp_users'),
-        fetchErpStoreFromSupabase<SaleOrder[]>('ssa_sale_orders'),
-        fetchErpStoreFromSupabase<VendorBillRecord[]>('ssa_vendor_bills'),
-        fetchErpStoreFromSupabase<PaymentTransaction[]>('ssa_payment_transactions'),
-        fetchErpStoreFromSupabase<TaskRecord[]>('ssa_tasks'),
-        fetchErpStoreFromSupabase<TaskComment[]>('ssa_task_comments'),
-        fetchErpStoreFromSupabase<TaskAttachment[]>('ssa_task_attachments'),
-        fetchErpStoreFromSupabase<TaskActivityLog[]>('ssa_task_activity_logs'),
-        fetchErpStoreFromSupabase<TaskNotification[]>('ssa_task_notifications'),
-        fetchErpStoreFromSupabase<MarketingStockIssue[]>('ssa_marketing_stock_issues'),
-        fetchErpStoreFromSupabase<MarketingInvoice[]>('ssa_marketing_invoices'),
-        fetchErpStoreFromSupabase<MarketingPaymentRecord[]>('ssa_marketing_payments'),
-      ]);
+  // STRICT READ-ONLY staged hydration: fetches core masters first for fast mobile TTI,
+  // then hydrates operational collections without saturating mobile connections.
+  const hydrateFromSupabase = useCallback(
+    async (immediateAll = false) => {
+      try {
+        // Stage 1: Core Masters & Users (needed immediately for fast initial render)
+        const [
+          remoteMaster,
+          remoteItems,
+          remoteParties,
+          remoteBaseUnits,
+          remoteConverters,
+          remoteUsers,
+        ] = await Promise.all([
+          fetchErpStoreFromSupabase<MasterRecord[]>('ssa_master_records'),
+          fetchErpStoreFromSupabase<ItemRecord[]>('ssa_items_list'),
+          fetchErpStoreFromSupabase<PartyRecord[]>('ssa_parties_list'),
+          fetchErpStoreFromSupabase<BaseUnit[]>('ssa_base_units'),
+          fetchErpStoreFromSupabase<UnitConverter[]>('ssa_unit_converters'),
+          fetchErpStoreFromSupabase<ERPUser[]>('ssa_erp_users'),
+        ]);
 
-      hydrateMasterRecords(remoteMaster);
-      hydrateItemsList(remoteItems);
-      hydratePartyList(remoteParties);
-      hydrateBaseUnits(remoteBaseUnits);
-      hydrateConverters(remoteConverters);
-      hydratePurchaseOrders(remotePOs);
-      hydrateUsers(remoteUsers);
-      hydrateSaleOrders(remoteSOs);
-      if (Array.isArray(remoteBills) && remoteBills.length > 0) {
-        setVendorBills(remoteBills);
+        hydrateMasterRecords(remoteMaster);
+        hydrateItemsList(remoteItems);
+        hydratePartyList(remoteParties);
+        hydrateBaseUnits(remoteBaseUnits);
+        hydrateConverters(remoteConverters);
+        hydrateUsers(remoteUsers);
+
+        setMastersLoadError(null);
+        setSupabaseError(null);
+
+        const loadOperationalData = async () => {
+          const [
+            remotePOs,
+            remoteSOs,
+            remoteBills,
+            remotePayments,
+            remoteTasks,
+            remoteTaskComments,
+            remoteTaskAttachments,
+            remoteTaskLogs,
+            remoteTaskNotifications,
+            remoteMarketingIssues,
+            remoteMarketingInvoices,
+            remoteMarketingPayments,
+          ] = await Promise.all([
+            fetchErpStoreFromSupabase<PurchaseOrder[]>('ssa_purchase_orders'),
+            fetchErpStoreFromSupabase<SaleOrder[]>('ssa_sale_orders'),
+            fetchErpStoreFromSupabase<VendorBillRecord[]>('ssa_vendor_bills'),
+            fetchErpStoreFromSupabase<PaymentTransaction[]>('ssa_payment_transactions'),
+            fetchErpStoreFromSupabase<TaskRecord[]>('ssa_tasks'),
+            fetchErpStoreFromSupabase<TaskComment[]>('ssa_task_comments'),
+            fetchErpStoreFromSupabase<TaskAttachment[]>('ssa_task_attachments'),
+            fetchErpStoreFromSupabase<TaskActivityLog[]>('ssa_task_activity_logs'),
+            fetchErpStoreFromSupabase<TaskNotification[]>('ssa_task_notifications'),
+            fetchErpStoreFromSupabase<MarketingStockIssue[]>('ssa_marketing_stock_issues'),
+            fetchErpStoreFromSupabase<MarketingInvoice[]>('ssa_marketing_invoices'),
+            fetchErpStoreFromSupabase<MarketingPaymentRecord[]>('ssa_marketing_payments'),
+          ]);
+
+          hydratePurchaseOrders(remotePOs);
+          hydrateSaleOrders(remoteSOs);
+          if (Array.isArray(remoteBills) && remoteBills.length > 0) {
+            setVendorBills(remoteBills);
+          }
+          hydratePaymentTransactions(remotePayments);
+          hydrateTasks(remoteTasks);
+          hydrateTaskComments(remoteTaskComments);
+          hydrateTaskAttachments(remoteTaskAttachments);
+          hydrateTaskActivityLogs(remoteTaskLogs);
+          hydrateTaskNotifications(remoteTaskNotifications);
+          hydrateMarketingStockIssues(remoteMarketingIssues);
+          hydrateMarketingInvoices(remoteMarketingInvoices);
+          hydrateMarketingPayments(remoteMarketingPayments);
+        };
+
+        if (immediateAll) {
+          await loadOperationalData();
+        } else {
+          // Defer secondary operational hydration slightly so mobile paint & interaction stay instant
+          window.setTimeout(() => {
+            void loadOperationalData();
+          }, 180);
+        }
+      } catch (err) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to reload master records from cloud storage. Using cached local data.';
+        setMastersLoadError(msg);
+        setSupabaseError(msg);
+      } finally {
+        lastHydrateAtRef.current = Date.now();
       }
-      hydratePaymentTransactions(remotePayments);
-      hydrateTasks(remoteTasks);
-      hydrateTaskComments(remoteTaskComments);
-      hydrateTaskAttachments(remoteTaskAttachments);
-      hydrateTaskActivityLogs(remoteTaskLogs);
-      hydrateTaskNotifications(remoteTaskNotifications);
-      hydrateMarketingStockIssues(remoteMarketingIssues);
-      hydrateMarketingInvoices(remoteMarketingInvoices);
-      hydrateMarketingPayments(remoteMarketingPayments);
-
-      setMastersLoadError(null);
-      setSupabaseError(null);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Unable to reload master records from cloud storage. Using cached local data.';
-      setMastersLoadError(msg);
-      setSupabaseError(msg);
-    } finally {
-      lastHydrateAtRef.current = Date.now();
-    }
-  }, [
-    hydrateMasterRecords,
-    hydrateItemsList,
-    hydratePartyList,
-    hydrateBaseUnits,
-    hydrateConverters,
-    hydratePurchaseOrders,
-    hydrateUsers,
-    hydrateSaleOrders,
-    hydratePaymentTransactions,
-    hydrateTasks,
-    hydrateTaskComments,
-    hydrateTaskAttachments,
-    hydrateTaskActivityLogs,
-    hydrateTaskNotifications,
-    hydrateMarketingStockIssues,
-    hydrateMarketingInvoices,
-    hydrateMarketingPayments,
-  ]);
+    },
+    [
+      hydrateMasterRecords,
+      hydrateItemsList,
+      hydratePartyList,
+      hydrateBaseUnits,
+      hydrateConverters,
+      hydratePurchaseOrders,
+      hydrateUsers,
+      hydrateSaleOrders,
+      hydratePaymentTransactions,
+      hydrateTasks,
+      hydrateTaskComments,
+      hydrateTaskAttachments,
+      hydrateTaskActivityLogs,
+      hydrateTaskNotifications,
+      hydrateMarketingStockIssues,
+      hydrateMarketingInvoices,
+      hydrateMarketingPayments,
+    ]
+  );
 
   // Automatically evaluate deduplicated Due Today and Overdue reminders locally (never writes on mount)
   useEffect(() => {
@@ -601,7 +715,7 @@ export default function App() {
         }
       }
       setMastersLoadError(null);
-      await hydrateFromSupabase();
+      await hydrateFromSupabase(true);
     } catch {
       setMastersLoadError(
         'Master party directory refresh encountered a storage issue. Ledger continues using fallback parties.'
@@ -802,6 +916,7 @@ export default function App() {
 
   // Current active screen - defaults to master-creation as requested
   const [activeScreenId, setActiveScreenId] = useState<string>('master-creation');
+  const [, startTransition] = useTransition();
 
   // Sub-tab in User Management
   const [activeTab, setActiveTab] = useState<'users' | 'permissions'>('users');
@@ -814,6 +929,25 @@ export default function App() {
 
   // Mobile sidebar drawer
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const handlePrefetchScreen = useCallback((screenId: string) => {
+    const loader = SCREEN_PREFETCHERS[screenId];
+    if (loader) {
+      void loader();
+    }
+  }, []);
+
+  const handleSelectScreen = useCallback((screenId: string) => {
+    startTransition(() => {
+      setActiveScreenId(screenId);
+      if (screenId === 'master-creation') {
+        setMasterSubView('dashboard');
+      }
+      if (screenId === 'user-management') {
+        setActiveTab('users');
+      }
+    });
+  }, []);
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -835,11 +969,11 @@ export default function App() {
 
   // Automatically hydrate from Supabase on initial page load and keep synced on focus/reconnect
   useEffect(() => {
-    void hydrateFromSupabase();
+    void hydrateFromSupabase(false);
 
     const handleBackgroundRefresh = () => {
-      if (Date.now() - lastHydrateAtRef.current < 15000) return;
-      void hydrateFromSupabase();
+      if (Date.now() - lastHydrateAtRef.current < 60000) return;
+      void hydrateFromSupabase(false);
     };
 
     window.addEventListener('focus', handleBackgroundRefresh);
@@ -1400,22 +1534,18 @@ export default function App() {
     setTaskNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   };
 
+  const activeModuleName = useMemo(
+    () => ERP_MODULES.find((m) => m.id === activeScreenId)?.name || 'Master Creation',
+    [activeScreenId]
+  );
+
   return (
-    <div className="min-h-screen w-full overflow-x-hidden bg-[#fafbfc] flex text-slate-800 antialiased font-sans">
+    <div className="min-h-dvh w-full overflow-x-hidden bg-[#fafbfc] flex text-slate-800 antialiased font-sans">
       {/* Sidebar Navigation */}
       <Sidebar
         activeScreenId={activeScreenId}
-        onSelectScreen={(screenId) => {
-          setActiveScreenId(screenId);
-          // If navigating to master-creation from sidebar, return to main dashboard
-          if (screenId === 'master-creation') {
-            setMasterSubView('dashboard');
-          }
-          // If navigating from another screen to user-management, ensure users tab is selected
-          if (screenId === 'user-management') {
-            setActiveTab('users');
-          }
-        }}
+        onSelectScreen={handleSelectScreen}
+        onPrefetchScreen={handlePrefetchScreen}
         currentUser={currentUser}
         onSignOut={handleSignOut}
         mobileOpen={mobileMenuOpen}
@@ -1423,45 +1553,45 @@ export default function App() {
       />
 
       {/* Main View Area */}
-      <div className="flex-1 flex flex-col min-w-0 w-full h-screen overflow-y-auto overflow-x-hidden">
+      <div className="flex-1 flex flex-col min-w-0 w-full h-dvh overflow-y-auto overflow-x-hidden">
         {/* Unified Top Header Bar */}
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-3 px-3 sm:px-5 lg:px-8 h-14 bg-white border-b border-slate-200 shrink-0">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-2.5 px-3 sm:px-5 lg:px-8 h-14 bg-white/95 backdrop-blur-xs border-b border-slate-200 shrink-0">
           {/* Left: Mobile/Tablet drawer trigger & brand + active module breadcrumb */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0 cursor-pointer"
+              className="lg:hidden p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 active:bg-slate-100 shrink-0 cursor-pointer"
               aria-label="Open navigation menu"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="flex lg:hidden items-center gap-2 min-w-0">
-              <div className="w-7 h-7 bg-black rounded-lg flex items-center justify-center text-white font-bold text-xs shrink-0">
+              <div className="w-7 h-7 bg-black rounded-lg flex items-center justify-center text-white font-bold text-[11px] shrink-0">
                 SA
               </div>
-              <span className="text-xs font-bold text-slate-900 uppercase shrink-0">
-                Shobhit Sales
-              </span>
-              <span className="hidden sm:inline text-slate-300 shrink-0">/</span>
-              <span className="hidden sm:inline text-xs font-semibold text-slate-700 truncate">
-                {ERP_MODULES.find((m) => m.id === activeScreenId)?.name || 'Master Creation'}
-              </span>
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold text-slate-900 uppercase leading-none truncate">
+                  Shobhit Sales
+                </div>
+                <div className="text-[11px] font-semibold text-[#115e38] leading-tight truncate mt-0.5">
+                  {activeModuleName}
+                </div>
+              </div>
             </div>
 
             <div className="hidden lg:flex items-center gap-2 min-w-0">
               <span className="text-xs font-medium text-slate-400">ERP Workspace</span>
               <span className="text-slate-300">/</span>
               <span className="text-xs font-semibold text-slate-800 truncate">
-                {ERP_MODULES.find((m) => m.id === activeScreenId)?.name || 'Master Creation'}
+                {activeModuleName}
               </span>
             </div>
           </div>
-
         </header>
 
-        {/* Content Body */}
-        <main className="flex-1 px-3 sm:px-5 lg:px-8 py-4 sm:py-6 w-full min-w-0">
+        {/* Content Body (extra bottom padding on mobile to clear sticky bottom tab bar) */}
+        <main className="flex-1 px-3 sm:px-5 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-6 w-full min-w-0">
           {supabaseError && (
             <div
               role="alert"
@@ -1477,7 +1607,7 @@ export default function App() {
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => void hydrateFromSupabase()}
+                  onClick={() => void hydrateFromSupabase(true)}
                   className="inline-flex items-center gap-1 rounded-lg border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
                 >
                   <RefreshCw className="w-3 h-3" />
@@ -1494,203 +1624,288 @@ export default function App() {
               </div>
             </div>
           )}
-          {activeScreenId === 'master-creation' ? (
-            masterSubView === 'items' ? (
-              <ItemsManagementView
-                items={itemsList}
-                onBackToDashboard={() => setMasterSubView('dashboard')}
-                onToggleStatus={handleToggleItemStatus}
-                onUpdateItems={setItemsList}
-                onNotify={(msg) => addToast('success', msg)}
+
+          <Suspense fallback={<ModuleLoadingSkeleton />}>
+            {activeScreenId === 'master-creation' ? (
+              masterSubView === 'items' ? (
+                <ItemsManagementView
+                  items={itemsList}
+                  onBackToDashboard={() => setMasterSubView('dashboard')}
+                  onToggleStatus={handleToggleItemStatus}
+                  onUpdateItems={setItemsList}
+                  onNotify={(msg) => addToast('success', msg)}
+                />
+              ) : masterSubView === 'party' ? (
+                <PartyManagementView
+                  parties={partyList}
+                  onBackToDashboard={() => setMasterSubView('dashboard')}
+                  onToggleStatus={handleTogglePartyStatus}
+                  onUpdateParties={setPartyList}
+                  onNotify={(msg) => addToast('success', msg)}
+                />
+              ) : masterSubView === 'uom' ? (
+                <UomManagementView
+                  baseUnits={baseUnits}
+                  converters={converters}
+                  onUpdateBaseUnits={setBaseUnits}
+                  onUpdateConverters={setConverters}
+                  onBackToDashboard={() => setMasterSubView('dashboard')}
+                  onNotify={(msg) => addToast('success', msg)}
+                />
+              ) : (
+                <MasterCreationDashboard
+                  records={unifiedMasterRecords}
+                  onToggleStatus={handleToggleMasterStatus}
+                  onUpdateRecord={handleUpdateMasterRecord}
+                  onDeleteRecord={handleDeleteMasterRecord}
+                  onOpenItemsView={() => {
+                    void loadItemsView();
+                    setMasterSubView('items');
+                  }}
+                  onOpenPartyView={() => {
+                    void loadPartyView();
+                    setMasterSubView('party');
+                  }}
+                  onOpenUomView={() => {
+                    void loadUomView();
+                    setMasterSubView('uom');
+                  }}
+                />
+              )
+            ) : activeScreenId === 'user-management' ? (
+              activeTab === 'users' ? (
+                <UserManagementView
+                  users={users}
+                  stats={stats}
+                  activeTab={activeTab}
+                  onTabChange={setActiveTab}
+                  onCreateUser={handleCreateUser}
+                  onToggleLock={handleToggleLock}
+                  onEditUser={(u) => setEditUser(u)}
+                  onResetPassword={(u) => setResetUser(u)}
+                  onDeleteUser={(u) => setDeleteCandidate(u)}
+                  onOpenPermissions={(u) => setPermissionsUser(u)}
+                />
+              ) : (
+                <PermissionsApprovalsView
+                  users={users}
+                  onOpenUserPermissions={(u) => setPermissionsUser(u)}
+                  onBackToUsers={() => setActiveTab('users')}
+                />
+              )
+            ) : activeScreenId === 'purchase-orders' ? (
+              <PurchaseOrdersView
+                orders={purchaseOrders}
+                itemsList={itemsList}
+                partyList={partyList}
+                onBackToDashboard={() => handleSelectScreen('master-creation')}
+                onNavigateToReceiving={() => handleSelectScreen('purchase-receiving')}
+                onCreatePO={handleCreatePO}
+                onUpdateOrders={setPurchaseOrders}
               />
-            ) : masterSubView === 'party' ? (
-              <PartyManagementView
-                parties={partyList}
-                onBackToDashboard={() => setMasterSubView('dashboard')}
-                onToggleStatus={handleTogglePartyStatus}
-                onUpdateParties={setPartyList}
-                onNotify={(msg) => addToast('success', msg)}
+            ) : activeScreenId === 'purchase-receiving' ? (
+              <PurchaseReceivingView
+                orders={purchaseOrders}
+                itemsList={itemsList}
+                partyList={partyList}
+                onNavigateToPO={() => handleSelectScreen('purchase-orders')}
+                onNavigateToSO={() => handleSelectScreen('sale-orders')}
+                onUpdateOrders={setPurchaseOrders}
+                onAutoLinkSaleOrder={handleAutoLinkSaleOrderFromGRN}
+                onWarehouseStockReceived={handleWarehouseStockReceived}
+                onVendorBillGenerated={handleVendorBillGenerated}
               />
-            ) : masterSubView === 'uom' ? (
-              <UomManagementView
-                baseUnits={baseUnits}
-                converters={converters}
-                onUpdateBaseUnits={setBaseUnits}
-                onUpdateConverters={setConverters}
-                onBackToDashboard={() => setMasterSubView('dashboard')}
-                onNotify={(msg) => addToast('success', msg)}
+            ) : activeScreenId === 'sale-orders' ? (
+              <SaleOrdersView
+                orders={saleOrders}
+                itemsList={itemsList}
+                partyList={partyList}
+                warehouseStock={warehouseStock}
+                onNavigateToReceiving={() => handleSelectScreen('purchase-receiving')}
+                onCreateDirectSO={handleCreateDirectSO}
+                onUpdateSO={handleUpdateSO}
+                onDeleteSO={handleDeleteSO}
+              />
+            ) : activeScreenId === 'payment' ? (
+              <PaymentView
+                vendorBills={vendorBills}
+                saleOrders={saleOrders}
+                partyList={partyList}
+                transactions={paymentTransactions}
+                mastersError={mastersLoadError}
+                onRecordTransaction={handleRecordPaymentTransaction}
+                onRefreshData={handleRefreshPaymentData}
+                onNotify={addToast}
+              />
+            ) : activeScreenId === 'reminder-tasks' ? (
+              <TaskManagementView
+                tasks={tasks}
+                comments={taskComments}
+                attachments={taskAttachments}
+                activityLogs={taskActivityLogs}
+                notifications={taskNotifications}
+                employees={users}
+                currentUser={currentUser}
+                onCreateTask={handleCreateTask}
+                onEditTask={handleEditTask}
+                onChangeStatus={handleChangeTaskStatus}
+                onReassignTask={handleReassignTask}
+                onDeleteTask={handleDeleteTask}
+                onReorderWithinGroup={handleReorderTaskWithinGroup}
+                onAddComment={handleAddTaskComment}
+                onAddAttachments={handleAddTaskAttachments}
+                onMarkNotificationRead={handleMarkTaskNotificationRead}
+                onMarkAllNotificationsRead={handleMarkAllTaskNotificationsRead}
+                onNotify={addToast}
+              />
+            ) : activeScreenId === 'private-cash-inventory' ? (
+              <PrivateCashInventoryView
+                currentUser={currentUser}
+                onNotify={addToast}
+              />
+            ) : activeScreenId === 'marketing-sales' ? (
+              <MarketingSalesView
+                currentUser={currentUser}
+                partyList={partyList}
+                stockIssues={marketingStockIssues}
+                invoices={marketingInvoices}
+                payments={marketingPayments}
+                onCreateInvoice={handleCreateMarketingInvoice}
+                onRecordPayment={handleRecordMarketingPayment}
+              />
+            ) : activeScreenId === 'marketing-sales-admin' ? (
+              <MarketingSalesAdminView
+                currentUser={currentUser}
+                users={users}
+                itemsList={itemsList}
+                warehouseStock={warehouseStock}
+                stockIssues={marketingStockIssues}
+                invoices={marketingInvoices}
+                payments={marketingPayments}
+                onIssueStock={handleIssueMarketingStock}
+                onReturnStock={handleReturnMarketingStock}
+                onRecordPayment={handleRecordMarketingPayment}
+                onEraseAllData={handleEraseAllMarketingData}
               />
             ) : (
-              <MasterCreationDashboard
-                records={unifiedMasterRecords}
-                onToggleStatus={handleToggleMasterStatus}
-                onUpdateRecord={handleUpdateMasterRecord}
-                onDeleteRecord={handleDeleteMasterRecord}
-                onOpenItemsView={() => setMasterSubView('items')}
-                onOpenPartyView={() => setMasterSubView('party')}
-                onOpenUomView={() => setMasterSubView('uom')}
+              <ModuleScreenView
+                moduleId={activeScreenId}
+                onBackToUserManagement={() => handleSelectScreen('master-creation')}
               />
-            )
-          ) : activeScreenId === 'user-management' ? (
-            activeTab === 'users' ? (
-              <UserManagementView
-                users={users}
-                stats={stats}
-                activeTab={activeTab}
-                onTabChange={setActiveTab}
-                onCreateUser={handleCreateUser}
-                onToggleLock={handleToggleLock}
-                onEditUser={(u) => setEditUser(u)}
-                onResetPassword={(u) => setResetUser(u)}
-                onDeleteUser={(u) => setDeleteCandidate(u)}
-                onOpenPermissions={(u) => setPermissionsUser(u)}
-              />
-            ) : (
-              <PermissionsApprovalsView
-                users={users}
-                onOpenUserPermissions={(u) => setPermissionsUser(u)}
-                onBackToUsers={() => setActiveTab('users')}
-              />
-            )
-          ) : activeScreenId === 'purchase-orders' ? (
-            <PurchaseOrdersView
-              orders={purchaseOrders}
-              itemsList={itemsList}
-              partyList={partyList}
-              onBackToDashboard={() => setActiveScreenId('master-creation')}
-              onNavigateToReceiving={() => setActiveScreenId('purchase-receiving')}
-              onCreatePO={handleCreatePO}
-              onUpdateOrders={setPurchaseOrders}
-            />
-          ) : activeScreenId === 'purchase-receiving' ? (
-            <PurchaseReceivingView
-              orders={purchaseOrders}
-              itemsList={itemsList}
-              partyList={partyList}
-              onNavigateToPO={() => setActiveScreenId('purchase-orders')}
-              onNavigateToSO={() => setActiveScreenId('sale-orders')}
-              onUpdateOrders={setPurchaseOrders}
-              onAutoLinkSaleOrder={handleAutoLinkSaleOrderFromGRN}
-              onWarehouseStockReceived={handleWarehouseStockReceived}
-              onVendorBillGenerated={handleVendorBillGenerated}
-            />
-          ) : activeScreenId === 'sale-orders' ? (
-            <SaleOrdersView
-              orders={saleOrders}
-              itemsList={itemsList}
-              partyList={partyList}
-              warehouseStock={warehouseStock}
-              onNavigateToReceiving={() => setActiveScreenId('purchase-receiving')}
-              onCreateDirectSO={handleCreateDirectSO}
-              onUpdateSO={handleUpdateSO}
-              onDeleteSO={handleDeleteSO}
-            />
-          ) : activeScreenId === 'payment' ? (
-            <PaymentView
-              vendorBills={vendorBills}
-              saleOrders={saleOrders}
-              partyList={partyList}
-              transactions={paymentTransactions}
-              mastersError={mastersLoadError}
-              onRecordTransaction={handleRecordPaymentTransaction}
-              onRefreshData={handleRefreshPaymentData}
-              onNotify={addToast}
-            />
-          ) : activeScreenId === 'reminder-tasks' ? (
-            <TaskManagementView
-              tasks={tasks}
-              comments={taskComments}
-              attachments={taskAttachments}
-              activityLogs={taskActivityLogs}
-              notifications={taskNotifications}
-              employees={users}
-              currentUser={currentUser}
-              onCreateTask={handleCreateTask}
-              onEditTask={handleEditTask}
-              onChangeStatus={handleChangeTaskStatus}
-              onReassignTask={handleReassignTask}
-              onDeleteTask={handleDeleteTask}
-              onReorderWithinGroup={handleReorderTaskWithinGroup}
-              onAddComment={handleAddTaskComment}
-              onAddAttachments={handleAddTaskAttachments}
-              onMarkNotificationRead={handleMarkTaskNotificationRead}
-              onMarkAllNotificationsRead={handleMarkAllTaskNotificationsRead}
-              onNotify={addToast}
-            />
-          ) : activeScreenId === 'private-cash-inventory' ? (
-            <PrivateCashInventoryView
-              currentUser={currentUser}
-              onNotify={addToast}
-            />
-          ) : activeScreenId === 'marketing-sales' ? (
-            <MarketingSalesView
-              currentUser={currentUser}
-              partyList={partyList}
-              stockIssues={marketingStockIssues}
-              invoices={marketingInvoices}
-              payments={marketingPayments}
-              onCreateInvoice={handleCreateMarketingInvoice}
-              onRecordPayment={handleRecordMarketingPayment}
-            />
-          ) : activeScreenId === 'marketing-sales-admin' ? (
-            <MarketingSalesAdminView
-              currentUser={currentUser}
-              users={users}
-              itemsList={itemsList}
-              warehouseStock={warehouseStock}
-              stockIssues={marketingStockIssues}
-              invoices={marketingInvoices}
-              payments={marketingPayments}
-              onIssueStock={handleIssueMarketingStock}
-              onReturnStock={handleReturnMarketingStock}
-              onRecordPayment={handleRecordMarketingPayment}
-              onEraseAllData={handleEraseAllMarketingData}
-            />
-          ) : (
-            <ModuleScreenView
-              moduleId={activeScreenId}
-              onBackToUserManagement={() => setActiveScreenId('master-creation')}
-            />
-          )}
+            )}
+          </Suspense>
         </main>
+
+        {/* Native-Style Mobile App Quick Bottom Navigation Bar (< 1024px) */}
+        <nav
+          aria-label="Mobile quick navigation"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-2px_10px_rgba(15,23,42,0.05)] safe-area-bottom"
+        >
+          <div className="grid grid-cols-5 h-14 max-w-full">
+            {[
+              {
+                id: 'master-creation',
+                label: 'Masters',
+                icon: Database,
+                active: activeScreenId === 'master-creation',
+              },
+              {
+                id: 'purchase-orders',
+                label: 'Purchase',
+                icon: ClipboardList,
+                active:
+                  activeScreenId === 'purchase-orders' ||
+                  activeScreenId === 'purchase-receiving',
+              },
+              {
+                id: 'sale-orders',
+                label: 'Sales',
+                icon: ReceiptText,
+                active:
+                  activeScreenId === 'sale-orders' || activeScreenId === 'marketing-sales',
+              },
+              {
+                id: 'payment',
+                label: 'Payment',
+                icon: CreditCard,
+                active: activeScreenId === 'payment',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onTouchStart={() => handlePrefetchScreen(item.id)}
+                  onClick={() => handleSelectScreen(item.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                    item.active
+                      ? 'text-[#115e38]'
+                      : 'text-slate-500 active:text-slate-800'
+                  }`}
+                >
+                  <Icon
+                    className={`w-[18px] h-[18px] ${
+                      item.active ? 'text-[#115e38]' : 'text-slate-500'
+                    }`}
+                  />
+                  <span className="leading-none truncate max-w-full px-1">{item.label}</span>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold transition-colors cursor-pointer ${
+                mobileMenuOpen ? 'text-[#115e38]' : 'text-slate-500 active:text-slate-800'
+              }`}
+            >
+              <LayoutGrid className="w-[18px] h-[18px]" />
+              <span className="leading-none">All</span>
+            </button>
+          </div>
+        </nav>
       </div>
 
-      {/* Modals */}
-      {permissionsUser && (
-        <PermissionsModal
-          user={permissionsUser}
-          isOpen={!!permissionsUser}
-          onClose={() => setPermissionsUser(null)}
-          onSave={handleSavePermissions}
-        />
-      )}
+      {/* Lazy Modals */}
+      <Suspense fallback={null}>
+        {permissionsUser && (
+          <PermissionsModal
+            user={permissionsUser}
+            isOpen={!!permissionsUser}
+            onClose={() => setPermissionsUser(null)}
+            onSave={handleSavePermissions}
+          />
+        )}
 
-      {editUser && (
-        <EditUserModal
-          user={editUser}
-          isOpen={!!editUser}
-          onClose={() => setEditUser(null)}
-          onSave={handleSaveEdit}
-        />
-      )}
+        {editUser && (
+          <EditUserModal
+            user={editUser}
+            isOpen={!!editUser}
+            onClose={() => setEditUser(null)}
+            onSave={handleSaveEdit}
+          />
+        )}
 
-      {resetUser && (
-        <ResetPasswordModal
-          user={resetUser}
-          isOpen={!!resetUser}
-          onClose={() => setResetUser(null)}
-          onSuccess={(msg) => addToast('success', msg)}
-        />
-      )}
+        {resetUser && (
+          <ResetPasswordModal
+            user={resetUser}
+            isOpen={!!resetUser}
+            onClose={() => setResetUser(null)}
+            onSuccess={(msg) => addToast('success', msg)}
+          />
+        )}
 
-      {deleteCandidate && (
-        <DeleteConfirmModal
-          user={deleteCandidate}
-          isOpen={!!deleteCandidate}
-          onClose={() => setDeleteCandidate(null)}
-          onConfirm={handleConfirmDelete}
-        />
-      )}
+        {deleteCandidate && (
+          <DeleteConfirmModal
+            user={deleteCandidate}
+            isOpen={!!deleteCandidate}
+            onClose={() => setDeleteCandidate(null)}
+            onConfirm={handleConfirmDelete}
+          />
+        )}
+      </Suspense>
 
       {/* Toast notifications */}
       <Toast toasts={toasts} onDismiss={handleDismissToast} />
