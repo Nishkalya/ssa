@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
-  AlertTriangle,
   Boxes,
   CheckCircle2,
   Eye,
@@ -52,7 +51,7 @@ interface MarketingSalesAdminViewProps {
     quantity: number;
   }) => { ok: boolean; error?: string };
   onRecordPayment: (input: RecordMarketingPaymentInput) => { ok: boolean; error?: string };
-  onEraseAllData: (restoreRemainingToWarehouse: boolean) => void;
+  onEraseAllData?: (restoreRemainingToWarehouse: boolean) => void;
 }
 
 const PAYMENT_MODES: MarketingPaymentMode[] = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'];
@@ -67,7 +66,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
   onIssueStock,
   onReturnStock,
   onRecordPayment,
-  onEraseAllData,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -98,10 +96,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
   const [payMode, setPayMode] = useState<MarketingPaymentMode>('Cash');
   const [payRef, setPayRef] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
-
-  // Erase All Data (Factorize) modal state
-  const [isEraseModalOpen, setIsEraseModalOpen] = useState(false);
-  const [restoreStockOnErase, setRestoreStockOnErase] = useState(true);
 
   const activeItems = useMemo(
     () => itemsList.filter((i) => i.status !== 'Inactive'),
@@ -236,12 +230,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
     setPaymentTargetInvoice(null);
   };
 
-  const handleConfirmErase = () => {
-    onEraseAllData(restoreStockOnErase);
-    setIsEraseModalOpen(false);
-    setInspectEmployeeId(null);
-  };
-
   return (
     <div className="space-y-5 max-w-full">
       {/* Top Header Card */}
@@ -262,16 +250,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setRestoreStockOnErase(true);
-              setIsEraseModalOpen(true);
-            }}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer flex-1 sm:flex-none"
-          >
-            <span>Erase All Data (Factorize)</span>
-          </button>
           <button
             type="button"
             onClick={() => openIssueModal()}
@@ -1151,83 +1129,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-
-      {/* Erase All Data (Factorize) Confirmation Modal */}
-      {isEraseModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="erase-marketing-data-title"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-red-50 border border-red-200 flex items-center justify-center shrink-0">
-                <AlertTriangle className="w-5 h-5 text-red-600" />
-              </div>
-              <div>
-                <h3
-                  id="erase-marketing-data-title"
-                  className="text-base font-bold text-slate-900"
-                >
-                  Erase All Marketing Sales Data?
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Factorize resets only the Marketing Sales module.
-                </p>
-              </div>
-            </div>
-
-            <div className="p-5 space-y-4">
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-                This will permanently clear all{' '}
-                <span className="font-semibold text-slate-900">
-                  {stockIssues.length} stock issues
-                </span>
-                ,{' '}
-                <span className="font-semibold text-slate-900">
-                  {invoices.length} customer invoices
-                </span>
-                , and{' '}
-                <span className="font-semibold text-slate-900">
-                  {payments.length} payment collections
-                </span>
-                . Other ERP modules and users remain untouched.
-              </p>
-
-              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={restoreStockOnErase}
-                  onChange={(e) => setRestoreStockOnErase(e.target.checked)}
-                  className="mt-0.5 rounded border-slate-300 text-red-600 focus:ring-red-600"
-                />
-                <span className="text-xs text-slate-700 leading-relaxed">
-                  Restore remaining field stock ({metrics.remainingStock} units) back to Main
-                  Inventory before erasing.
-                </span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsEraseModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleConfirmErase}
-                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-semibold cursor-pointer"
-                >
-                  Confirm Erase All
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       )}
