@@ -221,7 +221,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
     setSearchQuery('');
   };
 
-  const isMastersUnavailable = Boolean(mastersError) || partyList.length === 0;
+  const isMastersUnavailable = Boolean(mastersError);
 
   return (
     <div className="space-y-5 pb-6">
@@ -332,7 +332,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
         </div>
       </div>
 
-      {/* Graceful Masters Fallback Notice (Never blocks Payment tabs or ledger) */}
+      {/* Graceful Masters Error Notice (Shown only on actual load/network errors) */}
       {isMastersUnavailable && (
         <div
           role="status"
@@ -340,10 +340,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
         >
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-            <span>
-              {mastersError ||
-                'Master party directory is currently empty. Using active ledger parties as fallback without interrupting payment operations.'}
-            </span>
+            <span>{mastersError}</span>
           </div>
           <button
             type="button"
