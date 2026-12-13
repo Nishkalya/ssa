@@ -260,7 +260,17 @@ export interface AuditTrailLineItem {
 export interface AuditTrailMovementRow {
   id: string;
   date: string;
-  type: 'PO Ordered' | 'GRN Inward' | 'Direct Ship' | 'Vendor Bill' | 'Sale Outward';
+  type:
+    | 'PO Ordered'
+    | 'GRN Inward'
+    | 'Direct Ship'
+    | 'Vendor Bill'
+    | 'Sale Outward'
+    | 'Manual Stock IN'
+    | 'Manual Stock OUT'
+    | 'Indent Clearance'
+    | 'Marketing Issue'
+    | 'Marketing Return';
   docNumber: string;
   partyName: string;
   qtyDelta: number; // + for inward, - for outward, 0 for non-stock/order

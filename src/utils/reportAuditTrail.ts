@@ -656,6 +656,95 @@ export function buildInventoryItemAuditTrail(
     }
   }
 
+  // All Marketing Field Stock Issues & Returns containing this SKU
+  for (const issue of data.marketingStockIssues || []) {
+    if (!issue.deductedFromMainInventory) continue;
+    if (issue.itemCode.trim().toUpperCase() !== sku) continue;
+    const rawQty = Number(issue.quantity || 0);
+    if (!Number.isFinite(rawQty) || rawQty === 0) continue;
+    const isReturn = rawQty < 0;
+    const absQty = Math.abs(rawQty);
+    const issueDate = normalizeIsoDate(issue.issueDate || issue.createdAt);
+    if (isReturn) totalWarehouseIn += absQty;
+    else totalSoldWarehouse += absQty;
+
+    events.push({
+      id: `ev-item-mkt-${issue.id}`,
+      date: issueDate,
+      timestamp: issue.createdAt,
+      stage: isReturn ? 'Marketing Field Stock Returned' : 'Marketing Field Stock Issued',
+      category: 'stock',
+      docNumber: issue.issueNumber,
+      title: isReturn
+        ? `Returned ${absQty} ${issue.uom} from ${issue.employeeName}`
+        : `Issued ${absQty} ${issue.uom} to ${issue.employeeName}`,
+      description: issue.notes || `Processed by ${issue.issuedByName}.`,
+      qtyText: isReturn ? `+${absQty} ${issue.uom}` : `-${absQty} ${issue.uom}`,
+      statusText: isReturn ? 'Returned' : 'Issued',
+    });
+
+    movements.push({
+      id: `mv-mkt-${issue.id}`,
+      date: issueDate,
+      type: isReturn ? 'Marketing Return' : 'Marketing Issue',
+      docNumber: issue.issueNumber,
+      partyName: issue.employeeName,
+      qtyDelta: isReturn ? absQty : -absQty,
+      displayQty: isReturn ? `+${absQty} ${issue.uom}` : `-${absQty} ${issue.uom}`,
+      rate: latestRate,
+      amount: Number((absQty * latestRate).toFixed(2)),
+      status: isReturn ? 'Returned' : 'Issued',
+    });
+  }
+
+  // All Manual Stock Movements & Indent Clearances containing this SKU
+  for (const mov of data.manualStockMovements || []) {
+    if (mov.itemCode.trim().toUpperCase() !== sku) continue;
+    const qty = Math.abs(Number(mov.quantity || 0));
+    if (qty <= 0) continue;
+    const movDate = normalizeIsoDate(mov.date || mov.createdAt);
+    const isIn = mov.direction === 'IN';
+    if (isIn) totalWarehouseIn += qty;
+    else totalSoldWarehouse += qty;
+    considerRate(Number(mov.rate || 0), movDate);
+    const effRate = Number(mov.rate || 0) > 0 ? Number(mov.rate) : latestRate;
+    const effAmount = Number((qty * effRate).toFixed(2));
+
+    events.push({
+      id: `ev-item-man-${mov.id}`,
+      date: movDate,
+      timestamp: mov.createdAt,
+      stage: mov.movementType,
+      category: 'stock',
+      docNumber: mov.docNumber,
+      title: `${mov.movementType}: ${isIn ? '+' : '-'}${qty} ${mov.uom} (${mov.store})`,
+      description: `${mov.partyOrUser}${mov.orderNo ? ` · Order ${mov.orderNo}` : ''}${
+        mov.remarks ? ` · ${mov.remarks}` : ''
+      }`,
+      amountText: formatIndianINR(effAmount),
+      qtyText: isIn ? `+${qty} ${mov.uom}` : `-${qty} ${mov.uom}`,
+      statusText: mov.movementType === 'Indent Clearance' ? 'Cross-Verified' : 'Posted',
+    });
+
+    movements.push({
+      id: `mv-man-${mov.id}`,
+      date: movDate,
+      type:
+        mov.movementType === 'Indent Clearance'
+          ? 'Indent Clearance'
+          : isIn
+          ? 'Manual Stock IN'
+          : 'Manual Stock OUT',
+      docNumber: mov.docNumber,
+      partyName: mov.partyOrUser,
+      qtyDelta: isIn ? qty : -qty,
+      displayQty: isIn ? `+${qty} ${mov.uom}` : `-${qty} ${mov.uom}`,
+      rate: effRate,
+      amount: effAmount,
+      status: mov.movementType === 'Indent Clearance' ? 'Cross-Verified' : 'Posted',
+    });
+  }
+
   const stockValue = Number((Math.max(0, onHandQty) * latestRate).toFixed(2));
   movements.sort((a, b) => b.date.localeCompare(a.date));
 

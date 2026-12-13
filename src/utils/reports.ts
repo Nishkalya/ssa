@@ -3,6 +3,8 @@ import { PartyRecord } from '../types/partyManagement';
 import { PaymentTransaction } from '../types/payment';
 import { PurchaseOrder } from '../types/purchaseOrders';
 import { SaleOrder, WarehouseStockMap } from '../types/saleOrders';
+import { ManualStockMovement } from '../types/inventory';
+import { MarketingStockIssue } from '../types/marketingSales';
 import type { GRNRecord, VendorBillRecord } from '../components/PurchaseReceivingView';
 import { buildPaymentLedgerRows, normalizeIsoDate } from './paymentLedger';
 import {
@@ -153,6 +155,8 @@ export interface ReportDatasetInput {
   partyList: PartyRecord[];
   warehouseStock: WarehouseStockMap;
   paymentTransactions: PaymentTransaction[];
+  manualStockMovements?: ManualStockMovement[];
+  marketingStockIssues?: MarketingStockIssue[];
   todayIso?: string;
 }
 
@@ -385,6 +389,9 @@ export function buildInventoryValuationReport(
     for (const item of grn.items || []) {
       registerRate(item.itemCode, item.receivedRate || item.orderedRate);
     }
+  }
+  for (const mov of data.manualStockMovements || []) {
+    registerRate(mov.itemCode, mov.rate);
   }
   for (const po of data.purchaseOrders) {
     for (const item of po.items || []) {

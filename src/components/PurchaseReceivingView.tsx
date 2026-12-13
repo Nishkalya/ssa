@@ -105,6 +105,7 @@ interface PurchaseReceivingViewProps {
   onUpdateOrders: (orders: PurchaseOrder[]) => void;
   onAutoLinkSaleOrder?: (grn: GRNRecord) => string | void;
   onWarehouseStockReceived?: (grn: GRNRecord) => void;
+  onGrnListChange?: (grns: GRNRecord[]) => void;
   onVendorBillGenerated?: (bill: VendorBillRecord) => void;
 }
 
@@ -117,6 +118,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   onUpdateOrders,
   onAutoLinkSaleOrder,
   onWarehouseStockReceived,
+  onGrnListChange,
   onVendorBillGenerated,
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'create'>('list');
@@ -223,13 +225,15 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       if (Array.isArray(remoteGrns) && remoteGrns.length > 0) {
         const normalizedRemote = normalizeGrnRecords(remoteGrns);
         setGrnList((prev) => {
-          if (prev.length === 0) return normalizedRemote;
-          const existingIds = new Set(prev.map((g) => g.id));
-          const merged = [
-            ...prev,
-            ...normalizedRemote.filter((g) => !existingIds.has(g.id)),
-          ];
-          return merged;
+          const next =
+            prev.length === 0
+              ? normalizedRemote
+              : [
+                  ...prev,
+                  ...normalizedRemote.filter((g) => !new Set(prev.map((x) => x.id)).has(g.id)),
+                ];
+          onGrnListChange?.(next);
+          return next;
         });
       }
       if (Array.isArray(remoteBills) && remoteBills.length > 0) {
@@ -247,6 +251,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
 
   const saveGrnList = (updated: GRNRecord[]) => {
     setGrnList(updated);
+    onGrnListChange?.(updated);
     void syncErpStoreToSupabase('ssa_grn_records', updated);
   };
 

@@ -22,6 +22,8 @@ import { PartyRecord } from '../types/partyManagement';
 import { PaymentTransaction } from '../types/payment';
 import { PurchaseOrder } from '../types/purchaseOrders';
 import { SaleOrder, WarehouseStockMap } from '../types/saleOrders';
+import { ManualStockMovement } from '../types/inventory';
+import { MarketingStockIssue } from '../types/marketingSales';
 import type { GRNRecord, VendorBillRecord } from './PurchaseReceivingView';
 import {
   AgingBucket,
@@ -65,6 +67,8 @@ export interface ReportViewProps {
   partyList: PartyRecord[];
   warehouseStock: WarehouseStockMap;
   paymentTransactions: PaymentTransaction[];
+  manualStockMovements?: ManualStockMovement[];
+  marketingStockIssues?: MarketingStockIssue[];
   onRefreshData: () => Promise<void> | void;
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
 }
@@ -98,6 +102,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
   partyList,
   warehouseStock,
   paymentTransactions,
+  manualStockMovements = [],
+  marketingStockIssues = [],
   onRefreshData,
   onNotify,
 }) => {
@@ -149,6 +155,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
       partyList,
       warehouseStock,
       paymentTransactions,
+      manualStockMovements,
+      marketingStockIssues,
     }),
     [
       purchaseOrders,
@@ -159,6 +167,8 @@ export const ReportView: React.FC<ReportViewProps> = ({
       partyList,
       warehouseStock,
       paymentTransactions,
+      manualStockMovements,
+      marketingStockIssues,
     ]
   );
 

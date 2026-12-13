@@ -91,6 +91,7 @@ const loadPrivateCashView = () => import('./components/PrivateCashInventoryView'
 const loadMarketingSalesView = () => import('./components/MarketingSalesView');
 const loadMarketingAdminView = () => import('./components/MarketingSalesAdminView');
 const loadReportView = () => import('./components/ReportView');
+const loadInventoryView = () => import('./components/InventoryView');
 
 const ItemsManagementView = lazy(() =>
   loadItemsView().then((m) => ({ default: m.ItemsManagementView }))
@@ -137,6 +138,9 @@ const MarketingSalesAdminView = lazy(() =>
 const ReportView = lazy(() =>
   loadReportView().then((m) => ({ default: m.ReportView }))
 );
+const InventoryView = lazy(() =>
+  loadInventoryView().then((m) => ({ default: m.InventoryView }))
+);
 
 const PermissionsModal = lazy(() =>
   import('./components/PermissionsModal').then((m) => ({ default: m.PermissionsModal }))
@@ -152,6 +156,7 @@ const DeleteConfirmModal = lazy(() =>
 );
 
 const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
+  inventory: loadInventoryView,
   'user-management': loadUserMgmtView,
   'purchase-orders': loadPurchaseOrdersView,
   'purchase-receiving': loadPurchaseReceivingView,
@@ -185,7 +190,6 @@ import {
   RecordMarketingPaymentInput,
 } from './types/marketingSales';
 import {
-  applyMainInventoryDeduction,
   buildMarketingInvoiceAndInitialPayment,
   buildMarketingPaymentRecord,
   buildStockIssueRecord,
@@ -200,18 +204,23 @@ import {
 } from './utils/marketingSales';
 import { PurchaseOrder } from './types/purchaseOrders';
 import { INITIAL_PURCHASE_ORDERS } from './utils/purchaseOrders';
-import { SaleOrder, WarehouseStockMap } from './types/saleOrders';
+import { SaleOrder } from './types/saleOrders';
 import {
   INITIAL_SALE_ORDERS,
-  getInitialWarehouseStock,
-  applySaleOrderWarehouseStockDelta,
-  applyWarehouseGrnStockReceipt,
   createDirectSaleOrder,
   updateSaleOrder,
   deleteSaleOrder,
   upsertAutoLinkedSaleOrderFromGRN,
   CreateDirectSOInput,
 } from './utils/saleOrders';
+import { CreateManualMovementInput, ManualStockMovement } from './types/inventory';
+import {
+  buildInventoryLedgerSnapshot,
+  createManualStockMovementRecord,
+  DEFAULT_INVENTORY_STORE,
+  normalizeInventorySku,
+  validateManualMovementInput,
+} from './utils/inventoryLedger';
 import {
   PaymentLedgerRow,
   PaymentTransaction,
@@ -403,21 +412,9 @@ export default function App() {
   const [saleOrders, setSaleOrders, hydrateSaleOrders] =
     useSupabaseCollection<SaleOrder>('ssa_sale_orders', INITIAL_SALE_ORDERS);
 
-  // Warehouse Stock map keyed by SKU code
-  const [warehouseStock, setWarehouseStock] = useState<WarehouseStockMap>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_warehouse_stock');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return parsed as WarehouseStockMap;
-        }
-      }
-    } catch {
-      // fallback
-    }
-    return getInitialWarehouseStock(INITIAL_ITEMS, INITIAL_SALE_ORDERS);
-  });
+  // Manual Inventory Movements state (Stock IN, Stock OUT, Indent Clearance, Stock Adjustment)
+  const [manualStockMovements, setManualStockMovements, hydrateManualStockMovements] =
+    useSupabaseCollection<ManualStockMovement>('ssa_stock_movements', []);
 
   // Vendor Bills mirror (synced with PurchaseReceivingView for live Payment AP ledger)
   const [vendorBills, setVendorBills] = useState<VendorBillRecord[]>(() => {
@@ -559,6 +556,7 @@ export default function App() {
             remoteMarketingIssues,
             remoteMarketingInvoices,
             remoteMarketingPayments,
+            remoteStockMovements,
           ] = await Promise.all([
             fetchErpStoreFromSupabase<PurchaseOrder[]>('ssa_purchase_orders'),
             fetchErpStoreFromSupabase<SaleOrder[]>('ssa_sale_orders'),
@@ -573,6 +571,7 @@ export default function App() {
             fetchErpStoreFromSupabase<MarketingStockIssue[]>('ssa_marketing_stock_issues'),
             fetchErpStoreFromSupabase<MarketingInvoice[]>('ssa_marketing_invoices'),
             fetchErpStoreFromSupabase<MarketingPaymentRecord[]>('ssa_marketing_payments'),
+            fetchErpStoreFromSupabase<ManualStockMovement[]>('ssa_stock_movements'),
           ]);
 
           hydratePurchaseOrders(remotePOs);
@@ -592,6 +591,7 @@ export default function App() {
           hydrateMarketingStockIssues(remoteMarketingIssues);
           hydrateMarketingInvoices(remoteMarketingInvoices);
           hydrateMarketingPayments(remoteMarketingPayments);
+          hydrateManualStockMovements(remoteStockMovements);
         };
 
         if (immediateAll) {
@@ -633,8 +633,34 @@ export default function App() {
       hydrateMarketingStockIssues,
       hydrateMarketingInvoices,
       hydrateMarketingPayments,
+      hydrateManualStockMovements,
     ]
   );
+
+  // Unified real-time Inventory Ledger Snapshot (Single Source of Truth across GRNs, Sale Orders, Marketing Sales, Manual Movements & Reports)
+  const inventorySnapshot = useMemo(
+    () =>
+      buildInventoryLedgerSnapshot({
+        itemsList,
+        grnRecords,
+        saleOrders,
+        marketingStockIssues,
+        manualMovements: manualStockMovements,
+        purchaseOrders,
+        vendorBills,
+      }),
+    [
+      itemsList,
+      grnRecords,
+      saleOrders,
+      marketingStockIssues,
+      manualStockMovements,
+      purchaseOrders,
+      vendorBills,
+    ]
+  );
+
+  const warehouseStock = inventorySnapshot.warehouseStock;
 
   // Automatically evaluate deduplicated Due Today and Overdue reminders locally (never writes on mount)
   useEffect(() => {
@@ -659,14 +685,13 @@ export default function App() {
     );
   };
 
-  // Sale Order handlers
+  // Sale Order handlers (Inventory Ledger & Warehouse Stock update automatically from saleOrders)
   const handleCreateDirectSO = (input: CreateDirectSOInput) => {
     const { orders: nextOrders, created } = createDirectSaleOrder(saleOrders, input);
     setSaleOrders(nextOrders);
-    setWarehouseStock((prev) => applySaleOrderWarehouseStockDelta(prev, null, created));
     addToast(
       'success',
-      `Direct Sale Order ${created.soNumber} created for ${created.customerName} (Warehouse stock updated).`
+      `Direct Sale Order ${created.soNumber} created for ${created.customerName} (Inventory Ledger updated).`
     );
   };
 
@@ -693,8 +718,7 @@ export default function App() {
     );
     setSaleOrders(nextOrders);
     if (previous && updated) {
-      setWarehouseStock((prev) => applySaleOrderWarehouseStockDelta(prev, previous, updated));
-      addToast('success', `Sale Order ${updated.soNumber} updated successfully.`);
+      addToast('success', `Sale Order ${updated.soNumber} updated and Inventory Ledger synced.`);
     }
   };
 
@@ -702,7 +726,6 @@ export default function App() {
     const { orders: nextOrders, deleted } = deleteSaleOrder(saleOrders, orderId);
     setSaleOrders(nextOrders);
     if (deleted) {
-      setWarehouseStock((prev) => applySaleOrderWarehouseStockDelta(prev, deleted, null));
       addToast(
         'success',
         deleted.affectsWarehouseStock
@@ -730,8 +753,40 @@ export default function App() {
 
   const handleWarehouseStockReceived = (grn: GRNRecord) => {
     setGrnRecords((prev) => [grn, ...prev.filter((g) => g.id !== grn.id)]);
-    setWarehouseStock((prev) =>
-      applyWarehouseGrnStockReceipt(prev, grn.mode, grn.items)
+  };
+
+  const handleRecordManualMovement = (
+    input: CreateManualMovementInput
+  ): { ok: boolean; error?: string } => {
+    const sku = normalizeInventorySku(input.itemCode);
+    const matchedItem = itemsList.find((i) => normalizeInventorySku(i.code) === sku);
+    const availableStock = Number(warehouseStock[sku] ?? warehouseStock[input.itemCode] ?? 0);
+    const validation = validateManualMovementInput(input, itemsList, availableStock);
+    if (!validation.valid || !matchedItem) {
+      return { ok: false, error: validation.error || 'Invalid stock movement.' };
+    }
+
+    const record = createManualStockMovementRecord(
+      input,
+      matchedItem,
+      manualStockMovements,
+      currentUser.name
+    );
+    setManualStockMovements((prev) => [record, ...prev]);
+    addToast(
+      'success',
+      `Posted ${record.movementType} (${record.direction === 'IN' ? '+' : '-'}${record.quantity} ${record.uom}) for ${record.itemCode} (${record.docNumber}).`
+    );
+    return { ok: true };
+  };
+
+  const handleDeleteManualMovement = (movementId: string) => {
+    const target = manualStockMovements.find((m) => m.id === movementId);
+    if (!target) return;
+    setManualStockMovements((prev) => prev.filter((m) => m.id !== movementId));
+    addToast(
+      'warning',
+      `Removed movement ${target.docNumber} (${target.itemCode}) and recalculated Inventory Ledger.`
     );
   };
 
@@ -1143,12 +1198,6 @@ export default function App() {
 
     setMarketingStockIssues((prev) => [record, ...prev]);
 
-    if (record.deductedFromMainInventory) {
-      setWarehouseStock((prev) =>
-        applyMainInventoryDeduction(prev, record.itemCode, -record.quantity)
-      );
-    }
-
     addToast(
       'success',
       `Issued ${record.quantity} ${record.uom} of ${record.itemName} to ${employee.name} (${record.issueNumber}).`
@@ -1203,9 +1252,6 @@ export default function App() {
     };
 
     setMarketingStockIssues((prev) => [returnRecord, ...prev]);
-    setWarehouseStock((prev) =>
-      applyMainInventoryDeduction(prev, returnRecord.itemCode, Math.abs(params.quantity))
-    );
     addToast(
       'success',
       `Returned ${params.quantity} ${params.uom} of ${params.itemName} from ${employee.name} to Main Inventory.`
@@ -1276,24 +1322,52 @@ export default function App() {
   };
 
   const handleEraseAllMarketingData = (restoreRemainingToWarehouse: boolean) => {
-    if (restoreRemainingToWarehouse && marketingStockIssues.length > 0) {
+    if (marketingStockIssues.length > 0) {
       const adminSummary = computeAdminMarketingMetrics(
         users,
         marketingStockIssues,
         marketingInvoices,
         marketingPayments
       );
-      setWarehouseStock((prev) => {
-        let updated = { ...prev };
-        for (const emp of adminSummary.employeeRows) {
-          for (const bal of emp.stockBalances) {
-            if (bal.availableQty > 0) {
-              updated = applyMainInventoryDeduction(updated, bal.itemCode, bal.availableQty);
-            }
-          }
+      const closingAdjustments: ManualStockMovement[] = [];
+      let runningMovements = [...manualStockMovements];
+
+      for (const emp of adminSummary.employeeRows) {
+        for (const bal of emp.stockBalances) {
+          // If restoring remaining field stock, only already-sold field units stay deducted; otherwise all net issued units stay deducted.
+          const qtyToKeepDeducted = restoreRemainingToWarehouse
+            ? Math.max(0, bal.soldQty)
+            : Math.max(0, bal.issuedQty - bal.returnedQty);
+          if (qtyToKeepDeducted <= 0) continue;
+          const sku = normalizeInventorySku(bal.itemCode);
+          const masterItem = itemsList.find((i) => normalizeInventorySku(i.code) === sku);
+          if (!masterItem) continue;
+          const adj = createManualStockMovementRecord(
+            {
+              itemCode: masterItem.code,
+              movementType: 'Stock Adjustment',
+              direction: 'OUT',
+              quantity: qtyToKeepDeducted,
+              date: getTodayIsoDate(),
+              store: DEFAULT_INVENTORY_STORE,
+              rate: inventorySnapshot.rateByCode[sku] || 0,
+              partyOrUser: emp.employeeName,
+              remarks: restoreRemainingToWarehouse
+                ? 'Marketing Sales archive settlement (sold field units)'
+                : 'Marketing Sales archive settlement (issued field units)',
+            },
+            masterItem,
+            runningMovements,
+            currentUser.name
+          );
+          closingAdjustments.push(adj);
+          runningMovements = [adj, ...runningMovements];
         }
-        return updated;
-      });
+      }
+
+      if (closingAdjustments.length > 0) {
+        setManualStockMovements((prev) => [...closingAdjustments, ...prev]);
+      }
     }
 
     setMarketingStockIssues([]);
@@ -1999,6 +2073,17 @@ export default function App() {
                   onBackToUsers={() => setActiveTab('users')}
                 />
               )
+            ) : activeScreenId === 'inventory' ? (
+              <InventoryView
+                snapshot={inventorySnapshot}
+                itemsList={itemsList}
+                partyList={partyList}
+                grnRecords={grnRecords}
+                manualMovements={manualStockMovements}
+                currentUserName={currentUser.name}
+                onRecordMovement={handleRecordManualMovement}
+                onDeleteManualMovement={handleDeleteManualMovement}
+              />
             ) : activeScreenId === 'purchase-orders' ? (
               <PurchaseOrdersView
                 orders={purchaseOrders}
@@ -2019,6 +2104,7 @@ export default function App() {
                 onUpdateOrders={setPurchaseOrders}
                 onAutoLinkSaleOrder={handleAutoLinkSaleOrderFromGRN}
                 onWarehouseStockReceived={handleWarehouseStockReceived}
+                onGrnListChange={setGrnRecords}
                 onVendorBillGenerated={handleVendorBillGenerated}
               />
             ) : activeScreenId === 'sale-orders' ? (
@@ -2103,6 +2189,8 @@ export default function App() {
                 partyList={partyList}
                 warehouseStock={warehouseStock}
                 paymentTransactions={paymentTransactions}
+                manualStockMovements={manualStockMovements}
+                marketingStockIssues={marketingStockIssues}
                 onRefreshData={handleRefreshPaymentData}
                 onNotify={addToast}
               />
