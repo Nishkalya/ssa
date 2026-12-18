@@ -1,11 +1,13 @@
 import React, { memo, useMemo, useState } from 'react';
 import {
+  LayoutDashboard,
   Database,
   Boxes,
   ClipboardList,
   ArrowDownToLine,
   ReceiptText,
   CreditCard,
+  Wallet,
   Send,
   Scale,
   BarChart3,
@@ -32,12 +34,14 @@ interface SidebarProps {
 }
 
 const ICON_MAP: Record<string, React.FC<{ className?: string }>> = {
+  LayoutDashboard,
   Database,
   Boxes,
   ClipboardList,
   ArrowDownToLine,
   ReceiptText,
   CreditCard,
+  Wallet,
   Send,
   Scale,
   BarChart3,

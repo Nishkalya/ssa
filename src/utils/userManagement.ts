@@ -1,6 +1,7 @@
 import { ERPUser, ERPModule, UserStats, UserRole } from '../types/erp';
 
 export const ERP_MODULES: ERPModule[] = [
+  { id: 'dashboard', name: 'Executive Dashboard', iconName: 'LayoutDashboard', description: 'Live sales, purchases, stock alerts & payables overview' },
   { id: 'master-creation', name: 'Master Creation', iconName: 'Database', description: 'Ledgers, items, tax units & master tables' },
   { id: 'inventory', name: 'Inventory', iconName: 'Boxes', description: 'Stock ledger, batch tracking & warehouse counts' },
   { id: 'purchase-orders', name: 'Purchase Orders (PO)', iconName: 'ClipboardList', description: 'Supplier purchase requisitions and approvals' },
@@ -99,6 +100,7 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissionsMap
       ) {
         perms[mod.id] = { ...APPROVER_OPS_PERMS };
       } else if (
+        mod.id === 'dashboard' ||
         mod.id === 'master-creation' ||
         mod.id === 'purchase-orders' ||
         mod.id === 'purchase-receiving' ||
@@ -134,7 +136,7 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissionsMap
         perms[mod.id] = { ...APPROVER_OPS_PERMS };
       } else if (mod.id === 'sale-orders' || mod.id === 'reminder-tasks') {
         perms[mod.id] = { ...OPS_PERMS };
-      } else if (mod.id === 'report') {
+      } else if (mod.id === 'dashboard' || mod.id === 'report') {
         perms[mod.id] = { ...READ_ONLY_PERMS };
       } else {
         perms[mod.id] = { ...NO_PERMS };
@@ -192,6 +194,7 @@ export function getPermittedModules(
 export function getDefaultLandingScreen(user: ERPUser | null | undefined): string {
   const permitted = getPermittedModules(user, ERP_MODULES);
   if (permitted.length === 0) return '';
+  if (permitted.some((m) => m.id === 'dashboard')) return 'dashboard';
   if (permitted.some((m) => m.id === 'master-creation')) return 'master-creation';
   return permitted[0].id;
 }

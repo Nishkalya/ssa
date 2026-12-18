@@ -116,7 +116,8 @@ test('filterScreens matches screens by query', () => {
   assert.ok(filtered.some((m) => m.name === 'Inventory'));
 
   const emptyFilter = filterScreens(ERP_MODULES, '');
-  assert.equal(emptyFilter.length, 14);
+  assert.equal(emptyFilter.length, 15);
+  assert.equal(emptyFilter[0].id, 'dashboard');
 });
 
 test('hashPassword and verifyPassword securely validate credentials', async () => {

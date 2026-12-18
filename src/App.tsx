@@ -14,6 +14,7 @@ import {
   ClipboardList,
   CreditCard,
   Database,
+  LayoutDashboard,
   LayoutGrid,
   Lock,
   Menu,
@@ -76,6 +77,7 @@ import type { GRNRecord, VendorBillRecord } from './components/PurchaseReceiving
 import type { StagedAttachment } from './components/TaskFormModal';
 
 // Lazy-loaded module views & modals for ultra-fast mobile initial load
+const loadExecutiveDashboardView = () => import('./components/ExecutiveDashboardView');
 const loadItemsView = () => import('./components/ItemsManagementView');
 const loadPartyView = () => import('./components/PartyManagementView');
 const loadUomView = () => import('./components/UomManagementView');
@@ -138,6 +140,9 @@ const MarketingSalesAdminView = lazy(() =>
 const ReportView = lazy(() =>
   loadReportView().then((m) => ({ default: m.ReportView }))
 );
+const ExecutiveDashboardView = lazy(() =>
+  loadExecutiveDashboardView().then((m) => ({ default: m.ExecutiveDashboardView }))
+);
 const InventoryView = lazy(() =>
   loadInventoryView().then((m) => ({ default: m.InventoryView }))
 );
@@ -156,6 +161,7 @@ const DeleteConfirmModal = lazy(() =>
 );
 
 const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
+  dashboard: loadExecutiveDashboardView,
   inventory: loadInventoryView,
   'user-management': loadUserMgmtView,
   'purchase-orders': loadPurchaseOrdersView,
@@ -1838,6 +1844,12 @@ export default function App() {
   const visibleBottomNavItems = useMemo(() => {
     const candidates = [
       {
+        id: 'dashboard',
+        label: 'Dashboard',
+        icon: LayoutDashboard,
+        active: activeScreenId === 'dashboard',
+      },
+      {
         id: 'master-creation',
         label: 'Masters',
         icon: Database,
@@ -2004,6 +2016,16 @@ export default function App() {
                   </button>
                 )}
               </div>
+            ) : activeScreenId === 'dashboard' ? (
+              <ExecutiveDashboardView
+                saleOrders={saleOrders}
+                purchaseOrders={purchaseOrders}
+                vendorBills={vendorBills}
+                paymentTransactions={paymentTransactions}
+                inventorySnapshot={inventorySnapshot}
+                onNavigateScreen={handleSelectScreen}
+                onRefreshData={handleRefreshPaymentData}
+              />
             ) : activeScreenId === 'master-creation' ? (
               masterSubView === 'items' ? (
                 <ItemsManagementView
