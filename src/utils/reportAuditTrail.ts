@@ -795,7 +795,7 @@ export function buildInventoryItemAuditTrail(
  */
 export function buildPaymentAuditTrail(
   rowId: string,
-  entryType: 'Vendor' | 'Sale Order',
+  entryType: 'Vendor' | 'Sale Order' | 'Debit Note',
   data: ReportDatasetInput
 ): ReportAuditTrailDossier | null {
   const todayIso = data.todayIso || getTodayReportIso();

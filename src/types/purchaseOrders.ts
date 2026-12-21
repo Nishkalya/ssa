@@ -44,6 +44,12 @@ export interface PurchaseOrder {
   status: POStatus;
   reconciledGrnNumber?: string;
   generatedBillNumber?: string;
+  createdBy?: string;
+  createdByRole?: string;
+  updatedBy?: string;
+  updatedAt?: string;
+  approvedBy?: string;
+  approvedAt?: string;
   createdAt: string;
   lastUpdated: string;
 }

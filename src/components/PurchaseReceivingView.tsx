@@ -19,6 +19,7 @@ import {
   Receipt,
   AlertTriangle,
   Lock,
+  Download,
 } from 'lucide-react';
 import { PurchaseOrder } from '../types/purchaseOrders';
 import { ItemRecord } from '../types/itemManagement';
@@ -37,6 +38,9 @@ import {
   fetchErpStoreFromSupabase,
   syncErpStoreToSupabase,
 } from '../lib/supabase';
+import type { GrnCascadeSummary } from '../utils/poCascadeEngine';
+import { downloadVendorBillPdf } from '../utils/erpPdfGenerator';
+import { formatAttributionTimestamp } from '../utils/auditTrail';
 
 export interface GRNLineItem {
   id: string;
@@ -67,6 +71,8 @@ export interface VendorBillRecord {
   grandTotal: number;
   items: GRNLineItem[];
   status: 'Generated' | 'Sent to Payment';
+  createdBy?: string;
+  createdByRole?: string;
   createdAt: string;
 }
 
@@ -93,6 +99,10 @@ export interface GRNRecord {
   hasDiscrepancy: boolean;
   status: 'Pending Approval' | 'Pending Send a Bill' | 'Completed';
   generatedBillNumber?: string;
+  createdBy?: string;
+  createdByRole?: string;
+  approvedBy?: string;
+  approvedAt?: string;
   createdAt: string;
 }
 
@@ -100,6 +110,10 @@ interface PurchaseReceivingViewProps {
   orders: PurchaseOrder[];
   itemsList: ItemRecord[];
   partyList: PartyRecord[];
+  externalGrnRecords?: GRNRecord[];
+  externalVendorBills?: VendorBillRecord[];
+  currentUser?: { id: string; name: string; role: string };
+  canDeleteGRN?: boolean;
   onNavigateToPO: () => void;
   onNavigateToSO: () => void;
   onUpdateOrders: (orders: PurchaseOrder[]) => void;
@@ -107,12 +121,28 @@ interface PurchaseReceivingViewProps {
   onWarehouseStockReceived?: (grn: GRNRecord) => void;
   onGrnListChange?: (grns: GRNRecord[]) => void;
   onVendorBillGenerated?: (bill: VendorBillRecord) => void;
+  onVendorBillsChange?: (bills: VendorBillRecord[]) => void;
+  onPreviewDeleteGRN?: (grnId: string) => GrnCascadeSummary | null;
+  onDeleteGRN?: (grnId: string) => void;
+  onLogAuditEvent?: (params: {
+    action: 'CREATED' | 'UPDATED' | 'APPROVED';
+    moduleKey?: string;
+    moduleName?: string;
+    recordId: string;
+    recordReference: string;
+    summary: string;
+    snapshot?: unknown;
+  }) => void;
 }
 
 export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   orders,
   itemsList,
   partyList,
+  externalGrnRecords,
+  externalVendorBills,
+  currentUser = { id: 'user-1', name: 'Admin', role: 'Admin' },
+  canDeleteGRN = false,
   onNavigateToPO,
   onNavigateToSO,
   onUpdateOrders,
@@ -120,8 +150,13 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   onWarehouseStockReceived,
   onGrnListChange,
   onVendorBillGenerated,
+  onVendorBillsChange,
+  onPreviewDeleteGRN,
+  onDeleteGRN,
+  onLogAuditEvent,
 }) => {
   const [viewMode, setViewMode] = useState<'list' | 'create'>('list');
+  const [deleteTargetGrn, setDeleteTargetGrn] = useState<GRNRecord | null>(null);
 
   const normalizeGrnRecords = (rawList: any[]): GRNRecord[] =>
     rawList.map((g: any) => {
@@ -187,6 +222,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     });
 
   const [grnList, setGrnList] = useState<GRNRecord[]>(() => {
+    if (Array.isArray(externalGrnRecords)) {
+      return normalizeGrnRecords(externalGrnRecords);
+    }
     try {
       const saved = localStorage.getItem('ssa_grn_records');
       if (saved) {
@@ -202,6 +240,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   });
 
   const [vendorBills, setVendorBills] = useState<VendorBillRecord[]>(() => {
+    if (Array.isArray(externalVendorBills)) {
+      return externalVendorBills;
+    }
     try {
       const saved = localStorage.getItem('ssa_vendor_bills');
       if (saved) {
@@ -215,6 +256,21 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   });
 
   useEffect(() => {
+    if (Array.isArray(externalGrnRecords)) {
+      setGrnList(normalizeGrnRecords(externalGrnRecords));
+    }
+  }, [externalGrnRecords]);
+
+  useEffect(() => {
+    if (Array.isArray(externalVendorBills)) {
+      setVendorBills(externalVendorBills);
+    }
+  }, [externalVendorBills]);
+
+  useEffect(() => {
+    if (Array.isArray(externalGrnRecords) && Array.isArray(externalVendorBills)) {
+      return;
+    }
     let active = true;
     (async () => {
       const [remoteGrns, remoteBills] = await Promise.all([
@@ -252,12 +308,17 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   const saveGrnList = (updated: GRNRecord[]) => {
     setGrnList(updated);
     onGrnListChange?.(updated);
-    void syncErpStoreToSupabase('ssa_grn_records', updated);
+    if (!Array.isArray(externalGrnRecords)) {
+      void syncErpStoreToSupabase('ssa_grn_records', updated);
+    }
   };
 
   const saveVendorBills = (updated: VendorBillRecord[]) => {
     setVendorBills(updated);
-    void syncErpStoreToSupabase('ssa_vendor_bills', updated);
+    onVendorBillsChange?.(updated);
+    if (!Array.isArray(externalVendorBills)) {
+      void syncErpStoreToSupabase('ssa_vendor_bills', updated);
+    }
   };
 
   // List view states
@@ -720,6 +781,8 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         totalAmount: createTotals.totalAmount,
         hasDiscrepancy: createTotals.hasDiscrepancy,
         status: 'Pending Approval',
+        createdBy: currentUser.name,
+        createdByRole: currentUser.role,
         createdAt: new Date().toISOString(),
       };
 
@@ -733,6 +796,15 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       }
 
       saveGrnList([newGrn, ...grnList]);
+      onLogAuditEvent?.({
+        action: 'CREATED',
+        moduleKey: 'purchase-receiving',
+        moduleName: 'Purchase Receiving (GRN)',
+        recordId: newGrn.id,
+        recordReference: newGrn.rcvNumber,
+        summary: `Recorded Goods Receipt ${newGrn.rcvNumber} (${newGrn.mode}) from ${newGrn.vendorName} for ${formatINR(newGrn.totalAmount)}`,
+        snapshot: newGrn,
+      });
       setSelectedPoIds([]);
       setStackedItems([]);
       setSelectedVendor('');
@@ -819,6 +891,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       onUpdateOrders(reconciledOrders);
 
       // 2. Generate Final Vendor Bill reflecting the reconciled totals
+      const nowIso = new Date().toISOString();
       const newBill: VendorBillRecord = {
         id: `bill-${Date.now()}`,
         billNumber: billNum,
@@ -832,7 +905,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         grandTotal: totals.totalAmount,
         items: targetGrn.items,
         status: 'Generated',
-        createdAt: new Date().toISOString(),
+        createdBy: currentUser.name,
+        createdByRole: currentUser.role,
+        createdAt: nowIso,
       };
       saveVendorBills([newBill, ...vendorBills]);
       if (onVendorBillGenerated) {
@@ -850,6 +925,8 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         hasDiscrepancy: totals.hasDiscrepancy,
         status: 'Pending Send a Bill',
         generatedBillNumber: billNum,
+        approvedBy: currentUser.name,
+        approvedAt: nowIso,
       };
 
       // 4. Sync Direct Shipment auto-linked Sale Order OR add Warehouse Stock for standard GRN
@@ -865,6 +942,15 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       }
 
       saveGrnList(grnList.map((g) => (g.id === updatedGrn.id ? updatedGrn : g)));
+      onLogAuditEvent?.({
+        action: 'APPROVED',
+        moduleKey: 'purchase-receiving',
+        moduleName: 'Purchase Receiving (GRN)',
+        recordId: updatedGrn.id,
+        recordReference: updatedGrn.rcvNumber,
+        summary: `Approved GRN ${updatedGrn.rcvNumber}, reconciled PO(s) ${updatedGrn.linkedPoNumbers.join(', ') || 'Direct'}, and generated Vendor Bill ${billNum} (${formatINR(totals.totalAmount)})`,
+        snapshot: { grn: updatedGrn, bill: newBill },
+      });
 
       if (viewingGrn && viewingGrn.id === updatedGrn.id) {
         setViewingGrn(updatedGrn);
@@ -1852,10 +1938,17 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                       <td className="py-3 px-5 font-mono font-bold text-slate-900">
                         <div>{grn.rcvNumber}</div>
                         <div className="text-[10px] font-sans font-normal text-slate-400">
-                          {grn.mode}
+                          {grn.mode} · By {grn.createdBy || 'System'}
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-slate-600">{grn.receivingDate}</td>
+                      <td className="py-3 px-4 text-slate-600">
+                        <div>{grn.receivingDate}</div>
+                        {grn.createdAt && (
+                          <div className="text-[10px] text-slate-400 font-mono">
+                            {formatAttributionTimestamp(grn.createdAt)}
+                          </div>
+                        )}
+                      </td>
                       <td className="py-3 px-4 font-semibold text-slate-900">
                         {grn.vendorName}
                       </td>
@@ -1874,7 +1967,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
+                      <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-slate-900">
                         {formatINR(grn.totalAmount)}
                       </td>
                       <td className="py-3 px-4">
@@ -1930,6 +2023,19 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                             >
                               <Receipt className="w-3 h-3" />
                               <span>View Final Bill</span>
+                            </button>
+                          )}
+
+                          {canDeleteGRN && onDeleteGRN && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTargetGrn(grn)}
+                              aria-label={`Delete ${grn.rcvNumber}`}
+                              title={`Delete ${grn.rcvNumber} & cascade cleanup`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-rose-200 text-rose-700 hover:bg-rose-50 hover:border-rose-300 rounded-lg text-[11px] font-semibold cursor-pointer shadow-2xs"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
                             </button>
                           )}
                         </div>
@@ -2225,19 +2331,32 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               </table>
               </div>
 
-              <div className="flex justify-end">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-2 border-t border-slate-200">
+                <div className="text-[11px] text-slate-600">
+                  <div>
+                    Created by:{' '}
+                    <strong className="text-slate-900">
+                      {viewingBill.createdBy || currentUser.name}
+                    </strong>
+                  </div>
+                  {viewingBill.createdAt && (
+                    <div className="text-[10px] text-slate-400 font-mono">
+                      {formatAttributionTimestamp(viewingBill.createdAt)}
+                    </div>
+                  )}
+                </div>
                 <div className="w-full sm:w-64 space-y-1.5 text-xs">
                   <div className="flex justify-between text-slate-600">
                     <span>Reconciled Subtotal:</span>
-                    <span className="font-mono">{formatINR(viewingBill.subtotal)}</span>
+                    <span className="font-mono tabular-nums">{formatINR(viewingBill.subtotal)}</span>
                   </div>
                   <div className="flex justify-between text-slate-600">
                     <span>Total GST:</span>
-                    <span className="font-mono">{formatINR(viewingBill.totalGst)}</span>
+                    <span className="font-mono tabular-nums">{formatINR(viewingBill.totalGst)}</span>
                   </div>
                   <div className="flex justify-between font-bold text-slate-900 text-sm pt-2 border-t border-slate-200">
                     <span>Final Bill Payable:</span>
-                    <span className="font-mono text-[#115e38]">
+                    <span className="font-mono tabular-nums text-[#115e38]">
                       {formatINR(viewingBill.grandTotal)}
                     </span>
                   </div>
@@ -2245,25 +2364,157 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-[#e2e8f0] flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="px-4 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-              >
-                Print Final Bill
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewingBill(null)}
-                className="px-4 py-2 bg-[#115e38] text-white rounded-xl text-xs font-semibold hover:bg-[#0d4a2c] cursor-pointer"
-              >
-                Done
-              </button>
+            <div className="p-4 bg-slate-50 border-t border-[#e2e8f0] flex flex-wrap items-center justify-between gap-2 print:hidden">
+              <div className="text-[11px] text-slate-500">
+                Created by:{' '}
+                <strong className="text-slate-800">
+                  {viewingBill.createdBy || currentUser.name}
+                </strong>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => downloadVendorBillPdf(viewingBill, currentUser.name)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="px-4 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Print Final Bill
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingBill(null)}
+                  className="px-4 py-2 bg-[#115e38] text-white rounded-xl text-xs font-semibold hover:bg-[#0d4a2c] cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* Admin GRN Delete & Cascade Cleanup Confirmation Modal */}
+      {deleteTargetGrn && canDeleteGRN && onDeleteGRN && (() => {
+        const preview = onPreviewDeleteGRN ? onPreviewDeleteGRN(deleteTargetGrn.id) : null;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-grn-cascade-title"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-[1px]"
+          >
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-rose-50/60">
+                <div className="flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-xl bg-rose-100 border border-rose-200 text-rose-700 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h2 id="delete-grn-cascade-title" className="text-sm font-bold text-slate-900">
+                      Delete GRN {deleteTargetGrn.rcvNumber} &amp; Cascade Cleanup
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {deleteTargetGrn.vendorName} · {formatINR(deleteTargetGrn.totalAmount)} ({deleteTargetGrn.mode})
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDeleteTargetGrn(null)}
+                  aria-label="Close delete GRN modal"
+                  className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-3.5 text-xs">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-semibold uppercase text-slate-400">Stock Reversed</div>
+                    <div className="font-mono font-bold text-slate-900 mt-0.5">
+                      {preview ? `${preview.totalReversedUnits} unit(s)` : '0 unit(s)'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-semibold uppercase text-slate-400">Vendor Bills Removed</div>
+                    <div className="font-mono font-bold text-rose-700 mt-0.5">
+                      {preview && preview.removedVendorBillNumbers.length > 0
+                        ? preview.removedVendorBillNumbers.join(', ')
+                        : 'None'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-semibold uppercase text-slate-400">Payments Reversed</div>
+                    <div className="font-mono font-bold text-rose-700 mt-0.5">
+                      {preview
+                        ? `${preview.removedPaymentIds.length} (${formatINR(preview.reversedPaymentTotal)})`
+                        : '0 (₹0.00)'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-semibold uppercase text-slate-400">Linked POs Reopened</div>
+                    <div className="font-mono font-bold text-[#115e38] mt-0.5">
+                      {preview && preview.reopenedPoNumbers.length > 0
+                        ? preview.reopenedPoNumbers.join(', ')
+                        : 'None'}
+                    </div>
+                  </div>
+                </div>
+
+                {preview && preview.reversedInventoryBySku.length > 0 && (
+                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 space-y-1">
+                    <div className="text-[10px] font-bold uppercase text-amber-800">
+                      Warehouse Inventory Impact
+                    </div>
+                    {preview.reversedInventoryBySku.map((sku) => (
+                      <div key={sku.itemCode} className="flex items-center justify-between font-mono text-[11px] text-amber-950">
+                        <span>{sku.itemCode} · {sku.itemName}</span>
+                        <span className="font-bold text-rose-700">
+                          {sku.netStockDelta > 0 ? `+${sku.netStockDelta}` : sku.netStockDelta} {sku.uom}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="text-[11px] text-slate-500">
+                  Admin deletion and full record snapshot will be permanently archived in the immutable Audit Trail.
+                </div>
+              </div>
+
+              <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDeleteTargetGrn(null)}
+                  className="px-4 py-2 bg-white border border-slate-300 text-slate-700 rounded-xl text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idToDel = deleteTargetGrn.id;
+                    setDeleteTargetGrn(null);
+                    if (viewingGrn?.id === idToDel) setViewingGrn(null);
+                    onDeleteGRN(idToDel);
+                  }}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-semibold shadow-xs cursor-pointer"
+                >
+                  Delete GRN &amp; Cascade Cleanup
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Toast */}
       {toastMsg && (

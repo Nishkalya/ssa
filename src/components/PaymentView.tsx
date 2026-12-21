@@ -15,6 +15,7 @@ import {
   Eye,
   Filter,
   Calendar,
+  Scale,
 } from 'lucide-react';
 import {
   LedgerEntryType,
@@ -34,6 +35,7 @@ import {
   formatSignedINR,
 } from '../utils/paymentLedger';
 import { SaleOrder } from '../types/saleOrders';
+import { DebitCreditNoteRecord } from '../types/debitCredit';
 import { PartyRecord } from '../types/partyManagement';
 import { formatINR } from '../utils/purchaseOrders';
 import {
@@ -44,6 +46,7 @@ import {
 interface PaymentViewProps {
   vendorBills: VendorBillSource[];
   saleOrders: SaleOrder[];
+  debitCreditNotes?: DebitCreditNoteRecord[];
   partyList: PartyRecord[];
   transactions: PaymentTransaction[];
   mastersError?: string | null;
@@ -55,12 +58,18 @@ interface PaymentViewProps {
   onNotify: (type: 'success' | 'warning' | 'info', message: string) => void;
 }
 
-const TYPE_CHIPS: readonly TypeFilterChip[] = ['All Type', 'Vendor', 'Sale Order'];
+const TYPE_CHIPS: readonly TypeFilterChip[] = [
+  'All Type',
+  'Vendor',
+  'Sale Order',
+  'Debit Note',
+];
 const STATUS_CHIPS: readonly StatusFilterChip[] = ['All', 'Unpaid', 'Partial Paid', 'Paid'];
 
 export const PaymentView: React.FC<PaymentViewProps> = ({
   vendorBills,
   saleOrders,
+  debitCreditNotes = [],
   partyList,
   transactions,
   mastersError,
@@ -98,10 +107,10 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
     return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, [showSplitMenu]);
 
-  // Unified live Payment Ledger
+  // Unified live Payment Ledger (PO Vendor Bills + Fulfilled Sale Orders + Finalized Debit Notes)
   const allLedgerRows = useMemo(
-    () => buildPaymentLedgerRows(vendorBills, saleOrders, transactions, true),
-    [vendorBills, saleOrders, transactions]
+    () => buildPaymentLedgerRows(vendorBills, saleOrders, transactions, true, debitCreditNotes),
+    [vendorBills, saleOrders, transactions, debitCreditNotes]
   );
 
   const summaries = useMemo(
@@ -182,6 +191,8 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
         ? 'vendor-payments'
         : activeTab === 'sales'
         ? 'sales-receipts'
+        : activeTab === 'debit-notes'
+        ? 'debit-notes'
         : 'unified-cashflow';
     link.href = url;
     link.setAttribute('download', `shobhit-sales-${tabSlug}-${new Date().toISOString().slice(0, 10)}.csv`);
@@ -231,9 +242,6 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight leading-tight">
             Payment
           </h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Accounts Payable, Accounts Receivable &amp; Unified Cashflow Settlement Ledger
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -277,6 +285,15 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
               <Plus className="w-4 h-4" />
               <span>Record Sales Receipt</span>
             </button>
+          ) : activeTab === 'debit-notes' ? (
+            <button
+              type="button"
+              onClick={() => openRecordModal('Debit Note', null)}
+              className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Record DN Settlement</span>
+            </button>
           ) : (
             <div className="relative" ref={splitMenuRef}>
               <button
@@ -295,7 +312,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 <div
                   role="menu"
                   aria-label="Record Transaction Options"
-                  className="absolute right-0 mt-1.5 w-56 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1.5"
+                  className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1.5"
                 >
                   <button
                     type="button"
@@ -307,7 +324,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                     <div>
                       <div>Record Vendor Payment</div>
                       <div className="text-[10px] font-normal text-slate-500">
-                        Outgoing payable settlement
+                        PO / GRN vendor bill
                       </div>
                     </div>
                   </button>
@@ -321,7 +338,21 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                     <div>
                       <div>Record Sales Receipt</div>
                       <div className="text-[10px] font-normal text-slate-500">
-                        Incoming customer collection
+                        Sales order invoice
+                      </div>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openRecordModal('Debit Note', null)}
+                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Scale className="w-4 h-4 text-rose-600 shrink-0" />
+                    <div>
+                      <div>Record DN Settlement</div>
+                      <div className="text-[10px] font-normal text-slate-500">
+                        Debit note adjustment
                       </div>
                     </div>
                   </button>
@@ -353,11 +384,11 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
         </div>
       )}
 
-      {/* 2. TOP 3 INTERACTIVE TAB CARDS (MODE SWITCHER) */}
+      {/* 2. TOP 4 INTERACTIVE TAB CARDS (MODE SWITCHER) */}
       <div
         role="tablist"
         aria-label="Payment ledger mode switcher"
-        className="grid grid-cols-1 xl:grid-cols-3 gap-3.5"
+        className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3"
       >
         {/* Tab Card 1: Vendor Payment */}
         <button
@@ -365,16 +396,16 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           role="tab"
           aria-selected={activeTab === 'vendor'}
           onClick={() => handleSwitchTab('vendor')}
-          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
+          className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
             activeTab === 'vendor'
               ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
           }`}
         >
-          <div className="flex items-start justify-between gap-2.5">
-            <div className="flex items-start gap-2.5 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                   activeTab === 'vendor'
                     ? 'bg-[#0D5C46] text-white'
                     : 'bg-slate-100 text-slate-600'
@@ -383,29 +414,28 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 <Wallet className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-slate-900 leading-tight">
-                  1. Vendor Payment
+                <div className="text-xs font-bold text-slate-900 leading-tight truncate">
+                  Vendor Payments
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  Accounts Payable · Outgoing vendor bill settlements
+                <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                  PO &amp; GRN Bills
                 </div>
               </div>
             </div>
             <span
-              className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold shrink-0 border ${
+              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 border ${
                 activeTab === 'vendor'
                   ? 'bg-emerald-100/90 text-[#0D5C46] border-emerald-200'
                   : 'bg-slate-100 text-slate-600 border-slate-200'
               }`}
             >
-              {summaries.vendor.totalDocs} docs
+              {summaries.vendor.totalDocs}
             </span>
           </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-mono">
+          <div className="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono">
             <span className="text-[#166534] font-semibold">
               Paid {formatINR(summaries.vendor.totalPaid)}
             </span>
-            <span className="text-slate-300 hidden sm:inline">/</span>
             <span className="text-amber-700 font-semibold">
               Due {formatINR(summaries.vendor.balanceDue)}
             </span>
@@ -418,16 +448,16 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           role="tab"
           aria-selected={activeTab === 'sales'}
           onClick={() => handleSwitchTab('sales')}
-          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
+          className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
             activeTab === 'sales'
               ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
           }`}
         >
-          <div className="flex items-start justify-between gap-2.5">
-            <div className="flex items-start gap-2.5 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                   activeTab === 'sales'
                     ? 'bg-[#0D5C46] text-white'
                     : 'bg-slate-100 text-slate-600'
@@ -436,51 +466,102 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 <ReceiptText className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-slate-900 leading-tight">
-                  2. Sales Invoice Payment
+                <div className="text-xs font-bold text-slate-900 leading-tight truncate">
+                  Sales Receipts
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  Accounts Receivable · Customer SO invoice collections
+                <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                  SO Invoices
                 </div>
               </div>
             </div>
             <span
-              className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold shrink-0 border ${
+              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 border ${
                 activeTab === 'sales'
                   ? 'bg-emerald-100/90 text-[#0D5C46] border-emerald-200'
                   : 'bg-slate-100 text-slate-600 border-slate-200'
               }`}
             >
-              {summaries.sales.totalDocs} docs
+              {summaries.sales.totalDocs}
             </span>
           </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-mono">
+          <div className="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono">
             <span className="text-[#166534] font-semibold">
-              Received {formatINR(summaries.sales.totalReceived)}
+              Rcvd {formatINR(summaries.sales.totalReceived)}
             </span>
-            <span className="text-slate-300 hidden sm:inline">/</span>
             <span className="text-amber-700 font-semibold">
               Due {formatINR(summaries.sales.balanceReceivable)}
             </span>
           </div>
         </button>
 
-        {/* Tab Card 3: Both Mix Data */}
+        {/* Tab Card 3: Debit Notes */}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'debit-notes'}
+          onClick={() => handleSwitchTab('debit-notes')}
+          className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
+            activeTab === 'debit-notes'
+              ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
+              : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                  activeTab === 'debit-notes'
+                    ? 'bg-[#0D5C46] text-white'
+                    : 'bg-slate-100 text-slate-600'
+                }`}
+              >
+                <Scale className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-900 leading-tight truncate">
+                  Debit Notes
+                </div>
+                <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                  Finalized DN Bills
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 border ${
+                activeTab === 'debit-notes'
+                  ? 'bg-emerald-100/90 text-[#0D5C46] border-emerald-200'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {summaries.debitNotes.totalDocs}
+            </span>
+          </div>
+          <div className="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono">
+            <span className="text-[#166534] font-semibold">
+              Settled {formatINR(summaries.debitNotes.totalSettled)}
+            </span>
+            <span className="text-amber-700 font-semibold">
+              Due {formatINR(summaries.debitNotes.balanceDue)}
+            </span>
+          </div>
+        </button>
+
+        {/* Tab Card 4: Unified All Data */}
         <button
           type="button"
           role="tab"
           aria-selected={activeTab === 'both'}
           onClick={() => handleSwitchTab('both')}
-          className={`text-left p-4 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
+          className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer flex flex-col justify-between min-w-0 ${
             activeTab === 'both'
               ? 'border-[#0D5C46] bg-[#f2f9f6] ring-1 ring-[#0D5C46] shadow-xs'
               : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70 shadow-2xs'
           }`}
         >
-          <div className="flex items-start justify-between gap-2.5">
-            <div className="flex items-start gap-2.5 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors mt-0.5 ${
+                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                   activeTab === 'both'
                     ? 'bg-[#0D5C46] text-white'
                     : 'bg-slate-100 text-slate-600'
@@ -489,26 +570,26 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 <ArrowLeftRight className="w-4 h-4" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-slate-900 leading-tight">
-                  3. Both Mix Data
+                <div className="text-xs font-bold text-slate-900 leading-tight truncate">
+                  Unified Ledger
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                  Unified Payable &amp; Receivable cashflow ledger
+                <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                  PO · SO · DN Combined
                 </div>
               </div>
             </div>
             <span
-              className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-semibold shrink-0 border ${
+              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold shrink-0 border ${
                 activeTab === 'both'
                   ? 'bg-emerald-100/90 text-[#0D5C46] border-emerald-200'
                   : 'bg-slate-100 text-slate-600 border-slate-200'
               }`}
             >
-              {summaries.both.totalEntries} total
+              {summaries.both.totalEntries}
             </span>
           </div>
-          <div className="mt-3 pt-2.5 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-mono">
-            <span className="text-slate-500 font-sans font-medium">Net Cashflow</span>
+          <div className="mt-2.5 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-1 text-[11px] font-mono">
+            <span className="text-slate-500 font-sans font-medium">Net</span>
             <span
               className={`font-bold ${
                 summaries.both.netCashflow >= 0 ? 'text-[#166534]' : 'text-rose-700'
@@ -526,7 +607,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           <>
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Vendor Vouchers
+                Vendor Bills
               </div>
               <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                 {summaries.vendor.totalDocs}
@@ -543,32 +624,23 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
               <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
                 {formatINR(summaries.vendor.totalBilled)}
               </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Total billed amount from vendors
-              </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Total Paid to Vendor
+                Total Paid
               </div>
               <div className="text-2xl font-bold font-mono text-[#166534] mt-1 tabular-nums">
                 {formatINR(summaries.vendor.totalPaid)}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Confirmed outgoing settlements
               </div>
             </div>
 
             <div className="bg-white border border-amber-200/90 rounded-xl p-4 shadow-2xs bg-amber-50/25">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">
-                Balance Payable (Vendor Due)
+                Pending Balance
               </div>
               <div className="text-2xl font-bold font-mono text-amber-700 mt-1 tabular-nums">
                 {formatINR(summaries.vendor.balanceDue)}
-              </div>
-              <div className="text-xs text-amber-700/80 mt-1">
-                Pending vendor dues
               </div>
             </div>
           </>
@@ -576,7 +648,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           <>
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Sales Invoices / Orders
+                Sales Invoices
               </div>
               <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
                 {summaries.sales.totalDocs}
@@ -588,13 +660,10 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Total Sales Invoiced
+                Total Invoiced
               </div>
               <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
                 {formatINR(summaries.sales.totalInvoiced)}
-              </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Total customer sales billed
               </div>
             </div>
 
@@ -605,9 +674,6 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
               <div className="text-2xl font-bold font-mono text-[#166534] mt-1 tabular-nums">
                 {formatINR(summaries.sales.totalReceived)}
               </div>
-              <div className="text-xs text-slate-500 mt-1">
-                Confirmed customer collections
-              </div>
             </div>
 
             <div className="bg-white border border-amber-200/90 rounded-xl p-4 shadow-2xs bg-amber-50/25">
@@ -617,8 +683,46 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
               <div className="text-2xl font-bold font-mono text-amber-700 mt-1 tabular-nums">
                 {formatINR(summaries.sales.balanceReceivable)}
               </div>
-              <div className="text-xs text-amber-700/80 mt-1">
-                Pending customer collections
+            </div>
+          </>
+        ) : activeTab === 'debit-notes' ? (
+          <>
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Finalized Debit Notes
+              </div>
+              <div className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                {summaries.debitNotes.totalDocs}
+              </div>
+              <div className="text-xs text-slate-500 mt-1">
+                {summaries.debitNotes.pendingCount} pending · {summaries.debitNotes.settledCount} settled
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Total DN Value
+              </div>
+              <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
+                {formatINR(summaries.debitNotes.totalAmount)}
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                Settled / Recovered
+              </div>
+              <div className="text-2xl font-bold font-mono text-[#166534] mt-1 tabular-nums">
+                {formatINR(summaries.debitNotes.totalSettled)}
+              </div>
+            </div>
+
+            <div className="bg-white border border-amber-200/90 rounded-xl p-4 shadow-2xs bg-amber-50/25">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-amber-800">
+                Pending DN Balance
+              </div>
+              <div className="text-2xl font-bold font-mono text-amber-700 mt-1 tabular-nums">
+                {formatINR(summaries.debitNotes.balanceDue)}
               </div>
             </div>
           </>
@@ -632,25 +736,25 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 {summaries.both.totalEntries}
               </div>
               <div className="text-xs text-slate-500 mt-1">
-                {summaries.vendor.totalDocs} vendor · {summaries.sales.totalDocs} sale orders
+                {summaries.vendor.totalDocs} PO · {summaries.sales.totalDocs} SO · {summaries.debitNotes.totalDocs} DN
               </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Total Receivable (Sales)
+                Total Receivable
               </div>
               <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
                 {formatINR(summaries.both.totalReceivableInvoiced)}
               </div>
               <div className="text-xs text-[#166534] font-mono font-semibold mt-1">
-                Received: {formatINR(summaries.both.totalReceived)}
+                Rcvd: {formatINR(summaries.both.totalReceived)}
               </div>
             </div>
 
             <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
               <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                Total Payable (Vendor)
+                Total Payable
               </div>
               <div className="text-2xl font-bold font-mono text-slate-900 mt-1 tabular-nums">
                 {formatINR(summaries.both.totalPayableBilled)}
@@ -676,9 +780,6 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 }`}
               >
                 {formatSignedINR(summaries.both.netCashflow)}
-              </div>
-              <div className="text-xs text-slate-600 mt-1">
-                Total Received − Total Paid
               </div>
             </div>
           </>
@@ -841,25 +942,26 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
       <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
         {filteredRows.length > 0 ? (
           <div className="overflow-x-auto w-full">
-            <table className="w-full min-w-[900px] text-xs text-left">
+            <table className="w-full min-w-[820px] text-xs text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-semibold text-[11px] leading-tight">
-                  <th className="py-2.5 pl-3 pr-2 whitespace-nowrap">Invoice / Voucher</th>
-                  {activeTab === 'both' && <th className="py-2.5 px-2 whitespace-nowrap">Type</th>}
-                  <th className="py-2.5 px-2 whitespace-nowrap">Date</th>
-                  <th className="py-2.5 px-2 whitespace-nowrap">Party (Vendor / Customer)</th>
-                  <th className="py-2.5 px-2 whitespace-nowrap">Source Ref (PO / SO / RCV)</th>
-                  <th className="py-2.5 px-2 text-right whitespace-nowrap">GST</th>
-                  <th className="py-2.5 px-2 text-right whitespace-nowrap">Total Amount</th>
-                  <th className="py-2.5 px-2 text-right whitespace-nowrap">Paid / Received</th>
-                  <th className="py-2.5 px-2 text-right whitespace-nowrap">Balance Due</th>
-                  <th className="py-2.5 px-2 whitespace-nowrap">Status</th>
-                  <th className="py-2.5 pl-2 pr-3 text-center whitespace-nowrap">Action</th>
+                  <th className="py-2.5 pl-3 pr-2 whitespace-nowrap">Voucher</th>
+                  {activeTab === 'both' && <th className="py-2.5 px-1.5 whitespace-nowrap">Type</th>}
+                  <th className="py-2.5 px-1.5 whitespace-nowrap">Date</th>
+                  <th className="py-2.5 px-1.5 whitespace-nowrap">Party</th>
+                  <th className="py-2.5 px-1.5 whitespace-nowrap">Linked Ref</th>
+                  <th className="py-2.5 px-1.5 text-right whitespace-nowrap">GST</th>
+                  <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Total</th>
+                  <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Settled</th>
+                  <th className="py-2.5 px-1.5 text-right whitespace-nowrap">Pending</th>
+                  <th className="py-2.5 px-1.5 whitespace-nowrap">Status</th>
+                  <th className="py-2.5 pl-1.5 pr-3 text-right whitespace-nowrap">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRows.map((row) => {
                   const isVendor = row.entryType === 'Vendor';
+                  const isDebitNote = row.entryType === 'Debit Note';
                   const isPaid = row.status === 'Paid';
                   return (
                     <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
@@ -875,13 +977,15 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                         <div className="text-[10px] text-slate-400 mt-0.5">{row.subLabel}</div>
                       </td>
 
-                      {/* Type (Both Mix Data tab only) */}
+                      {/* Type (Unified tab only) */}
                       {activeTab === 'both' && (
-                        <td className="py-2.5 px-2 whitespace-nowrap">
+                        <td className="py-2.5 px-1.5 whitespace-nowrap">
                           <span
-                            className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
                               isVendor
                                 ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                : isDebitNote
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
                                 : 'bg-emerald-50 text-[#0D5C46] border-emerald-200'
                             }`}
                           >
@@ -891,12 +995,12 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                       )}
 
                       {/* Date */}
-                      <td className="py-2.5 px-2 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                      <td className="py-2.5 px-1.5 font-mono text-[11px] text-slate-600 whitespace-nowrap">
                         {row.date}
                       </td>
 
                       {/* Party (Clickable to filter) */}
-                      <td className="py-2.5 px-2 max-w-[165px]">
+                      <td className="py-2.5 px-1.5 max-w-[140px]">
                         <button
                           type="button"
                           onClick={() =>
@@ -911,14 +1015,40 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                         </button>
                       </td>
 
-                      {/* Source Ref */}
-                      <td className="py-2.5 px-2 font-mono text-[11px] text-slate-600">
-                        {row.sourceRef}
+                      {/* Linked Reference Tags */}
+                      <td className="py-2.5 px-1.5">
+                        {row.referenceTags && row.referenceTags.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1">
+                            {row.referenceTags.map((tag, idx) => (
+                              <span
+                                key={`${tag.label}-${tag.value}-${idx}`}
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono font-semibold whitespace-nowrap ${
+                                  tag.label === 'PO'
+                                    ? 'bg-amber-50/80 text-amber-800 border-amber-200'
+                                    : tag.label === 'GRN'
+                                    ? 'bg-sky-50/80 text-sky-800 border-sky-200'
+                                    : tag.label === 'SO' || tag.label === 'INV'
+                                    ? 'bg-emerald-50/80 text-[#0D5C46] border-emerald-200'
+                                    : tag.label === 'DN'
+                                    ? 'bg-rose-50/80 text-rose-700 border-rose-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
+                                }`}
+                              >
+                                <span className="opacity-70">{tag.label}:</span>
+                                <span>{tag.value}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="font-mono text-[11px] text-slate-600">
+                            {row.sourceRef}
+                          </span>
+                        )}
                       </td>
 
                       {/* GST */}
-                      <td className="py-2.5 px-2 text-right whitespace-nowrap">
-                        <div className="font-mono text-[11px] text-slate-700">
+                      <td className="py-2.5 px-1.5 text-right whitespace-nowrap">
+                        <div className="font-mono text-[11px] text-slate-700 tabular-nums">
                           {formatINR(row.gstAmount)}
                         </div>
                         <div className="text-[10px] font-mono text-slate-400">
@@ -927,18 +1057,18 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                       </td>
 
                       {/* Total Amount */}
-                      <td className="py-2.5 px-2 text-right font-mono text-[11px] font-bold text-slate-900 whitespace-nowrap">
+                      <td className="py-2.5 px-1.5 text-right font-mono text-[11px] font-bold text-slate-900 whitespace-nowrap tabular-nums">
                         {formatINR(row.totalAmount)}
                       </td>
 
-                      {/* Paid / Received */}
-                      <td className="py-2.5 px-2 text-right font-mono text-[11px] font-semibold text-[#166534] whitespace-nowrap">
+                      {/* Paid / Received / Settled */}
+                      <td className="py-2.5 px-1.5 text-right font-mono text-[11px] font-semibold text-[#166534] whitespace-nowrap tabular-nums">
                         {formatINR(row.paidAmount)}
                       </td>
 
                       {/* Balance Due */}
                       <td
-                        className={`py-2.5 px-2 text-right font-mono text-[11px] font-bold whitespace-nowrap ${
+                        className={`py-2.5 px-1.5 text-right font-mono text-[11px] font-bold whitespace-nowrap tabular-nums ${
                           row.balanceDue > 0 ? 'text-amber-700' : 'text-slate-400'
                         }`}
                       >
@@ -946,9 +1076,9 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                       </td>
 
                       {/* Status */}
-                      <td className="py-2.5 px-2 whitespace-nowrap">
+                      <td className="py-2.5 px-1.5 whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
                             row.status === 'Paid'
                               ? 'bg-emerald-50 text-[#166534] border-emerald-200'
                               : row.status === 'Partial Paid'
@@ -961,7 +1091,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                       </td>
 
                       {/* Action */}
-                      <td className="py-2.5 pl-2 pr-3 text-center whitespace-nowrap">
+                      <td className="py-2.5 pl-1.5 pr-3 text-right whitespace-nowrap">
                         {isPaid ? (
                           <button
                             type="button"
@@ -969,19 +1099,25 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                             aria-label={`View Details for ${row.docNumber}`}
                             className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
                           >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>View Details</span>
+                            <Eye className="w-3 h-3" />
+                            <span>Details</span>
                           </button>
                         ) : (
                           <button
                             type="button"
                             onClick={() => openRecordModal(row.entryType, row)}
                             aria-label={`${
-                              isVendor ? 'Record Payment' : 'Record Receipt'
+                              isVendor
+                                ? 'Record Payment'
+                                : isDebitNote
+                                ? 'Record Settlement'
+                                : 'Record Receipt'
                             } for ${row.docNumber}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#0D5C46] hover:bg-[#094635] text-white cursor-pointer shadow-2xs transition-colors"
                           >
-                            <span>{isVendor ? 'Record Payment' : 'Record Receipt'}</span>
+                            <span>
+                              {isVendor ? 'Pay' : isDebitNote ? 'Settle' : 'Receive'}
+                            </span>
                           </button>
                         )}
                       </td>
@@ -1017,6 +1153,8 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 ? summaries.vendor.totalDocs
                 : activeTab === 'sales'
                 ? summaries.sales.totalDocs
+                : activeTab === 'debit-notes'
+                ? summaries.debitNotes.totalDocs
                 : summaries.both.totalEntries}
             </span>{' '}
             ledger entries

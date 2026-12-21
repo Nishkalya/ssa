@@ -215,8 +215,16 @@ export const PrivateInvoiceModal: React.FC<PrivateInvoiceModalProps> = ({
                   <div>{invoice.notes}</div>
                 </div>
               )}
-              <div className="pt-6 text-[11px] text-slate-500">
-                Non-GST Private Record · Independent Private Cash &amp; Inventory Module
+              <div className="pt-4 space-y-1 text-[11px] text-slate-600">
+                <div>
+                  Created by:{' '}
+                  <strong className="text-slate-900">
+                    {(invoice as { createdBy?: string }).createdBy || 'Admin'}
+                  </strong>
+                </div>
+                <div className="text-slate-400">
+                  Non-GST Private Record · Independent Private Cash &amp; Inventory Module
+                </div>
               </div>
             </div>
 

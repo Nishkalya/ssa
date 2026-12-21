@@ -35,6 +35,7 @@ import {
   canAccessModule,
   getDefaultLandingScreen,
   getPermittedModules,
+  getUserModulePermissions,
   hashPassword,
 } from './utils/userManagement';
 import { LoginPage } from './components/LoginPage';
@@ -94,6 +95,8 @@ const loadMarketingSalesView = () => import('./components/MarketingSalesView');
 const loadMarketingAdminView = () => import('./components/MarketingSalesAdminView');
 const loadReportView = () => import('./components/ReportView');
 const loadInventoryView = () => import('./components/InventoryView');
+const loadDebitCreditLedgerView = () => import('./components/DebitCreditLedgerView');
+const loadBillingTallyView = () => import('./components/BillingTallyView');
 
 const ItemsManagementView = lazy(() =>
   loadItemsView().then((m) => ({ default: m.ItemsManagementView }))
@@ -146,6 +149,12 @@ const ExecutiveDashboardView = lazy(() =>
 const InventoryView = lazy(() =>
   loadInventoryView().then((m) => ({ default: m.InventoryView }))
 );
+const DebitCreditLedgerView = lazy(() =>
+  loadDebitCreditLedgerView().then((m) => ({ default: m.DebitCreditLedgerView }))
+);
+const BillingTallyView = lazy(() =>
+  loadBillingTallyView().then((m) => ({ default: m.BillingTallyView }))
+);
 
 const PermissionsModal = lazy(() =>
   import('./components/PermissionsModal').then((m) => ({ default: m.PermissionsModal }))
@@ -173,6 +182,8 @@ const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   'marketing-sales': loadMarketingSalesView,
   'marketing-sales-admin': loadMarketingAdminView,
   report: loadReportView,
+  'debit-credit-notes': loadDebitCreditLedgerView,
+  'billing-tally': loadBillingTallyView,
 };
 
 const ModuleLoadingSkeleton: React.FC = () => (
@@ -210,6 +221,39 @@ import {
 } from './utils/marketingSales';
 import { PurchaseOrder } from './types/purchaseOrders';
 import { INITIAL_PURCHASE_ORDERS } from './utils/purchaseOrders';
+import {
+  executeGrnCascadeDelete,
+  executePurchaseOrderCascadeDelete,
+  previewGrnCascadeImpact,
+  previewPurchaseOrderCascadeImpact,
+} from './utils/poCascadeEngine';
+import {
+  createDeletionAuditLog,
+  DeletionAuditLogRecord,
+} from './types/deletionAudit';
+import {
+  createLifecycleAuditRecord,
+  PermanentLifecycleAuditRecord,
+  TransactionLifecycleAction,
+} from './types/permanentLifecycleAudit';
+import {
+  DELETION_AUDIT_STORAGE_KEY,
+  mergeImmutableAuditLogs,
+  PERMANENT_AUDIT_STORAGE_KEY,
+} from './utils/auditTrail';
+import { DebitCreditNoteRecord } from './types/debitCredit';
+import {
+  BillingReconciliationRow,
+  CloudErpConnectionConfig,
+  CloudErpVoucherRecord,
+  TallyPunchRecord,
+} from './types/billingTally';
+import {
+  CLOUD_ERP_CONFIG_STORAGE_KEY,
+  CLOUD_ERP_RECORDS_STORAGE_KEY,
+  DEFAULT_CLOUD_ERP_CONFIG,
+  TALLY_PUNCH_STORAGE_KEY,
+} from './utils/billingTally';
 import { SaleOrder } from './types/saleOrders';
 import {
   INITIAL_SALE_ORDERS,
@@ -422,33 +466,13 @@ export default function App() {
   const [manualStockMovements, setManualStockMovements, hydrateManualStockMovements] =
     useSupabaseCollection<ManualStockMovement>('ssa_stock_movements', []);
 
-  // Vendor Bills mirror (synced with PurchaseReceivingView for live Payment AP ledger)
-  const [vendorBills, setVendorBills] = useState<VendorBillRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_vendor_bills');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  // Vendor Bills state (synced across PurchaseReceivingView, Payment AP ledger, and PO cascade engine)
+  const [vendorBills, setVendorBills, hydrateVendorBills] =
+    useSupabaseCollection<VendorBillRecord>('ssa_vendor_bills', []);
 
-  // GRN Records read-only mirror (for live Procurement & GRN and Inventory Valuation reports)
-  const [grnRecords, setGrnRecords] = useState<GRNRecord[]>(() => {
-    try {
-      const saved = localStorage.getItem('ssa_grn_records');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return [];
-  });
+  // GRN Records state (synced across PurchaseReceivingView, Inventory Ledger, Reports, and PO cascade engine)
+  const [grnRecords, setGrnRecords, hydrateGrnRecords] =
+    useSupabaseCollection<GRNRecord>('ssa_grn_records', []);
 
   // Payment Transactions state (AP + AR settlements)
   const [paymentTransactions, setPaymentTransactions, hydratePaymentTransactions] =
@@ -456,6 +480,59 @@ export default function App() {
       'ssa_payment_transactions',
       INITIAL_PAYMENT_TRANSACTIONS
     );
+
+  // Debit & Credit Notes state
+  const [debitCreditNotes, setDebitCreditNotes, hydrateDebitCreditNotes] =
+    useSupabaseCollection<DebitCreditNoteRecord>('ssa_debit_credit_notes', []);
+
+  // Billing & Punch to Tally state (Tally sync log + Cloud ERP imported records + connector config)
+  const [tallyPunchRecords, setTallyPunchRecords, hydrateTallyPunchRecords] =
+    useSupabaseCollection<TallyPunchRecord>(TALLY_PUNCH_STORAGE_KEY, []);
+
+  const [cloudErpRecords, setCloudErpRecords, hydrateCloudErpRecords] =
+    useSupabaseCollection<CloudErpVoucherRecord>(CLOUD_ERP_RECORDS_STORAGE_KEY, []);
+
+  const [cloudErpConfig, setCloudErpConfig] = useState<CloudErpConnectionConfig>(() => {
+    try {
+      const saved = localStorage.getItem(CLOUD_ERP_CONFIG_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') {
+          return { ...DEFAULT_CLOUD_ERP_CONFIG, ...parsed };
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return DEFAULT_CLOUD_ERP_CONFIG;
+  });
+
+  // Permanent, Append-Only Immutable Audit Trail state (NEVER overwritten or erased)
+  const [permanentAuditLogs, setPermanentAuditLogs] = useState<PermanentLifecycleAuditRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(PERMANENT_AUDIT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
+
+  const [deletionAuditLogs, setDeletionAuditLogs] = useState<DeletionAuditLogRecord[]>(() => {
+    try {
+      const saved = localStorage.getItem(DELETION_AUDIT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // fallback
+    }
+    return [];
+  });
 
   const [mastersLoadError, setMastersLoadError] = useState<string | null>(null);
   const [supabaseError, setSupabaseError] = useState<string | null>(null);
@@ -506,6 +583,17 @@ export default function App() {
       return null;
     }
   });
+
+  // Active authenticated user (null when logged out -> renders LoginPage)
+  const sessionUser = useMemo<ERPUser | null>(() => {
+    if (!activeSessionUserId) return null;
+    const found = users.find((u) => u.id === activeSessionUserId);
+    if (!found || found.status !== 'Active') return null;
+    return found;
+  }, [activeSessionUserId, users]);
+
+  const currentUser: ERPUser = sessionUser || INITIAL_USERS[0];
+
   const [isHydratingUsers, setIsHydratingUsers] = useState<boolean>(true);
   const [hasCompletedInitialUserHydration, setHasCompletedInitialUserHydration] = useState<boolean>(false);
   const [authNotice, setAuthNotice] = useState<{
@@ -563,6 +651,11 @@ export default function App() {
             remoteMarketingInvoices,
             remoteMarketingPayments,
             remoteStockMovements,
+            remoteDebitCreditNotes,
+            remoteTallyPunchRecords,
+            remoteCloudErpRecords,
+            remoteLifecycleAudit,
+            remoteDeletionAudit,
           ] = await Promise.all([
             fetchErpStoreFromSupabase<PurchaseOrder[]>('ssa_purchase_orders'),
             fetchErpStoreFromSupabase<SaleOrder[]>('ssa_sale_orders'),
@@ -578,16 +671,17 @@ export default function App() {
             fetchErpStoreFromSupabase<MarketingInvoice[]>('ssa_marketing_invoices'),
             fetchErpStoreFromSupabase<MarketingPaymentRecord[]>('ssa_marketing_payments'),
             fetchErpStoreFromSupabase<ManualStockMovement[]>('ssa_stock_movements'),
+            fetchErpStoreFromSupabase<DebitCreditNoteRecord[]>('ssa_debit_credit_notes'),
+            fetchErpStoreFromSupabase<TallyPunchRecord[]>(TALLY_PUNCH_STORAGE_KEY),
+            fetchErpStoreFromSupabase<CloudErpVoucherRecord[]>(CLOUD_ERP_RECORDS_STORAGE_KEY),
+            fetchErpStoreFromSupabase<PermanentLifecycleAuditRecord[]>(PERMANENT_AUDIT_STORAGE_KEY),
+            fetchErpStoreFromSupabase<DeletionAuditLogRecord[]>(DELETION_AUDIT_STORAGE_KEY),
           ]);
 
           hydratePurchaseOrders(remotePOs);
           hydrateSaleOrders(remoteSOs);
-          if (Array.isArray(remoteGrns) && remoteGrns.length > 0) {
-            setGrnRecords(remoteGrns);
-          }
-          if (Array.isArray(remoteBills) && remoteBills.length > 0) {
-            setVendorBills(remoteBills);
-          }
+          hydrateGrnRecords(remoteGrns);
+          hydrateVendorBills(remoteBills);
           hydratePaymentTransactions(remotePayments);
           hydrateTasks(remoteTasks);
           hydrateTaskComments(remoteTaskComments);
@@ -598,6 +692,33 @@ export default function App() {
           hydrateMarketingInvoices(remoteMarketingInvoices);
           hydrateMarketingPayments(remoteMarketingPayments);
           hydrateManualStockMovements(remoteStockMovements);
+          hydrateDebitCreditNotes(remoteDebitCreditNotes);
+          hydrateTallyPunchRecords(remoteTallyPunchRecords);
+          hydrateCloudErpRecords(remoteCloudErpRecords);
+
+          // Strictly append-only merge for permanent audit logs (never overwrite with empty/partial remote)
+          if (Array.isArray(remoteLifecycleAudit) && remoteLifecycleAudit.length > 0) {
+            setPermanentAuditLogs((prev) => {
+              const merged = mergeImmutableAuditLogs(prev, remoteLifecycleAudit);
+              try {
+                localStorage.setItem(PERMANENT_AUDIT_STORAGE_KEY, JSON.stringify(merged));
+              } catch {
+                // ignore quota errors
+              }
+              return merged;
+            });
+          }
+          if (Array.isArray(remoteDeletionAudit) && remoteDeletionAudit.length > 0) {
+            setDeletionAuditLogs((prev) => {
+              const merged = mergeImmutableAuditLogs(prev, remoteDeletionAudit);
+              try {
+                localStorage.setItem(DELETION_AUDIT_STORAGE_KEY, JSON.stringify(merged));
+              } catch {
+                // ignore quota errors
+              }
+              return merged;
+            });
+          }
         };
 
         if (immediateAll) {
@@ -628,6 +749,8 @@ export default function App() {
       hydrateBaseUnits,
       hydrateConverters,
       hydratePurchaseOrders,
+      hydrateGrnRecords,
+      hydrateVendorBills,
       hydrateUsers,
       hydrateSaleOrders,
       hydratePaymentTransactions,
@@ -640,6 +763,9 @@ export default function App() {
       hydrateMarketingInvoices,
       hydrateMarketingPayments,
       hydrateManualStockMovements,
+      hydrateDebitCreditNotes,
+      hydrateTallyPunchRecords,
+      hydrateCloudErpRecords,
     ]
   );
 
@@ -683,18 +809,312 @@ export default function App() {
     }
   }, [warehouseStock]);
 
+  const appendImmutableAuditRecords = useCallback(
+    (
+      deletionLog: DeletionAuditLogRecord | null,
+      lifecycleLogs: PermanentLifecycleAuditRecord[]
+    ) => {
+      try {
+        if (deletionLog) {
+          setDeletionAuditLogs((prev) => {
+            const existingRaw = localStorage.getItem(DELETION_AUDIT_STORAGE_KEY);
+            let stored: DeletionAuditLogRecord[] = [];
+            try {
+              const parsed = existingRaw ? JSON.parse(existingRaw) : [];
+              if (Array.isArray(parsed)) stored = parsed;
+            } catch {
+              stored = [];
+            }
+            const next = mergeImmutableAuditLogs(
+              mergeImmutableAuditLogs(prev, stored),
+              [deletionLog]
+            );
+            localStorage.setItem(DELETION_AUDIT_STORAGE_KEY, JSON.stringify(next));
+            void syncErpStoreToSupabase(DELETION_AUDIT_STORAGE_KEY, next);
+            return next;
+          });
+        }
+        if (lifecycleLogs.length > 0) {
+          setPermanentAuditLogs((prev) => {
+            const existingRaw = localStorage.getItem(PERMANENT_AUDIT_STORAGE_KEY);
+            let stored: PermanentLifecycleAuditRecord[] = [];
+            try {
+              const parsed = existingRaw ? JSON.parse(existingRaw) : [];
+              if (Array.isArray(parsed)) stored = parsed;
+            } catch {
+              stored = [];
+            }
+            const next = mergeImmutableAuditLogs(
+              mergeImmutableAuditLogs(prev, stored),
+              lifecycleLogs
+            );
+            localStorage.setItem(PERMANENT_AUDIT_STORAGE_KEY, JSON.stringify(next));
+            void syncErpStoreToSupabase(PERMANENT_AUDIT_STORAGE_KEY, next);
+            return next;
+          });
+        }
+      } catch {
+        // Never allow storage quota errors to block cascade consistency
+      }
+    },
+    []
+  );
+
+  const logAuditEvent = useCallback(
+    (params: {
+      action: TransactionLifecycleAction;
+      moduleKey: string;
+      moduleName: string;
+      recordId: string;
+      recordReference: string;
+      summary: string;
+      snapshot?: unknown;
+    }) => {
+      const record = createLifecycleAuditRecord({
+        action: params.action,
+        moduleKey: params.moduleKey,
+        moduleName: params.moduleName,
+        recordId: params.recordId,
+        recordReference: params.recordReference,
+        currentUser: {
+          id: currentUser.id,
+          name: currentUser.name,
+          role: currentUser.role,
+        },
+        summary: params.summary,
+        snapshot: params.snapshot,
+      });
+      appendImmutableAuditRecords(null, [record]);
+    },
+    [appendImmutableAuditRecords, currentUser.id, currentUser.name, currentUser.role]
+  );
+
   const handleCreatePO = (newPO: PurchaseOrder) => {
-    setPurchaseOrders((prev) => [newPO, ...prev]);
+    const attributedPO: PurchaseOrder = {
+      ...newPO,
+      createdBy: newPO.createdBy || currentUser.name,
+      createdByRole: newPO.createdByRole || currentUser.role,
+    };
+    setPurchaseOrders((prev) => [attributedPO, ...prev]);
+    logAuditEvent({
+      action: 'CREATED',
+      moduleKey: 'purchase-orders',
+      moduleName: 'Purchase Orders (PO)',
+      recordId: attributedPO.id,
+      recordReference: attributedPO.poNumber,
+      summary: `Created PO ${attributedPO.poNumber} for ${attributedPO.vendorName} (₹${attributedPO.grandTotal.toFixed(2)}, ${attributedPO.items.length} item(s)).`,
+      snapshot: attributedPO,
+    });
     addToast(
       'success',
-      `Purchase Order ${newPO.poNumber} created successfully for ${newPO.vendorName}.`
+      `Purchase Order ${attributedPO.poNumber} created successfully for ${attributedPO.vendorName}.`
+    );
+  };
+
+  const handlePreviewDeletePO = useCallback(
+    (poId: string) =>
+      previewPurchaseOrderCascadeImpact(
+        {
+          purchaseOrders,
+          grnRecords,
+          vendorBills,
+          paymentTransactions,
+          manualStockMovements,
+          saleOrders,
+        },
+        poId
+      ),
+    [
+      purchaseOrders,
+      grnRecords,
+      vendorBills,
+      paymentTransactions,
+      manualStockMovements,
+      saleOrders,
+    ]
+  );
+
+  const handleDeletePO = (poId: string) => {
+    const canDelete =
+      currentUser.role === 'Admin' &&
+      getUserModulePermissions(currentUser, 'purchase-orders').canDelete;
+
+    if (!canDelete) {
+      addToast('warning', 'Only Administrators can delete Purchase Orders.');
+      return;
+    }
+
+    const result = executePurchaseOrderCascadeDelete(
+      {
+        purchaseOrders,
+        grnRecords,
+        vendorBills,
+        paymentTransactions,
+        manualStockMovements,
+        saleOrders,
+      },
+      poId,
+      {
+        id: currentUser.id,
+        name: currentUser.name,
+        role: currentUser.role,
+      }
+    );
+
+    if (!result.found || !result.deletedPo || !result.summary) return;
+
+    // Simultaneously commit all cascading updates & deletions across every ERP module
+    setPurchaseOrders(result.nextState.purchaseOrders);
+    setGrnRecords(result.nextState.grnRecords);
+    setVendorBills(result.nextState.vendorBills);
+    setPaymentTransactions(result.nextState.paymentTransactions);
+    setManualStockMovements(result.nextState.manualStockMovements);
+    setSaleOrders(result.nextState.saleOrders);
+
+    // Permanently append immutable deletion & cascading reversal audit records
+    appendImmutableAuditRecords(result.deletionAuditLog, result.lifecycleAuditLogs);
+
+    const s = result.summary;
+    const cascadeBits: string[] = [];
+    if (s.removedGrnIds.length > 0 || s.recalculatedGrnIds.length > 0) {
+      cascadeBits.push(
+        `${s.removedGrnIds.length} GRN(s) removed${
+          s.recalculatedGrnIds.length > 0 ? `, ${s.recalculatedGrnIds.length} updated` : ''
+        }`
+      );
+    }
+    if (s.totalReversedUnits > 0) {
+      cascadeBits.push(`${s.totalReversedUnits} stock unit(s) reversed`);
+    }
+    if (s.removedVendorBillIds.length > 0 || s.recalculatedVendorBillIds.length > 0) {
+      cascadeBits.push(
+        `${s.removedVendorBillIds.length} bill(s) removed${
+          s.recalculatedVendorBillIds.length > 0
+            ? `, ${s.recalculatedVendorBillIds.length} updated`
+            : ''
+        }`
+      );
+    }
+    if (s.removedPaymentIds.length > 0) {
+      cascadeBits.push(`${s.removedPaymentIds.length} payment(s) reversed`);
+    }
+    if (s.removedSaleOrderIds.length > 0) {
+      cascadeBits.push(`${s.removedSaleOrderIds.length} linked SO(s) removed`);
+    }
+
+    addToast(
+      'success',
+      cascadeBits.length > 0
+        ? `Deleted PO ${s.poNumber} and cascaded reversals: ${cascadeBits.join(' · ')}.`
+        : `Deleted PO ${s.poNumber} and recorded immutable audit log.`
+    );
+  };
+
+  // GRN Cascade Delete (Admin-only, preserves existing GRN -> PO auto-sync logic completely untouched)
+  const handlePreviewDeleteGRN = useCallback(
+    (grnId: string) =>
+      previewGrnCascadeImpact(
+        {
+          purchaseOrders,
+          grnRecords,
+          vendorBills,
+          paymentTransactions,
+          manualStockMovements,
+          saleOrders,
+        },
+        grnId
+      ),
+    [
+      purchaseOrders,
+      grnRecords,
+      vendorBills,
+      paymentTransactions,
+      manualStockMovements,
+      saleOrders,
+    ]
+  );
+
+  const handleDeleteGRN = (grnId: string) => {
+    const canDelete =
+      currentUser.role === 'Admin' &&
+      getUserModulePermissions(currentUser, 'purchase-receiving').canDelete;
+
+    if (!canDelete) {
+      addToast('warning', 'Only Administrators can delete Goods Receipts (GRN).');
+      return;
+    }
+
+    const result = executeGrnCascadeDelete(
+      {
+        purchaseOrders,
+        grnRecords,
+        vendorBills,
+        paymentTransactions,
+        manualStockMovements,
+        saleOrders,
+      },
+      grnId,
+      {
+        id: currentUser.id,
+        name: currentUser.name,
+        role: currentUser.role,
+      }
+    );
+
+    if (!result.found || !result.deletedGrn || !result.summary) return;
+
+    setPurchaseOrders(result.nextState.purchaseOrders);
+    setGrnRecords(result.nextState.grnRecords);
+    setVendorBills(result.nextState.vendorBills);
+    setPaymentTransactions(result.nextState.paymentTransactions);
+    setManualStockMovements(result.nextState.manualStockMovements);
+    setSaleOrders(result.nextState.saleOrders);
+
+    appendImmutableAuditRecords(result.deletionAuditLog, result.lifecycleAuditLogs);
+
+    const s = result.summary;
+    const bits: string[] = [];
+    if (s.totalReversedUnits > 0) bits.push(`${s.totalReversedUnits} stock unit(s) reversed`);
+    if (s.removedVendorBillNumbers.length > 0) {
+      bits.push(`${s.removedVendorBillNumbers.length} bill(s) removed (${s.removedVendorBillNumbers.join(', ')})`);
+    }
+    if (s.removedPaymentIds.length > 0) {
+      bits.push(`${s.removedPaymentIds.length} payment(s) reversed`);
+    }
+    if (s.reopenedPoNumbers.length > 0) {
+      bits.push(`reopened ${s.reopenedPoNumbers.join(', ')}`);
+    }
+    if (s.removedSaleOrderNumbers.length > 0) {
+      bits.push(`removed ${s.removedSaleOrderNumbers.join(', ')}`);
+    }
+
+    addToast(
+      'success',
+      bits.length > 0
+        ? `Deleted GRN ${s.rcvNumber} and cascaded cleanup: ${bits.join(' · ')}.`
+        : `Deleted GRN ${s.rcvNumber} and logged permanent audit record.`
     );
   };
 
   // Sale Order handlers (Inventory Ledger & Warehouse Stock update automatically from saleOrders)
   const handleCreateDirectSO = (input: CreateDirectSOInput) => {
-    const { orders: nextOrders, created } = createDirectSaleOrder(saleOrders, input);
+    const { orders: nextOrdersRaw, created: createdRaw } = createDirectSaleOrder(saleOrders, input);
+    const created: SaleOrder = {
+      ...createdRaw,
+      createdBy: currentUser.name,
+      createdByRole: currentUser.role,
+    };
+    const nextOrders = nextOrdersRaw.map((o) => (o.id === created.id ? created : o));
     setSaleOrders(nextOrders);
+    logAuditEvent({
+      action: 'CREATED',
+      moduleKey: 'sale-orders',
+      moduleName: 'Sale Orders (SO)',
+      recordId: created.id,
+      recordReference: created.soNumber,
+      summary: `Created Direct Sale Order ${created.soNumber} for ${created.customerName} (₹${created.grandTotal.toFixed(2)}).`,
+      snapshot: created,
+    });
     addToast(
       'success',
       `Direct Sale Order ${created.soNumber} created for ${created.customerName} (Inventory Ledger updated).`
@@ -717,37 +1137,137 @@ export default function App() {
       >
     >
   ) => {
-    const { orders: nextOrders, previous, updated } = updateSaleOrder(
+    const { orders: nextOrdersRaw, previous, updated: updatedRaw } = updateSaleOrder(
       saleOrders,
       orderId,
       updates
     );
+    const nowIso = new Date().toISOString();
+    const updated = updatedRaw
+      ? {
+          ...updatedRaw,
+          updatedBy: currentUser.name,
+          updatedAt: nowIso,
+        }
+      : null;
+    const nextOrders = updated
+      ? nextOrdersRaw.map((o) => (o.id === updated.id ? updated : o))
+      : nextOrdersRaw;
     setSaleOrders(nextOrders);
     if (previous && updated) {
+      logAuditEvent({
+        action: 'UPDATED',
+        moduleKey: 'sale-orders',
+        moduleName: 'Sale Orders (SO)',
+        recordId: updated.id,
+        recordReference: updated.soNumber,
+        summary: `Updated Sale Order ${updated.soNumber} (${updated.customerName}, status: ${updated.status}, total ₹${updated.grandTotal.toFixed(2)}).`,
+        snapshot: updated,
+      });
       addToast('success', `Sale Order ${updated.soNumber} updated and Inventory Ledger synced.`);
     }
   };
 
   const handleDeleteSO = (orderId: string) => {
+    const canDelete =
+      currentUser.role === 'Admin' &&
+      getUserModulePermissions(currentUser, 'sale-orders').canDelete;
+    if (!canDelete) {
+      addToast('warning', 'Only Administrators can delete Sale Orders.');
+      return;
+    }
+
     const { orders: nextOrders, deleted } = deleteSaleOrder(saleOrders, orderId);
+    if (!deleted) return;
+
+    // Also reverse any AR payment transactions linked to this Sale Order
+    const linkedPayments = paymentTransactions.filter(
+      (tx) => tx.entryType === 'Sale Order' && tx.docId === deleted.id
+    );
+    const nextPayments =
+      linkedPayments.length > 0
+        ? paymentTransactions.filter(
+            (tx) => !(tx.entryType === 'Sale Order' && tx.docId === deleted.id)
+          )
+        : paymentTransactions;
+
     setSaleOrders(nextOrders);
-    if (deleted) {
-      addToast(
-        'success',
-        deleted.affectsWarehouseStock
-          ? `Deleted Sale Order ${deleted.soNumber} and restored reserved Warehouse stock.`
-          : `Deleted Party-to-Party Sale Order ${deleted.soNumber}.`
+    if (linkedPayments.length > 0) {
+      setPaymentTransactions(nextPayments);
+    }
+
+    const delLog = createDeletionAuditLog({
+      currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+      moduleKey: 'sale-orders',
+      moduleName: 'Sale Orders (SO)',
+      recordId: deleted.id,
+      recordTitle: deleted.soNumber,
+      details: `Deleted ${deleted.orderType} Sale Order ${deleted.soNumber} (${deleted.customerName}, ₹${deleted.grandTotal.toFixed(2)})${
+        linkedPayments.length > 0 ? ` and reversed ${linkedPayments.length} customer receipt(s)` : ''
+      }.`,
+    });
+    const lifecycleLogs: PermanentLifecycleAuditRecord[] = [
+      createLifecycleAuditRecord({
+        action: 'DELETED',
+        moduleKey: 'sale-orders',
+        moduleName: 'Sale Orders (SO)',
+        recordId: deleted.id,
+        recordReference: deleted.soNumber,
+        currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+        summary: `Deleted ${deleted.orderType} Sale Order ${deleted.soNumber} for ${deleted.customerName} (₹${deleted.grandTotal.toFixed(2)}).`,
+        snapshot: deleted,
+      }),
+    ];
+    if (linkedPayments.length > 0) {
+      lifecycleLogs.push(
+        createLifecycleAuditRecord({
+          action: 'CASCADING_REVERSAL',
+          moduleKey: 'payment',
+          moduleName: 'Payment & Receipts',
+          recordId: deleted.id,
+          recordReference: deleted.soNumber,
+          currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+          summary: `Reversed ${linkedPayments.length} receipt(s) totaling ₹${linkedPayments
+            .reduce((s, p) => s + p.amount, 0)
+            .toFixed(2)} following deletion of ${deleted.soNumber}.`,
+          snapshot: linkedPayments,
+        })
       );
     }
+    appendImmutableAuditRecords(delLog, lifecycleLogs);
+
+    addToast(
+      'success',
+      deleted.affectsWarehouseStock
+        ? `Deleted Sale Order ${deleted.soNumber} and restored reserved Warehouse stock.`
+        : `Deleted Party-to-Party Sale Order ${deleted.soNumber}.`
+    );
   };
 
   const handleAutoLinkSaleOrderFromGRN = (grn: GRNRecord): string | void => {
-    const { orders: nextOrders, linkedOrder, isNew } = upsertAutoLinkedSaleOrderFromGRN(
+    const { orders: nextOrdersRaw, linkedOrder: linkedRaw, isNew } = upsertAutoLinkedSaleOrderFromGRN(
       saleOrders,
       grn
     );
-    if (!linkedOrder) return;
+    if (!linkedRaw) return;
+    const linkedOrder: SaleOrder = {
+      ...linkedRaw,
+      createdBy: linkedRaw.createdBy || currentUser.name,
+      createdByRole: linkedRaw.createdByRole || currentUser.role,
+    };
+    const nextOrders = nextOrdersRaw.map((o) => (o.id === linkedOrder.id ? linkedOrder : o));
     setSaleOrders(nextOrders);
+    logAuditEvent({
+      action: isNew ? 'CREATED' : 'UPDATED',
+      moduleKey: 'sale-orders',
+      moduleName: 'Sale Orders (SO)',
+      recordId: linkedOrder.id,
+      recordReference: linkedOrder.soNumber,
+      summary: isNew
+        ? `Auto-linked Sale Order ${linkedOrder.soNumber} generated from Direct Shipment GRN ${grn.rcvNumber}.`
+        : `Auto-linked Sale Order ${linkedOrder.soNumber} synced with GRN ${grn.rcvNumber}.`,
+      snapshot: linkedOrder,
+    });
     addToast(
       'success',
       isNew
@@ -779,6 +1299,15 @@ export default function App() {
       currentUser.name
     );
     setManualStockMovements((prev) => [record, ...prev]);
+    logAuditEvent({
+      action: 'CREATED',
+      moduleKey: 'inventory',
+      moduleName: 'Inventory Stock Movements',
+      recordId: record.id,
+      recordReference: record.docNumber,
+      summary: `Posted ${record.movementType} (${record.direction === 'IN' ? '+' : '-'}${record.quantity} ${record.uom}) for ${record.itemCode} (${record.itemName}).`,
+      snapshot: record,
+    });
     addToast(
       'success',
       `Posted ${record.movementType} (${record.direction === 'IN' ? '+' : '-'}${record.quantity} ${record.uom}) for ${record.itemCode} (${record.docNumber}).`
@@ -787,9 +1316,35 @@ export default function App() {
   };
 
   const handleDeleteManualMovement = (movementId: string) => {
+    const canDelete =
+      currentUser.role === 'Admin' &&
+      getUserModulePermissions(currentUser, 'inventory').canDelete;
+    if (!canDelete) {
+      addToast('warning', 'Only Administrators can delete inventory stock movements.');
+      return;
+    }
     const target = manualStockMovements.find((m) => m.id === movementId);
     if (!target) return;
     setManualStockMovements((prev) => prev.filter((m) => m.id !== movementId));
+    const delLog = createDeletionAuditLog({
+      currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+      moduleKey: 'inventory',
+      moduleName: 'Inventory Stock Movements',
+      recordId: target.id,
+      recordTitle: target.docNumber,
+      details: `Deleted manual ${target.movementType} ${target.docNumber} (${target.direction} ${target.quantity} ${target.uom} of ${target.itemCode}).`,
+    });
+    const lifecycleLog = createLifecycleAuditRecord({
+      action: 'DELETED',
+      moduleKey: 'inventory',
+      moduleName: 'Inventory Stock Movements',
+      recordId: target.id,
+      recordReference: target.docNumber,
+      currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+      summary: `Deleted stock movement ${target.docNumber} (${target.itemCode}, ${target.direction} ${target.quantity} ${target.uom}) and recalculated Warehouse stock.`,
+      snapshot: target,
+    });
+    appendImmutableAuditRecords(delLog, [lifecycleLog]);
     addToast(
       'warning',
       `Removed movement ${target.docNumber} (${target.itemCode}) and recalculated Inventory Ledger.`
@@ -797,7 +1352,21 @@ export default function App() {
   };
 
   const handleVendorBillGenerated = (bill: VendorBillRecord) => {
-    setVendorBills((prev) => [bill, ...prev.filter((b) => b.id !== bill.id)]);
+    const attributedBill: VendorBillRecord = {
+      ...bill,
+      createdBy: bill.createdBy || currentUser.name,
+      createdByRole: bill.createdByRole || currentUser.role,
+    };
+    setVendorBills((prev) => [attributedBill, ...prev.filter((b) => b.id !== attributedBill.id)]);
+    logAuditEvent({
+      action: 'CREATED',
+      moduleKey: 'purchase-receiving',
+      moduleName: 'Vendor Billing',
+      recordId: attributedBill.id,
+      recordReference: attributedBill.billNumber,
+      summary: `Generated Vendor Bill ${attributedBill.billNumber} from ${attributedBill.rcvNumber} for ${attributedBill.vendorName} (₹${attributedBill.grandTotal.toFixed(2)}).`,
+      snapshot: attributedBill,
+    });
   };
 
   // Payment handlers
@@ -805,14 +1374,200 @@ export default function App() {
     input: RecordPaymentFormInput,
     targetRow: PaymentLedgerRow
   ) => {
-    const tx = createPaymentTransaction(input, targetRow);
+    const tx = createPaymentTransaction(input, targetRow, new Date().toISOString(), {
+      name: currentUser.name,
+      role: currentUser.role,
+    });
+    const txLabel =
+      targetRow.entryType === 'Vendor'
+        ? 'Vendor Payment'
+        : targetRow.entryType === 'Debit Note'
+        ? 'Debit Note Settlement'
+        : 'Sales Receipt';
     setPaymentTransactions((prev) => [tx, ...prev]);
+    logAuditEvent({
+      action: 'PAYMENT_RECEIPT',
+      moduleKey: 'payment',
+      moduleName: 'Payment & Receipts',
+      recordId: tx.id,
+      recordReference: tx.docNumber,
+      summary: `${txLabel} of ₹${tx.amount.toFixed(2)} via ${tx.paymentMode} for ${targetRow.docNumber} (${targetRow.partyName}).`,
+      snapshot: tx,
+    });
     addToast(
       'success',
-      `${
-        targetRow.entryType === 'Vendor' ? 'Vendor Payment' : 'Sales Receipt'
-      } of ₹${tx.amount.toFixed(2)} recorded for ${targetRow.docNumber} (${targetRow.partyName}).`
+      `${txLabel} of ₹${tx.amount.toFixed(2)} recorded for ${targetRow.docNumber} (${targetRow.partyName}).`
     );
+  };
+
+  // Billing & Punch to Tally handlers
+  const handleUpdateCloudConfig = (next: CloudErpConnectionConfig) => {
+    setCloudErpConfig(next);
+    try {
+      localStorage.setItem(CLOUD_ERP_CONFIG_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleVerifyTallyVoucher = (row: BillingReconciliationRow) => {
+    const nowIso = new Date().toISOString();
+    const recordId = `tp-${row.local.id}`;
+    setTallyPunchRecords((prev) => {
+      const existing = prev.find((p) => p.voucherId === row.local.id);
+      const updated: TallyPunchRecord = {
+        id: existing?.id || recordId,
+        voucherId: row.local.id,
+        voucherNo: row.local.voucherNo,
+        category: row.local.category,
+        status: 'Verified',
+        verifiedBy: currentUser.name,
+        verifiedByRole: currentUser.role,
+        verifiedAt: nowIso,
+        punchedBy: existing?.punchedBy,
+        punchedByRole: existing?.punchedByRole,
+        punchedAt: existing?.punchedAt,
+        tallyRef: existing?.tallyRef,
+      };
+      return [updated, ...prev.filter((p) => p.voucherId !== row.local.id)];
+    });
+    logAuditEvent({
+      action: 'APPROVED',
+      moduleKey: 'billing-tally',
+      moduleName: 'Billing & Punch to Tally',
+      recordId: row.local.id,
+      recordReference: row.local.voucherNo,
+      summary: `Verified ${row.local.category} ${row.local.voucherNo} (${row.local.partyName}, ₹${row.local.totalAmount.toFixed(2)}) for TallyPrime punch (${row.matchState}).`,
+      snapshot: {
+        local: row.local,
+        cloud: row.cloud,
+        matchState: row.matchState,
+        verifiedAt: nowIso,
+      },
+    });
+    addToast('success', `Verified ${row.local.voucherNo} (${row.local.partyName}) for Tally punch.`);
+  };
+
+  const handlePunchToTally = (
+    rows: BillingReconciliationRow[],
+    exportFormat: 'xml' | 'json'
+  ) => {
+    if (rows.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const batchTag = `TLY-${nowIso.slice(0, 10).replace(/-/g, '')}-${String(
+      Math.floor(100 + Math.random() * 900)
+    )}`;
+
+    setTallyPunchRecords((prev) => {
+      const byVoucherId = new Map<string, TallyPunchRecord>(
+        prev.map((rec) => [rec.voucherId, rec])
+      );
+      for (const row of rows) {
+        const existing = byVoucherId.get(row.local.id);
+        byVoucherId.set(row.local.id, {
+          id: existing?.id || `tp-${row.local.id}`,
+          voucherId: row.local.id,
+          voucherNo: row.local.voucherNo,
+          category: row.local.category,
+          status: 'Punched to Tally',
+          verifiedBy: existing?.verifiedBy || currentUser.name,
+          verifiedByRole: existing?.verifiedByRole || currentUser.role,
+          verifiedAt: existing?.verifiedAt || nowIso,
+          punchedBy: currentUser.name,
+          punchedByRole: currentUser.role,
+          punchedAt: nowIso,
+          tallyRef: `${batchTag}/${row.local.voucherNo}`,
+        });
+      }
+      return Array.from(byVoucherId.values());
+    });
+
+    const auditEntries: PermanentLifecycleAuditRecord[] = rows.map((row) =>
+      createLifecycleAuditRecord({
+        action: 'APPROVED',
+        moduleKey: 'billing-tally',
+        moduleName: 'Billing & Punch to Tally',
+        recordId: row.local.id,
+        recordReference: row.local.voucherNo,
+        currentUser: {
+          id: currentUser.id,
+          name: currentUser.name,
+          role: currentUser.role,
+        },
+        summary: `Punched ${row.local.category} ${row.local.voucherNo} (${row.local.partyName}, ₹${row.local.totalAmount.toFixed(2)}, ${row.local.linkedPayments.length} linked payment(s)) to TallyPrime via ${exportFormat.toUpperCase()} (${batchTag}).`,
+        snapshot: {
+          tallyBatchRef: batchTag,
+          exportFormat,
+          punchedAt: nowIso,
+          local: row.local,
+          matchState: row.matchState,
+        },
+      })
+    );
+    appendImmutableAuditRecords(null, auditEntries);
+
+    addToast(
+      'success',
+      rows.length === 1
+        ? `Punched ${rows[0].local.voucherNo} to TallyPrime (${exportFormat.toUpperCase()} package exported).`
+        : `Punched ${rows.length} verified vouchers to TallyPrime (${exportFormat.toUpperCase()} batch ${batchTag}).`
+    );
+  };
+
+  // Debit & Credit Notes handlers
+  const handleCreateDebitCreditNote = (note: DebitCreditNoteRecord) => {
+    const attributed: DebitCreditNoteRecord = {
+      ...note,
+      createdBy: note.createdBy || currentUser.name,
+      createdByRole: note.createdByRole || currentUser.role,
+    };
+    setDebitCreditNotes((prev) => [attributed, ...prev]);
+    logAuditEvent({
+      action: 'CREATED',
+      moduleKey: 'debit-credit-notes',
+      moduleName: 'Debit & Credit Notes',
+      recordId: attributed.id,
+      recordReference: attributed.voucherNo,
+      summary: `Created ${attributed.noteType} ${attributed.voucherNo} for ${attributed.partyName} (₹${attributed.amount.toFixed(2)}).`,
+      snapshot: attributed,
+    });
+    addToast(
+      'success',
+      `${attributed.noteType} ${attributed.voucherNo} posted to ${attributed.partyName} ledger.`
+    );
+  };
+
+  const handleDeleteDebitCreditNote = (noteId: string) => {
+    const canDelete =
+      currentUser.role === 'Admin' &&
+      getUserModulePermissions(currentUser, 'debit-credit-notes').canDelete;
+    if (!canDelete) {
+      addToast('warning', 'Only Administrators can delete Debit or Credit Notes.');
+      return;
+    }
+    const target = debitCreditNotes.find((n) => n.id === noteId);
+    if (!target) return;
+    setDebitCreditNotes((prev) => prev.filter((n) => n.id !== noteId));
+    const delLog = createDeletionAuditLog({
+      currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+      moduleKey: 'debit-credit-notes',
+      moduleName: 'Debit & Credit Notes',
+      recordId: target.id,
+      recordTitle: target.voucherNo,
+      details: `Deleted ${target.noteType} ${target.voucherNo} for ${target.partyName} (₹${target.amount.toFixed(2)}).`,
+    });
+    const lifecycleLog = createLifecycleAuditRecord({
+      action: 'DELETED',
+      moduleKey: 'debit-credit-notes',
+      moduleName: 'Debit & Credit Notes',
+      recordId: target.id,
+      recordReference: target.voucherNo,
+      currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+      summary: `Deleted ${target.noteType} ${target.voucherNo} for ${target.partyName} (₹${target.amount.toFixed(2)}) and recalculated Debit-Credit Ledger.`,
+      snapshot: target,
+    });
+    appendImmutableAuditRecords(delLog, [lifecycleLog]);
+    addToast('success', `Deleted ${target.noteType} ${target.voucherNo} and updated ledger.`);
   };
 
   const handleRefreshPaymentData = useCallback(async () => {
@@ -820,12 +1575,12 @@ export default function App() {
       const savedGrns = localStorage.getItem('ssa_grn_records');
       if (savedGrns) {
         const parsedGrns = JSON.parse(savedGrns);
-        if (Array.isArray(parsedGrns) && parsedGrns.length > 0) setGrnRecords(parsedGrns);
+        if (Array.isArray(parsedGrns) && parsedGrns.length > 0) hydrateGrnRecords(parsedGrns);
       }
       const savedBills = localStorage.getItem('ssa_vendor_bills');
       if (savedBills) {
         const parsed = JSON.parse(savedBills);
-        if (Array.isArray(parsed) && parsed.length > 0) setVendorBills(parsed);
+        if (Array.isArray(parsed) && parsed.length > 0) hydrateVendorBills(parsed);
       }
       const savedParties = localStorage.getItem('ssa_parties_list');
       if (savedParties) {
@@ -841,7 +1596,7 @@ export default function App() {
         'Master party directory refresh encountered a storage issue. Ledger continues using fallback parties.'
       );
     }
-  }, [hydrateFromSupabase, hydratePartyList]);
+  }, [hydrateFromSupabase, hydratePartyList, hydrateGrnRecords, hydrateVendorBills]);
 
   // Unified Master Directory records (Items + Parties + UoMs + Master Records)
   const unifiedMasterRecords = useMemo(
@@ -1033,16 +1788,6 @@ export default function App() {
       );
     }
   };
-
-  // Active authenticated user (null when logged out -> renders LoginPage)
-  const sessionUser = useMemo<ERPUser | null>(() => {
-    if (!activeSessionUserId) return null;
-    const found = users.find((u) => u.id === activeSessionUserId);
-    if (!found || found.status !== 'Active') return null;
-    return found;
-  }, [activeSessionUserId, users]);
-
-  const currentUser: ERPUser = sessionUser || INITIAL_USERS[0];
 
   const permittedModules = useMemo(
     () => (sessionUser ? getPermittedModules(sessionUser, ERP_MODULES) : []),
@@ -2111,16 +2856,45 @@ export default function App() {
                 orders={purchaseOrders}
                 itemsList={itemsList}
                 partyList={partyList}
+                vendorBills={vendorBills}
+                paymentTransactions={paymentTransactions}
+                debitCreditNotes={debitCreditNotes}
+                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                canDeletePO={
+                  currentUser.role === 'Admin' &&
+                  getUserModulePermissions(currentUser, 'purchase-orders').canDelete
+                }
                 onBackToDashboard={() => handleSelectScreen(defaultHomeScreenId || 'master-creation')}
                 onNavigateToReceiving={() => handleSelectScreen('purchase-receiving')}
                 onCreatePO={handleCreatePO}
                 onUpdateOrders={setPurchaseOrders}
+                onPreviewDeletePO={handlePreviewDeletePO}
+                onDeletePO={handleDeletePO}
+                onCreateDebitCreditNote={handleCreateDebitCreditNote}
+                onLogAuditEvent={(params) =>
+                  logAuditEvent({
+                    action: params.action,
+                    moduleKey: 'purchase-orders',
+                    moduleName: 'Purchase Orders (PO)',
+                    recordId: params.recordId,
+                    recordReference: params.recordReference,
+                    summary: params.summary,
+                    snapshot: params.snapshot,
+                  })
+                }
               />
             ) : activeScreenId === 'purchase-receiving' ? (
               <PurchaseReceivingView
                 orders={purchaseOrders}
                 itemsList={itemsList}
                 partyList={partyList}
+                externalGrnRecords={grnRecords}
+                externalVendorBills={vendorBills}
+                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                canDeleteGRN={
+                  currentUser.role === 'Admin' &&
+                  getUserModulePermissions(currentUser, 'purchase-receiving').canDelete
+                }
                 onNavigateToPO={() => handleSelectScreen('purchase-orders')}
                 onNavigateToSO={() => handleSelectScreen('sale-orders')}
                 onUpdateOrders={setPurchaseOrders}
@@ -2128,6 +2902,20 @@ export default function App() {
                 onWarehouseStockReceived={handleWarehouseStockReceived}
                 onGrnListChange={setGrnRecords}
                 onVendorBillGenerated={handleVendorBillGenerated}
+                onVendorBillsChange={setVendorBills}
+                onPreviewDeleteGRN={handlePreviewDeleteGRN}
+                onDeleteGRN={handleDeleteGRN}
+                onLogAuditEvent={(params) =>
+                  logAuditEvent({
+                    action: params.action,
+                    moduleKey: params.moduleKey || 'purchase-receiving',
+                    moduleName: params.moduleName || 'Purchase Receiving (GRN)',
+                    recordId: params.recordId,
+                    recordReference: params.recordReference,
+                    summary: params.summary,
+                    snapshot: params.snapshot,
+                  })
+                }
               />
             ) : activeScreenId === 'sale-orders' ? (
               <SaleOrdersView
@@ -2135,6 +2923,11 @@ export default function App() {
                 itemsList={itemsList}
                 partyList={partyList}
                 warehouseStock={warehouseStock}
+                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                canDeleteSO={
+                  currentUser.role === 'Admin' &&
+                  getUserModulePermissions(currentUser, 'sale-orders').canDelete
+                }
                 onNavigateToReceiving={() => handleSelectScreen('purchase-receiving')}
                 onCreateDirectSO={handleCreateDirectSO}
                 onUpdateSO={handleUpdateSO}
@@ -2144,12 +2937,47 @@ export default function App() {
               <PaymentView
                 vendorBills={vendorBills}
                 saleOrders={saleOrders}
+                debitCreditNotes={debitCreditNotes}
                 partyList={partyList}
                 transactions={paymentTransactions}
                 mastersError={mastersLoadError}
                 onRecordTransaction={handleRecordPaymentTransaction}
                 onRefreshData={handleRefreshPaymentData}
                 onNotify={addToast}
+              />
+            ) : activeScreenId === 'billing-tally' ? (
+              <BillingTallyView
+                vendorBills={vendorBills}
+                saleOrders={saleOrders}
+                debitCreditNotes={debitCreditNotes}
+                partyList={partyList}
+                paymentTransactions={paymentTransactions}
+                cloudConfig={cloudErpConfig}
+                cloudRecords={cloudErpRecords}
+                punchRecords={tallyPunchRecords}
+                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                onUpdateCloudConfig={handleUpdateCloudConfig}
+                onUpdateCloudRecords={setCloudErpRecords}
+                onVerifyVoucher={handleVerifyTallyVoucher}
+                onPunchVouchers={handlePunchToTally}
+                onRefreshData={handleRefreshPaymentData}
+                onNotify={addToast}
+              />
+            ) : activeScreenId === 'debit-credit-notes' ? (
+              <DebitCreditLedgerView
+                purchaseOrders={purchaseOrders}
+                vendorBills={vendorBills}
+                paymentTransactions={paymentTransactions}
+                debitCreditNotes={debitCreditNotes}
+                partyList={partyList}
+                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                canCreateNote={getUserModulePermissions(currentUser, 'debit-credit-notes').canCreate}
+                canDeleteNote={
+                  currentUser.role === 'Admin' &&
+                  getUserModulePermissions(currentUser, 'debit-credit-notes').canDelete
+                }
+                onCreateNote={handleCreateDebitCreditNote}
+                onDeleteNote={handleDeleteDebitCreditNote}
               />
             ) : activeScreenId === 'reminder-tasks' ? (
               <TaskManagementView
@@ -2213,6 +3041,8 @@ export default function App() {
                 paymentTransactions={paymentTransactions}
                 manualStockMovements={manualStockMovements}
                 marketingStockIssues={marketingStockIssues}
+                auditLifecycleLogs={permanentAuditLogs}
+                deletionAuditLogs={deletionAuditLogs}
                 onRefreshData={handleRefreshPaymentData}
                 onNotify={addToast}
               />

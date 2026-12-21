@@ -1,9 +1,11 @@
 export type TransactionLifecycleAction =
   | 'CREATED'
   | 'MODIFIED'
+  | 'UPDATED'
   | 'DELETED'
   | 'CASCADING_REVERSAL'
-  | 'APPROVED';
+  | 'APPROVED'
+  | 'PAYMENT_RECEIPT';
 
 export interface PermanentLifecycleAuditRecord {
   id: string;
@@ -19,6 +21,7 @@ export interface PermanentLifecycleAuditRecord {
   actorRole: string;
   summary: string;
   changesJson?: string;
+  snapshotJson?: string;
 }
 
 export function createLifecycleAuditRecord(params: {
@@ -30,6 +33,7 @@ export function createLifecycleAuditRecord(params: {
   currentUser: { id: string; name: string; role: string };
   summary: string;
   changes?: Record<string, any>;
+  snapshot?: unknown;
 }): PermanentLifecycleAuditRecord {
   const now = new Date();
   return {
@@ -46,5 +50,7 @@ export function createLifecycleAuditRecord(params: {
     actorRole: params.currentUser.role,
     summary: params.summary,
     changesJson: params.changes ? JSON.stringify(params.changes) : undefined,
+    snapshotJson:
+      params.snapshot !== undefined ? JSON.stringify(params.snapshot) : undefined,
   };
 }

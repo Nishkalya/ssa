@@ -42,6 +42,10 @@ export interface SaleOrder {
   linkedGrnNumber?: string;
   linkedPoNumbers?: string[];
   remarks?: string;
+  createdBy?: string;
+  createdByRole?: string;
+  updatedBy?: string;
+  updatedAt?: string;
   createdAt: string;
   lastUpdated: string;
 }

@@ -57,6 +57,10 @@ import {
   buildVendorVoucherAuditTrail,
 } from '../utils/reportAuditTrail';
 import { ReportAuditTrailModal } from './ReportAuditTrailModal';
+import { PermanentLifecycleAuditRecord } from '../types/permanentLifecycleAudit';
+import { DeletionAuditLogRecord } from '../types/deletionAudit';
+import { buildUnifiedAuditTrail } from '../utils/auditTrail';
+import { AuditTrailWorkspace } from './AuditTrailWorkspace';
 
 export interface ReportViewProps {
   purchaseOrders: PurchaseOrder[];
@@ -69,6 +73,8 @@ export interface ReportViewProps {
   paymentTransactions: PaymentTransaction[];
   manualStockMovements?: ManualStockMovement[];
   marketingStockIssues?: MarketingStockIssue[];
+  auditLifecycleLogs?: PermanentLifecycleAuditRecord[];
+  deletionAuditLogs?: DeletionAuditLogRecord[];
   onRefreshData: () => Promise<void> | void;
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
 }
@@ -104,10 +110,12 @@ export const ReportView: React.FC<ReportViewProps> = ({
   paymentTransactions,
   manualStockMovements = [],
   marketingStockIssues = [],
+  auditLifecycleLogs = [],
+  deletionAuditLogs = [],
   onRefreshData,
   onNotify,
 }) => {
-  // Active workspace ('null' = 6-card Report Hub)
+  // Active workspace ('null' = Report Hub)
   const [activeReport, setActiveReport] = useState<ReportCardId | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -225,6 +233,19 @@ export const ReportView: React.FC<ReportViewProps> = ({
       paymentRows,
       vendorLedgers,
     ]
+  );
+
+  const unifiedAuditEntries = useMemo(
+    () => buildUnifiedAuditTrail(auditLifecycleLogs, deletionAuditLogs),
+    [auditLifecycleLogs, deletionAuditLogs]
+  );
+
+  const auditDeletedOrReversedCount = useMemo(
+    () =>
+      unifiedAuditEntries.filter(
+        (e) => e.actionCategory === 'Deleted' || e.actionCategory === 'Cascade Reversed'
+      ).length,
+    [unifiedAuditEntries]
   );
 
   // Filtered workspace views
@@ -649,6 +670,17 @@ export const ReportView: React.FC<ReportViewProps> = ({
         iconColorClass: 'text-rose-700',
         icon: Scale,
       },
+      {
+        id: 'audit-trail',
+        title: 'Audit Trail',
+        description: 'Permanent, immutable history of creates, edits, approvals, deletions & cascade reversals',
+        leftMetric: `${unifiedAuditEntries.length} event(s)`,
+        rightMeta: `${auditDeletedOrReversedCount} deleted / reversed`,
+        borderClass: 'border-slate-300/90 hover:border-slate-400',
+        iconBgClass: 'bg-slate-100 border border-slate-200',
+        iconColorClass: 'text-slate-800',
+        icon: History,
+      },
     ];
 
     const hasActiveGlobalFilter =
@@ -829,6 +861,20 @@ export const ReportView: React.FC<ReportViewProps> = ({
   }
 
   // =========================================================================
+  // PERMANENT IMMUTABLE AUDIT TRAIL WORKSPACE
+  // =========================================================================
+  if (activeReport === 'audit-trail') {
+    return (
+      <AuditTrailWorkspace
+        entries={unifiedAuditEntries}
+        onBack={() => setActiveReport(null)}
+        onRefresh={handleRefresh}
+        onNotify={onNotify}
+      />
+    );
+  }
+
+  // =========================================================================
   // FULL-SCREEN WORKSPACE SHELL (Shared Header + Per-Report Body)
   // =========================================================================
   const workspaceMeta: Record<ReportCardId, { title: string; subtitle: string }> = {
@@ -855,6 +901,10 @@ export const ReportView: React.FC<ReportViewProps> = ({
     'vendor-ledger-tally': {
       title: 'Vendor Ledger (Tally)',
       subtitle: 'Tally-style vendor ledger with month-wise summary and invoice/voucher drill-down',
+    },
+    'audit-trail': {
+      title: 'Audit Trail',
+      subtitle: 'Permanent, append-only transaction history and preserved deleted snapshots',
     },
   };
 

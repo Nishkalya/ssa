@@ -330,3 +330,56 @@ test('filterPaymentLedgerRows and generatePaymentLedgerCsv filter accurately acr
   assert.match(csv, /^Invoice \/ Voucher,Document Category,Type,Date,/);
   assert.match(csv, /INV-SO-111,Sale Order Invoice,Sale Order,2026-12-07/);
 });
+
+test('Finalized Debit Notes route automatically into Payment Ledger with DN/PO reference tags', () => {
+  const rows = buildPaymentLedgerRows(
+    SAMPLE_VENDOR_BILLS,
+    SAMPLE_SALE_ORDERS,
+    SAMPLE_TRANSACTIONS,
+    true,
+    [
+      {
+        id: 'dn-1',
+        voucherNo: 'DN-2026-001',
+        noteType: 'Debit Note',
+        date: '2026-12-10',
+        partyName: 'Apex Packaging & Boards',
+        linkedPoNumber: 'PO-012',
+        linkedBillNumber: 'VCH-2026-001',
+        particulars: 'Shortage recovery',
+        amount: 1200,
+        status: 'Posted',
+        createdBy: 'Vishal',
+        createdByRole: 'Admin',
+        createdAt: '2026-12-10T10:00:00.000Z',
+      },
+      {
+        id: 'dn-cancelled',
+        voucherNo: 'DN-2026-002',
+        noteType: 'Debit Note',
+        date: '2026-12-10',
+        partyName: 'Apex Packaging & Boards',
+        particulars: 'Voided',
+        amount: 500,
+        status: 'Cancelled',
+        createdBy: 'Vishal',
+        createdByRole: 'Admin',
+        createdAt: '2026-12-10T11:00:00.000Z',
+      },
+    ]
+  );
+
+  const dnRow = rows.find((r) => r.docNumber === 'DN-2026-001');
+  assert.ok(dnRow);
+  assert.equal(dnRow.entryType, 'Debit Note');
+  assert.equal(dnRow.totalAmount, 1200);
+  assert.equal(dnRow.balanceDue, 1200);
+  assert.ok(dnRow.referenceTags?.some((t) => t.label === 'DN' && t.value === 'DN-2026-001'));
+  assert.ok(dnRow.referenceTags?.some((t) => t.label === 'PO' && t.value === 'PO-012'));
+  assert.equal(rows.some((r) => r.docNumber === 'DN-2026-002'), false);
+
+  const summaries = calculatePaymentSummaries(rows);
+  assert.equal(summaries.debitNotes.totalDocs, 1);
+  assert.equal(summaries.debitNotes.balanceDue, 1200);
+});
+

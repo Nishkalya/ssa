@@ -4,7 +4,8 @@ export type ReportCardId =
   | 'sales-invoices'
   | 'inventory-valuation'
   | 'payments-aging'
-  | 'vendor-ledger-tally';
+  | 'vendor-ledger-tally'
+  | 'audit-trail';
 
 export type ReportDateRange =
   | 'all'
@@ -103,7 +104,7 @@ export interface PaymentAgingRow {
   docNumber: string;
   date: string;
   partyName: string;
-  entryType: 'Vendor' | 'Sale Order';
+  entryType: 'Vendor' | 'Sale Order' | 'Debit Note';
   sourceRef: string;
   totalAmount: number;
   paidAmount: number;

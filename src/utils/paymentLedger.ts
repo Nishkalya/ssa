@@ -3,6 +3,7 @@ import {
   PaymentLedgerDocument,
   PaymentLedgerRow,
   PaymentMode,
+  PaymentReferenceTag,
   PaymentStatus,
   PaymentTabMode,
   PaymentTabSummaries,
@@ -12,6 +13,7 @@ import {
   TypeFilterChip,
 } from '../types/payment';
 import { SaleOrder } from '../types/saleOrders';
+import { DebitCreditNoteRecord } from '../types/debitCredit';
 
 export interface VendorBillSource {
   id: string;
@@ -78,11 +80,19 @@ function deriveGstPercent(subtotal: number, gstAmount: number): number {
 }
 
 export function mapVendorBillToLedgerDoc(bill: VendorBillSource): PaymentLedgerDocument {
-  const poPart =
-    Array.isArray(bill.linkedPoNumbers) && bill.linkedPoNumbers.length > 0
-      ? bill.linkedPoNumbers.join(', ')
-      : '';
+  const poList = Array.isArray(bill.linkedPoNumbers)
+    ? bill.linkedPoNumbers.filter((p) => Boolean(p && p.trim()))
+    : [];
+  const poPart = poList.join(', ');
   const sourceRef = [poPart, bill.rcvNumber].filter(Boolean).join(' · ') || 'Direct GRN';
+  const referenceTags: PaymentReferenceTag[] = [];
+  for (const poNum of poList) {
+    referenceTags.push({ label: 'PO', value: poNum });
+  }
+  if (bill.rcvNumber) {
+    referenceTags.push({ label: 'GRN', value: bill.rcvNumber });
+  }
+
   const subtotal = Number(bill.subtotal) || 0;
   const gstAmount = Number(bill.totalGst) || 0;
   const totalAmount = Number(bill.grandTotal) || Number((subtotal + gstAmount).toFixed(2));
@@ -95,6 +105,7 @@ export function mapVendorBillToLedgerDoc(bill: VendorBillSource): PaymentLedgerD
     date: normalizeIsoDate(bill.billDate),
     partyName: bill.vendorName || 'Unknown Vendor',
     sourceRef,
+    referenceTags,
     subtotal: Number(subtotal.toFixed(2)),
     gstPercent: deriveGstPercent(subtotal, gstAmount),
     gstAmount: Number(gstAmount.toFixed(2)),
@@ -104,8 +115,10 @@ export function mapVendorBillToLedgerDoc(bill: VendorBillSource): PaymentLedgerD
 
 export function mapSaleOrderToLedgerDoc(so: SaleOrder): PaymentLedgerDocument {
   const refs: string[] = [so.soNumber];
+  const referenceTags: PaymentReferenceTag[] = [{ label: 'SO', value: so.soNumber }];
   if (so.linkedGrnNumber) {
     refs.push(so.linkedGrnNumber);
+    referenceTags.push({ label: 'GRN', value: so.linkedGrnNumber });
   } else if (so.orderType === 'Direct') {
     refs.push('Direct');
   }
@@ -121,26 +134,65 @@ export function mapSaleOrderToLedgerDoc(so: SaleOrder): PaymentLedgerDocument {
     date: normalizeIsoDate(so.orderDate),
     partyName: so.customerName || 'Unknown Customer',
     sourceRef: refs.join(' · '),
+    referenceTags,
     subtotal: Number(subtotal.toFixed(2)),
     gstPercent: deriveGstPercent(subtotal, gstAmount),
     gstAmount: Number(gstAmount.toFixed(2)),
     totalAmount: Number(totalAmount.toFixed(2)),
+    createdBy: so.createdBy,
+    createdAt: so.createdAt,
   };
 }
 
 /**
- * Builds the unified Payment Ledger combining live Vendor Bills, live Sale Orders,
- * starter ERP bills/invoices, and all recorded Payment Transactions.
+ * Automatically maps finalized Debit Notes (Posted / Settled) into the Payment Ledger
+ * so Debit Note recoveries & adjustments can be tracked and settled cleanly.
+ */
+export function mapDebitNoteToLedgerDoc(note: DebitCreditNoteRecord): PaymentLedgerDocument {
+  const referenceTags: PaymentReferenceTag[] = [{ label: 'DN', value: note.voucherNo }];
+  const refParts: string[] = [note.voucherNo];
+  if (note.linkedPoNumber) {
+    referenceTags.push({ label: 'PO', value: note.linkedPoNumber });
+    refParts.push(note.linkedPoNumber);
+  }
+  if (note.linkedBillNumber) {
+    referenceTags.push({ label: 'BILL', value: note.linkedBillNumber });
+    refParts.push(note.linkedBillNumber);
+  }
+  const amount = Number(note.amount) || 0;
+
+  return {
+    id: `dn-ledger-${note.id}`,
+    docNumber: note.voucherNo,
+    subLabel: 'Debit Note Adjustment',
+    entryType: 'Debit Note',
+    date: normalizeIsoDate(note.date),
+    partyName: note.partyName || 'Unknown Party',
+    sourceRef: refParts.join(' · '),
+    referenceTags,
+    subtotal: Number(amount.toFixed(2)),
+    gstPercent: 0,
+    gstAmount: 0,
+    totalAmount: Number(amount.toFixed(2)),
+    createdBy: note.createdBy,
+    createdAt: note.createdAt,
+  };
+}
+
+/**
+ * Builds the unified Payment Ledger combining live Vendor Bills (received POs),
+ * live Sale Order Invoices, finalized Debit Notes, and all recorded Payment Transactions.
  */
 export function buildPaymentLedgerRows(
   vendorBills: VendorBillSource[],
   saleOrders: SaleOrder[],
   transactions: PaymentTransaction[],
-  includeSeedDocs = true
+  includeSeedDocs = true,
+  debitCreditNotes: DebitCreditNoteRecord[] = []
 ): PaymentLedgerRow[] {
   const docMap = new Map<string, PaymentLedgerDocument>();
 
-  // 1. Live Vendor Bills from Purchase Receiving
+  // 1. Live Vendor Bills from Purchase Receiving (finalized POs)
   for (const bill of vendorBills) {
     const doc = mapVendorBillToLedgerDoc(bill);
     docMap.set(doc.id, doc);
@@ -161,7 +213,15 @@ export function buildPaymentLedgerRows(
     docMap.set(doc.id, doc);
   }
 
-  // 4. Starter Sales Invoices
+  // 4. Finalized Debit Notes (Posted / Settled, excluding Cancelled & Credit Notes)
+  for (const note of debitCreditNotes) {
+    if (note.noteType !== 'Debit Note') continue;
+    if (note.status === 'Cancelled' || note.status === 'Pending') continue;
+    const doc = mapDebitNoteToLedgerDoc(note);
+    docMap.set(doc.id, doc);
+  }
+
+  // 5. Starter Sales Invoices
   if (includeSeedDocs) {
     for (const seed of SEED_SALES_LEDGER_DOCS) {
       if (!docMap.has(seed.id)) {
@@ -219,6 +279,7 @@ export function buildPaymentLedgerRows(
 export function calculatePaymentSummaries(rows: PaymentLedgerRow[]): PaymentTabSummaries {
   const vendorRows = rows.filter((r) => r.entryType === 'Vendor');
   const salesRows = rows.filter((r) => r.entryType === 'Sale Order');
+  const debitNoteRows = rows.filter((r) => r.entryType === 'Debit Note');
 
   const vendorTotalBilled = Number(
     vendorRows.reduce((s, r) => s + r.totalAmount, 0).toFixed(2)
@@ -244,7 +305,19 @@ export function calculatePaymentSummaries(rows: PaymentLedgerRow[]): PaymentTabS
   const salesCollectedCount = salesRows.filter((r) => r.status === 'Paid').length;
   const salesPendingCount = salesRows.length - salesCollectedCount;
 
-  const netCashflow = Number((salesTotalReceived - vendorTotalPaid).toFixed(2));
+  const dnTotalAmount = Number(
+    debitNoteRows.reduce((s, r) => s + r.totalAmount, 0).toFixed(2)
+  );
+  const dnTotalSettled = Number(
+    debitNoteRows.reduce((s, r) => s + r.paidAmount, 0).toFixed(2)
+  );
+  const dnBalanceDue = Number(
+    debitNoteRows.reduce((s, r) => s + r.balanceDue, 0).toFixed(2)
+  );
+  const dnSettledCount = debitNoteRows.filter((r) => r.status === 'Paid').length;
+  const dnPendingCount = debitNoteRows.length - dnSettledCount;
+
+  const netCashflow = Number((salesTotalReceived + dnTotalSettled - vendorTotalPaid).toFixed(2));
 
   return {
     vendor: {
@@ -262,6 +335,14 @@ export function calculatePaymentSummaries(rows: PaymentLedgerRow[]): PaymentTabS
       totalInvoiced: salesTotalInvoiced,
       totalReceived: salesTotalReceived,
       balanceReceivable: salesBalanceReceivable,
+    },
+    debitNotes: {
+      totalDocs: debitNoteRows.length,
+      pendingCount: dnPendingCount,
+      settledCount: dnSettledCount,
+      totalAmount: dnTotalAmount,
+      totalSettled: dnTotalSettled,
+      balanceDue: dnBalanceDue,
     },
     both: {
       totalEntries: rows.length,
@@ -295,6 +376,8 @@ export function filterPaymentLedgerRows(
     filtered = filtered.filter((r) => r.entryType === 'Vendor');
   } else if (options.activeTab === 'sales') {
     filtered = filtered.filter((r) => r.entryType === 'Sale Order');
+  } else if (options.activeTab === 'debit-notes') {
+    filtered = filtered.filter((r) => r.entryType === 'Debit Note');
   }
 
   // 2. Type filter chip
@@ -302,6 +385,8 @@ export function filterPaymentLedgerRows(
     filtered = filtered.filter((r) => r.entryType === 'Vendor');
   } else if (options.typeFilter === 'Sale Order') {
     filtered = filtered.filter((r) => r.entryType === 'Sale Order');
+  } else if (options.typeFilter === 'Debit Note') {
+    filtered = filtered.filter((r) => r.entryType === 'Debit Note');
   }
 
   // 3. Payment status chip
@@ -376,7 +461,8 @@ export function validatePaymentTransactionInput(
 export function createPaymentTransaction(
   input: RecordPaymentFormInput,
   targetRow: PaymentLedgerRow,
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  actor?: { name: string; role: string }
 ): PaymentTransaction {
   return {
     id: `pay-tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -390,6 +476,8 @@ export function createPaymentTransaction(
     paymentMode: input.paymentMode,
     referenceNo: input.referenceNo.trim(),
     remarks: input.remarks.trim(),
+    createdBy: actor?.name,
+    createdByRole: actor?.role,
     createdAt: nowIso,
   };
 }
