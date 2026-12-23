@@ -16,17 +16,14 @@ import { PartyRecord } from '../types/partyManagement';
 import { DebitCreditNoteRecord } from '../types/debitCredit';
 import type { VendorBillRecord } from '../components/PurchaseReceivingView';
 import { normalizeIsoDate } from './paymentLedger';
+import { SHOBHIT_ENTERPRISES_TALLY_PROFILE } from './tallyConnector';
 
 export const CLOUD_ERP_CONFIG_STORAGE_KEY = 'ssa_cloud_erp_config';
 export const CLOUD_ERP_RECORDS_STORAGE_KEY = 'ssa_cloud_erp_records';
 export const TALLY_PUNCH_STORAGE_KEY = 'ssa_tally_punch_records';
 
 export const DEFAULT_CLOUD_ERP_CONFIG: CloudErpConnectionConfig = {
-  connected: false,
-  providerName: '',
-  endpointUrl: '',
-  tallyCompanyName: 'Shobhit Sales Agencies',
-  tallyEndpointUrl: 'http://localhost:9000',
+  ...SHOBHIT_ENTERPRISES_TALLY_PROFILE,
 };
 
 function round2(value: number): number {

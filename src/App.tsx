@@ -97,6 +97,7 @@ const loadReportView = () => import('./components/ReportView');
 const loadInventoryView = () => import('./components/InventoryView');
 const loadDebitCreditLedgerView = () => import('./components/DebitCreditLedgerView');
 const loadBillingTallyView = () => import('./components/BillingTallyView');
+const loadTallyDataView = () => import('./components/TallyDataView');
 
 const ItemsManagementView = lazy(() =>
   loadItemsView().then((m) => ({ default: m.ItemsManagementView }))
@@ -155,6 +156,9 @@ const DebitCreditLedgerView = lazy(() =>
 const BillingTallyView = lazy(() =>
   loadBillingTallyView().then((m) => ({ default: m.BillingTallyView }))
 );
+const TallyDataView = lazy(() =>
+  loadTallyDataView().then((m) => ({ default: m.TallyDataView }))
+);
 
 const PermissionsModal = lazy(() =>
   import('./components/PermissionsModal').then((m) => ({ default: m.PermissionsModal }))
@@ -184,6 +188,7 @@ const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   report: loadReportView,
   'debit-credit-notes': loadDebitCreditLedgerView,
   'billing-tally': loadBillingTallyView,
+  'tally-data-view': loadTallyDataView,
 };
 
 const ModuleLoadingSkeleton: React.FC = () => (
@@ -2945,6 +2950,8 @@ export default function App() {
                 onRefreshData={handleRefreshPaymentData}
                 onNotify={addToast}
               />
+            ) : activeScreenId === 'tally-data-view' ? (
+              <TallyDataView cloudConfig={cloudErpConfig} onNotify={addToast} />
             ) : activeScreenId === 'billing-tally' ? (
               <BillingTallyView
                 vendorBills={vendorBills}

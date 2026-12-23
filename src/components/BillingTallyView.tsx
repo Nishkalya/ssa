@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   Cloud,
@@ -11,15 +12,19 @@ import {
   RefreshCw,
   Search,
   Send,
+  Server,
   ShieldCheck,
   SlidersHorizontal,
   Unlink,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BillingReconciliationRow,
   CloudErpConnectionConfig,
   CloudErpVoucherRecord,
+  CloudSyncSourceMode,
+  TallyConnectionDiagnostic,
   TallyPunchRecord,
   TallySyncStatus,
   TallyVoucherCategory,
@@ -37,6 +42,15 @@ import {
   normalizeCloudErpPayload,
   reconcileLocalWithCloudErp,
 } from '../utils/billingTally';
+import { SHOBHIT_ENTERPRISES_TALLY_PROFILE } from '../utils/tallyConnector';
+import {
+  fetchServerProxyInfo,
+  pushXmlToTallyServer,
+  ServerProxyInfo,
+  syncCloudOrTallyVouchers,
+  TALLY_PROXY_ENDPOINT,
+  testTallyConnection,
+} from '../utils/tallySyncClient';
 import { formatINR } from '../utils/purchaseOrders';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
 
@@ -133,19 +147,50 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
+  const [isPushingTally, setIsPushingTally] = useState(false);
+  const [syncDiagnostic, setSyncDiagnostic] = useState<TallyConnectionDiagnostic | null>(null);
 
-  // Cloud ERP Connector Modal state
+  // Cloud ERP & TallyPrime Connector Modal state
   const [showConnectorModal, setShowConnectorModal] = useState(false);
-  const [providerInput, setProviderInput] = useState(cloudConfig.providerName || '');
-  const [endpointInput, setEndpointInput] = useState(cloudConfig.endpointUrl || '');
+  const [providerInput, setProviderInput] = useState(
+    cloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName
+  );
+  const [endpointInput, setEndpointInput] = useState(
+    cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl
+  );
   const [companyInput, setCompanyInput] = useState(
-    cloudConfig.tallyCompanyName || 'Shobhit Sales Agencies'
+    cloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
   );
   const [tallyEndpointInput, setTallyEndpointInput] = useState(
-    cloudConfig.tallyEndpointUrl || 'http://localhost:9000'
+    cloudConfig.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
+  );
+  const [serverNameInput, setServerNameInput] = useState(
+    cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
+  );
+  const [gatewayInput, setGatewayInput] = useState(
+    cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
+  );
+  const [dataPathInput, setDataPathInput] = useState(
+    cloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || ''
+  );
+  const [syncSourceInput, setSyncSourceInput] = useState<CloudSyncSourceMode>(
+    cloudConfig.syncSource || 'tally-xml-9000'
   );
   const [cloudJsonInput, setCloudJsonInput] = useState('');
   const [connectorError, setConnectorError] = useState<string | null>(null);
+  const [isTestingConnection, setIsTestingConnection] = useState(false);
+  const [modalTestResult, setModalTestResult] = useState<TallyConnectionDiagnostic | null>(null);
+  const [serverProxyInfo, setServerProxyInfo] = useState<ServerProxyInfo | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void fetchServerProxyInfo().then((info) => {
+      if (active && info) setServerProxyInfo(info);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Tally XML / JSON Preview Modal state
   const [previewPayload, setPreviewPayload] = useState<{
@@ -214,37 +259,67 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     [allRows]
   );
 
-  // Refresh Local + Pull External Cloud ERP Endpoint if configured
+  const buildDraftConfigFromInputs = (): CloudErpConnectionConfig => {
+    const trimmedTallyUrl =
+      tallyEndpointInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || '';
+    let parsedIp = cloudConfig.serverIp || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverIp;
+    let parsedPort = cloudConfig.odbcPort || SHOBHIT_ENTERPRISES_TALLY_PROFILE.odbcPort || 9000;
+    try {
+      const u = new URL(trimmedTallyUrl);
+      parsedIp = u.hostname || parsedIp;
+      parsedPort = u.port ? Number(u.port) || 9000 : u.protocol === 'https:' ? 443 : 80;
+    } catch {
+      // keep existing metadata
+    }
+    return {
+      ...cloudConfig,
+      connected: true,
+      providerName: providerInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName,
+      endpointUrl: endpointInput.trim(),
+      tallyCompanyName:
+        companyInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName,
+      tallyEndpointUrl: trimmedTallyUrl,
+      serverName: serverNameInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName,
+      serverIp: parsedIp,
+      odbcPort: parsedPort,
+      gatewayAddress: gatewayInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress,
+      dataPath: dataPathInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath,
+      routingMode: 'server-proxy',
+      syncSource: syncSourceInput,
+    };
+  };
+
+  // Refresh Local + Pull TallyPrime Port 9000 or Cloud ERP Endpoint via Server Proxy / Direct Browser
   const handleSyncCloudErp = async () => {
     if (isSyncingCloud) return;
     setIsSyncingCloud(true);
     try {
       await onRefreshData();
-      if (cloudConfig.connected && cloudConfig.endpointUrl.trim()) {
-        try {
-          const resp = await fetch(cloudConfig.endpointUrl.trim(), {
-            headers: { Accept: 'application/json' },
-          });
-          if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status}`);
-          }
-          const json = await resp.json();
-          const parsed = normalizeCloudErpPayload(json);
-          onUpdateCloudRecords(parsed);
+      const hasConfiguredTarget = Boolean(
+        cloudConfig.tallyEndpointUrl?.trim() || cloudConfig.endpointUrl?.trim()
+      );
+      if (cloudConfig.connected && hasConfiguredTarget) {
+        const result = await syncCloudOrTallyVouchers(cloudConfig);
+        setSyncDiagnostic(result.diagnostic);
+        if (result.diagnostic.ok && result.vouchers) {
+          onUpdateCloudRecords(result.vouchers);
           onUpdateCloudConfig({
             ...cloudConfig,
             lastSyncedAt: new Date().toISOString(),
+            lastError: null,
+            lastDiagnosticCode: 'OK',
+          });
+          onNotify?.('success', result.diagnostic.summary);
+        } else {
+          // Preserve cached cloud snapshot without wiping existing records
+          onUpdateCloudConfig({
+            ...cloudConfig,
+            lastError: result.diagnostic.summary,
+            lastDiagnosticCode: result.diagnostic.code,
           });
           onNotify?.(
-            'success',
-            `Synced ${parsed.length} voucher(s) from ${cloudConfig.providerName || 'Cloud ERP'}.`
-          );
-        } catch (err) {
-          onNotify?.(
             'warning',
-            `Cloud ERP endpoint could not be reached (${
-              err instanceof Error ? err.message : 'network error'
-            }). Showing last synced cloud snapshot.`
+            `${result.diagnostic.summary} Preserving cached snapshot (${cloudRecords.length} voucher(s)).`
           );
         }
       } else {
@@ -255,26 +330,92 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     }
   };
 
+  const handleQuickTestBarConnection = async () => {
+    if (isTestingConnection) return;
+    setIsTestingConnection(true);
+    try {
+      const diag = await testTallyConnection(cloudConfig);
+      setSyncDiagnostic(diag);
+      onUpdateCloudConfig({
+        ...cloudConfig,
+        lastError: diag.ok ? null : diag.summary,
+        lastDiagnosticCode: diag.code,
+      });
+      onNotify?.(diag.ok ? 'success' : 'warning', diag.summary);
+    } finally {
+      setIsTestingConnection(false);
+    }
+  };
+
   const handleOpenConnector = () => {
-    setProviderInput(cloudConfig.providerName || 'External Cloud ERP');
-    setEndpointInput(cloudConfig.endpointUrl || '');
-    setCompanyInput(cloudConfig.tallyCompanyName || 'Shobhit Sales Agencies');
-    setTallyEndpointInput(cloudConfig.tallyEndpointUrl || 'http://localhost:9000');
+    setProviderInput(cloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName);
+    setEndpointInput(cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl);
+    setCompanyInput(
+      cloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
+    );
+    setTallyEndpointInput(
+      cloudConfig.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
+    );
+    setServerNameInput(
+      cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
+    );
+    setGatewayInput(
+      cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
+    );
+    setDataPathInput(cloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || '');
+    setSyncSourceInput(cloudConfig.syncSource || 'tally-xml-9000');
     setCloudJsonInput('');
     setConnectorError(null);
+    setModalTestResult(null);
     setShowConnectorModal(true);
+  };
+
+  const handleApplyShobhitProfile = () => {
+    const serverProfile = serverProxyInfo?.profile;
+    setProviderInput(serverProfile?.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName);
+    setEndpointInput(serverProfile?.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl);
+    setCompanyInput(
+      serverProfile?.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
+    );
+    setTallyEndpointInput(
+      serverProfile?.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
+    );
+    setServerNameInput(
+      serverProfile?.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
+    );
+    setGatewayInput(
+      serverProfile?.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
+    );
+    setDataPathInput(serverProfile?.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || '');
+    setSyncSourceInput('tally-xml-9000');
+    setConnectorError(null);
+    setModalTestResult(null);
+    onNotify?.(
+      'info',
+      `Loaded Shobhit Enterprises server profile (${serverProfile?.serverName || 'WIN-1RM12NA6Q6E'}) via ${TALLY_PROXY_ENDPOINT}.`
+    );
+  };
+
+  const handleTestModalConnection = async () => {
+    if (isTestingConnection) return;
+    setIsTestingConnection(true);
+    setConnectorError(null);
+    try {
+      const draft = buildDraftConfigFromInputs();
+      const diag = await testTallyConnection(draft);
+      setModalTestResult(diag);
+    } finally {
+      setIsTestingConnection(false);
+    }
   };
 
   const handleSaveCloudConnector = async (e: React.FormEvent) => {
     e.preventDefault();
     setConnectorError(null);
 
-    const trimmedProvider = providerInput.trim() || 'External Cloud ERP';
-    const trimmedUrl = endpointInput.trim();
-    const trimmedCompany = companyInput.trim() || 'Shobhit Sales Agencies';
-    const trimmedTallyUrl = tallyEndpointInput.trim() || 'http://localhost:9000';
-
+    const nextConfig = buildDraftConfigFromInputs();
     let nextRecords: CloudErpVoucherRecord[] | null = null;
+    let latestDiagnostic: TallyConnectionDiagnostic | null = null;
 
     if (cloudJsonInput.trim()) {
       try {
@@ -291,60 +432,71 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         setConnectorError('Invalid JSON format in Cloud ERP voucher feed.');
         return;
       }
-    } else if (trimmedUrl) {
+    } else if (nextConfig.tallyEndpointUrl || nextConfig.endpointUrl) {
       setIsSyncingCloud(true);
       try {
-        const resp = await fetch(trimmedUrl, { headers: { Accept: 'application/json' } });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-        const json = await resp.json();
-        nextRecords = normalizeCloudErpPayload(json);
-      } catch {
-        // Still allow saving the connection endpoint cleanly without blocking
-        nextRecords = cloudRecords;
+        const result = await syncCloudOrTallyVouchers(nextConfig);
+        latestDiagnostic = result.diagnostic;
+        if (result.diagnostic.ok && result.vouchers) {
+          nextRecords = result.vouchers;
+        }
       } finally {
         setIsSyncingCloud(false);
       }
     }
 
     onUpdateCloudConfig({
-      connected: true,
-      providerName: trimmedProvider,
-      endpointUrl: trimmedUrl,
-      tallyCompanyName: trimmedCompany,
-      tallyEndpointUrl: trimmedTallyUrl,
-      lastSyncedAt: new Date().toISOString(),
+      ...nextConfig,
+      lastSyncedAt:
+        nextRecords !== null ? new Date().toISOString() : cloudConfig.lastSyncedAt,
+      lastError: latestDiagnostic && !latestDiagnostic.ok ? latestDiagnostic.summary : null,
+      lastDiagnosticCode: latestDiagnostic ? latestDiagnostic.code : 'OK',
     });
+
     if (nextRecords) {
       onUpdateCloudRecords(nextRecords);
+      setSyncDiagnostic(latestDiagnostic);
+    } else if (latestDiagnostic && !latestDiagnostic.ok) {
+      setSyncDiagnostic(latestDiagnostic);
     }
+
     setShowConnectorModal(false);
-    onNotify?.(
-      'success',
-      `Connected to ${trimmedProvider}${
-        nextRecords ? ` (${nextRecords.length} cloud voucher(s) reconciled)` : ''
-      }.`
-    );
+    if (nextRecords) {
+      onNotify?.(
+        'success',
+        `Saved ${nextConfig.providerName} (${nextConfig.tallyCompanyName}) · ${nextRecords.length} voucher(s) reconciled.`
+      );
+    } else if (latestDiagnostic && !latestDiagnostic.ok) {
+      onNotify?.(
+        'warning',
+        `Saved ${nextConfig.providerName} settings. ${latestDiagnostic.summary} Cached snapshot (${cloudRecords.length}) preserved.`
+      );
+    } else {
+      onNotify?.(
+        'success',
+        `Saved ${nextConfig.providerName} connector settings for ${nextConfig.tallyCompanyName}.`
+      );
+    }
   };
 
   const handleDisconnectCloud = () => {
     onUpdateCloudConfig({
       ...cloudConfig,
       connected: false,
+      lastError: null,
+      lastDiagnosticCode: null,
     });
+    setSyncDiagnostic(null);
     setShowConnectorModal(false);
     onNotify?.('info', 'Disconnected external Cloud ERP feed.');
   };
 
-  const handlePunchSingle = (row: BillingReconciliationRow, format: 'xml' | 'json' = 'xml') => {
+  const handlePunchSingle = async (
+    row: BillingReconciliationRow,
+    format: 'xml' | 'json' = 'xml'
+  ) => {
     const stamp = new Date().toISOString().slice(0, 10);
-    if (format === 'xml') {
-      const xml = generateTallyPrimeXml([row], cloudConfig.tallyCompanyName);
-      triggerFileDownload(
-        `tally-${row.local.voucherNo.toLowerCase()}-${stamp}.xml`,
-        xml,
-        'application/xml;charset=utf-8;'
-      );
-    } else {
+    if (format === 'json') {
       const json = generateTallyJsonPackage(
         [row],
         cloudConfig.tallyCompanyName,
@@ -355,17 +507,92 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         json,
         'application/json;charset=utf-8;'
       );
+      onPunchVouchers([row], 'json');
+      return;
     }
-    onPunchVouchers([row], format);
+
+    const xml = generateTallyPrimeXml([row], cloudConfig.tallyCompanyName);
+    const shouldTryLivePush =
+      cloudConfig.connected &&
+      Boolean(
+        cloudConfig.tallyEndpointUrl?.trim() || serverProxyInfo?.profile?.tallyEndpointUrl
+      );
+
+    if (shouldTryLivePush) {
+      setIsPushingTally(true);
+      try {
+        const pushResult = await pushXmlToTallyServer(cloudConfig, xml);
+        setSyncDiagnostic(pushResult);
+        if (pushResult.ok) {
+          onPunchVouchers([row], 'xml');
+          onNotify?.('success', pushResult.summary);
+          return;
+        }
+        // Seamless TallyPrime XML file download fallback
+        triggerFileDownload(
+          `tally-${row.local.voucherNo.toLowerCase()}-${stamp}.xml`,
+          xml,
+          'application/xml;charset=utf-8;'
+        );
+        onPunchVouchers([row], 'xml');
+        onNotify?.(
+          'warning',
+          `${pushResult.summary} Downloaded TallyPrime XML fallback for manual import.`
+        );
+        return;
+      } finally {
+        setIsPushingTally(false);
+      }
+    }
+
+    triggerFileDownload(
+      `tally-${row.local.voucherNo.toLowerCase()}-${stamp}.xml`,
+      xml,
+      'application/xml;charset=utf-8;'
+    );
+    onPunchVouchers([row], 'xml');
   };
 
-  const handlePunchAllVerified = () => {
+  const handlePunchAllVerified = async () => {
     if (verifiedReadyRows.length === 0) {
       onNotify?.('warning', 'Verify at least one voucher before bulk punching to Tally.');
       return;
     }
     const stamp = new Date().toISOString().slice(0, 10);
     const xml = generateTallyPrimeXml(verifiedReadyRows, cloudConfig.tallyCompanyName);
+
+    const shouldTryLivePush =
+      cloudConfig.connected &&
+      Boolean(
+        cloudConfig.tallyEndpointUrl?.trim() || serverProxyInfo?.profile?.tallyEndpointUrl
+      );
+
+    if (shouldTryLivePush) {
+      setIsPushingTally(true);
+      try {
+        const pushResult = await pushXmlToTallyServer(cloudConfig, xml);
+        setSyncDiagnostic(pushResult);
+        if (pushResult.ok) {
+          onPunchVouchers(verifiedReadyRows, 'xml');
+          onNotify?.('success', pushResult.summary);
+          return;
+        }
+        triggerFileDownload(
+          `tally-bulk-verified-${stamp}.xml`,
+          xml,
+          'application/xml;charset=utf-8;'
+        );
+        onPunchVouchers(verifiedReadyRows, 'xml');
+        onNotify?.(
+          'warning',
+          `${pushResult.summary} Downloaded bulk TallyPrime XML fallback (${verifiedReadyRows.length} vouchers).`
+        );
+        return;
+      } finally {
+        setIsPushingTally(false);
+      }
+    }
+
     triggerFileDownload(
       `tally-bulk-verified-${stamp}.xml`,
       xml,
@@ -460,8 +687,8 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
           <button
             type="button"
-            onClick={handlePunchAllVerified}
-            disabled={verifiedReadyRows.length === 0}
+            onClick={() => void handlePunchAllVerified()}
+            disabled={verifiedReadyRows.length === 0 || isPushingTally}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
@@ -535,75 +762,154 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         </div>
       </div>
 
-      {/* 3. CLOUD-CONNECTED ERP CONNECTOR BAR */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
-              cloudConfig.connected
-                ? 'bg-emerald-50 border-emerald-200 text-[#115e38]'
-                : 'bg-slate-100 border-slate-200 text-slate-500'
-            }`}
-          >
-            {cloudConfig.connected ? (
-              <Cloud className="w-4 h-4" />
-            ) : (
-              <CloudOff className="w-4 h-4" />
-            )}
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-bold text-slate-900">
-                {cloudConfig.connected
-                  ? cloudConfig.providerName || 'Cloud ERP Connected'
-                  : 'Cloud-Connected ERP'}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                  cloudConfig.connected
-                    ? 'bg-emerald-50 text-[#115e38] border-emerald-200'
-                    : 'bg-amber-50 text-amber-800 border-amber-200'
-                }`}
-              >
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    cloudConfig.connected ? 'bg-emerald-600' : 'bg-amber-500'
-                  }`}
-                />
-                {cloudConfig.connected ? 'Connected' : 'Not Connected'}
-              </span>
-              {cloudConfig.connected && (
-                <span className="text-[11px] font-mono text-slate-500">
-                  {cloudRecords.length} cloud voucher(s)
-                </span>
+      {/* 3. CLOUD-CONNECTED ERP & TALLYPRIME SERVER CONNECTOR BAR */}
+      <div className="space-y-2.5">
+        <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div
+              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
+                cloudConfig.connected
+                  ? 'bg-emerald-50 border-emerald-200 text-[#115e38]'
+                  : 'bg-slate-100 border-slate-200 text-slate-500'
+              }`}
+            >
+              {cloudConfig.connected ? (
+                <Cloud className="w-4 h-4" />
+              ) : (
+                <CloudOff className="w-4 h-4" />
               )}
             </div>
-            <div className="text-[11px] text-slate-500 truncate mt-0.5">
-              {cloudConfig.connected
-                ? `${cloudConfig.endpointUrl || 'Cloud Snapshot Feed'}${
-                    cloudConfig.lastSyncedAt
-                      ? ` · Last synced ${formatAttributionTimestamp(cloudConfig.lastSyncedAt)}`
-                      : ''
-                  }`
-                : 'Link an external Cloud ERP endpoint or import a Cloud ERP JSON feed for dual-column reconciliation.'}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold text-slate-900">
+                  {cloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                    cloudConfig.connected
+                      ? 'bg-emerald-50 text-[#115e38] border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      cloudConfig.connected ? 'bg-emerald-600' : 'bg-amber-500'
+                    }`}
+                  />
+                  {cloudConfig.connected ? 'Configured' : 'Not Connected'}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-[10px] font-mono text-[#115e38]">
+                  <ShieldCheck className="w-3 h-3" />
+                  {TALLY_PROXY_ENDPOINT}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-mono text-slate-700">
+                  {(cloudConfig.syncSource || 'tally-xml-9000') === 'tally-xml-9000'
+                    ? 'Tally XML :9000'
+                    : 'Cloud JSON API'}
+                </span>
+                {cloudConfig.connected && (
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {cloudRecords.length} cached voucher(s)
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-1">
+                <span className="inline-flex items-center gap-1 font-mono text-slate-700">
+                  <Server className="w-3 h-3 text-slate-400" />
+                  {cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName}
+                </span>
+                <span className="font-mono">
+                  {cloudConfig.tallyEndpointUrl ||
+                    SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl}
+                </span>
+                <span className="font-mono text-slate-500">
+                  GW {cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress}
+                </span>
+                <span className="truncate max-w-[260px]">
+                  {cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl}
+                </span>
+                {cloudConfig.lastSyncedAt && (
+                  <span className="text-slate-400">
+                    · Synced {formatAttributionTimestamp(cloudConfig.lastSyncedAt)}
+                  </span>
+                )}
+              </div>
             </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleQuickTestBarConnection()}
+              disabled={isTestingConnection}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer shadow-2xs disabled:opacity-60"
+            >
+              <Activity className={`w-3.5 h-3.5 ${isTestingConnection ? 'animate-pulse' : ''}`} />
+              <span>{isTestingConnection ? 'Testing...' : 'Test Link'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenConnector}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer shadow-2xs"
+            >
+              {cloudConfig.connected ? (
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-600" />
+              ) : (
+                <Link2 className="w-3.5 h-3.5 text-[#115e38]" />
+              )}
+              <span>{cloudConfig.connected ? 'Configure Connector' : 'Connect Cloud ERP'}</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenConnector}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer shadow-2xs"
+        {/* Inline Actionable Sync Diagnostic Banner (preserves cached snapshot + XML/JSON export) */}
+        {syncDiagnostic && !syncDiagnostic.ok && (
+          <div
+            role="status"
+            data-testid="tally-sync-diagnostic"
+            className="bg-amber-50/90 border border-amber-200 rounded-xl px-4 py-3 flex flex-col md:flex-row md:items-start justify-between gap-3"
           >
-            {cloudConfig.connected ? (
-              <SlidersHorizontal className="w-3.5 h-3.5 text-slate-600" />
-            ) : (
-              <Link2 className="w-3.5 h-3.5 text-[#115e38]" />
-            )}
-            <span>{cloudConfig.connected ? 'Configure Connector' : 'Connect Cloud ERP'}</span>
-          </button>
-        </div>
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-amber-950">
+                    {syncDiagnostic.summary}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-300 text-[10px] font-mono font-semibold text-amber-900">
+                    {syncDiagnostic.code}
+                  </span>
+                </div>
+                <div className="text-[11px] text-amber-900/90 leading-snug">
+                  {syncDiagnostic.actionHint}
+                </div>
+                <div className="text-[11px] text-amber-800/80 font-mono">
+                  Cached snapshot preserved ({cloudRecords.length} voucher(s)) · Instant Export JSON &amp; TallyPrime XML ready.
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleOpenConnector}
+                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100/60 text-[11px] font-semibold cursor-pointer"
+              >
+                Configure
+              </button>
+              <button
+                type="button"
+                aria-label="Dismiss sync diagnostic"
+                onClick={() => setSyncDiagnostic(null)}
+                className="p-1 rounded-lg text-amber-700 hover:bg-amber-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 4. FILTER & SEARCH TOOLBAR */}
@@ -968,8 +1274,9 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => handlePunchSingle(row, 'xml')}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shadow-2xs transition-colors ${
+                            disabled={isPushingTally}
+                            onClick={() => void handlePunchSingle(row, 'xml')}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shadow-2xs transition-colors disabled:opacity-60 ${
                               isPunched
                                 ? 'bg-white border border-emerald-300 text-[#115e38] hover:bg-emerald-50'
                                 : 'bg-[#115e38] hover:bg-[#0d4a2c] text-white'
@@ -1008,7 +1315,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         )}
       </section>
 
-      {/* CLOUD ERP CONNECTOR CONFIGURATION MODAL */}
+      {/* CLOUD ERP & TALLYPRIME CONNECTOR CONFIGURATION MODAL */}
       {showConnectorModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
@@ -1016,8 +1323,8 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           aria-modal="true"
           aria-labelledby="cloud-connector-title"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50/70">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 shrink-0">
               <div className="flex items-center gap-2">
                 <Cloud className="w-4 h-4 text-[#115e38]" />
                 <h2 id="cloud-connector-title" className="text-sm font-bold text-slate-900">
@@ -1034,72 +1341,233 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={(e) => void handleSaveCloudConnector(e)} className="p-5 space-y-4">
+            <form
+              onSubmit={(e) => void handleSaveCloudConnector(e)}
+              className="p-5 space-y-4 overflow-y-auto flex-1"
+            >
+              {/* Quick Profile Selector: Shobhit Enterprises TallyCloud */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#115e38]">
+                    Shobhit Enterprises · TallyCloud Server Profile
+                  </div>
+                  <div className="text-[11px] font-mono text-emerald-900/80 truncate mt-0.5">
+                    WIN-1RM12NA6Q6E · 103.49.124.155:9000 · shobhit.tallycloud.in
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleApplyShobhitProfile}
+                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-[11px] font-semibold shrink-0 cursor-pointer shadow-2xs"
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>Apply Shobhit Profile</span>
+                </button>
+              </div>
+
               {connectorError && (
                 <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-700 font-medium">
                   {connectorError}
                 </div>
               )}
 
+              {/* Backend Proxy Enforcement & Active Sync Source */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Secure Backend Proxy
+                  </label>
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50/70 border border-emerald-200 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 font-mono font-semibold text-[#115e38]">
+                      <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                      {TALLY_PROXY_ENDPOINT}
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-800">
+                      {Math.round((serverProxyInfo?.timeoutMs || 8000) / 1000)}s timeout
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Active Sync Source
+                  </label>
+                  <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setSyncSourceInput('tally-xml-9000')}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        syncSourceInput === 'tally-xml-9000'
+                          ? 'bg-[#115e38] text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Tally XML :9000
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSyncSourceInput('cloud-json-api')}
+                      className={`px-2 py-1.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                        syncSourceInput === 'cloud-json-api'
+                          ? 'bg-slate-900 text-white shadow-2xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Cloud JSON API
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="connector-provider-input"
+                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                  >
                     Cloud ERP Provider Name
                   </label>
                   <input
+                    id="connector-provider-input"
                     type="text"
                     value={providerInput}
                     onChange={(e) => setProviderInput(e.target.value)}
-                    placeholder="e.g. Zoho Books / Busy Cloud"
+                    placeholder="Shobhit TallyCloud"
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  <label
+                    htmlFor="connector-company-input"
+                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                  >
                     TallyPrime Company Name
                   </label>
                   <input
+                    id="connector-company-input"
                     type="text"
                     value={companyInput}
                     onChange={(e) => setCompanyInput(e.target.value)}
-                    placeholder="Shobhit Sales Agencies"
+                    placeholder="Shobhit Enterprises"
                     className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
                   />
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="connector-tally-url-input"
+                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                  >
+                    TallyPrime XML / ODBC URL (Port 9000)
+                  </label>
+                  <input
+                    id="connector-tally-url-input"
+                    type="text"
+                    value={tallyEndpointInput}
+                    onChange={(e) => setTallyEndpointInput(e.target.value)}
+                    placeholder="http://103.49.124.155:9000"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="connector-cloud-url-input"
+                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                  >
+                    TallyCloud Portal / JSON API URL
+                  </label>
+                  <input
+                    id="connector-cloud-url-input"
+                    type="url"
+                    value={endpointInput}
+                    onChange={(e) => setEndpointInput(e.target.value)}
+                    placeholder="https://shobhit.tallycloud.in"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                  />
+                </div>
+              </div>
+
+              {/* TallyPrime Server Metadata */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="connector-server-name-input"
+                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                  >
+                    Tally Server Host
+                  </label>
+                  <input
+                    id="connector-server-name-input"
+                    type="text"
+                    value={serverNameInput}
+                    onChange={(e) => setServerNameInput(e.target.value)}
+                    placeholder="WIN-1RM12NA6Q6E"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="connector-gateway-input"
+                    className="block text-[11px] font-semibold text-slate-700 mb-1"
+                  >
+                    Tally Gateway Address
+                  </label>
+                  <input
+                    id="connector-gateway-input"
+                    type="text"
+                    value={gatewayInput}
+                    onChange={(e) => setGatewayInput(e.target.value)}
+                    placeholder="103.49.124.155:20210"
+                    className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                  />
+                </div>
+              </div>
+
               <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  External Cloud ERP Sync Endpoint URL (JSON)
+                <label
+                  htmlFor="connector-datapath-input"
+                  className="block text-[11px] font-semibold text-slate-700 mb-1"
+                >
+                  Tally Data Path
                 </label>
                 <input
-                  type="url"
-                  value={endpointInput}
-                  onChange={(e) => setEndpointInput(e.target.value)}
-                  placeholder="https://api.your-cloud-erp.com/v1/vouchers"
+                  id="connector-datapath-input"
+                  type="text"
+                  value={dataPathInput}
+                  onChange={(e) => setDataPathInput(e.target.value)}
+                  placeholder="D:\clients\ShobhitEnterprises\FileManager\Data"
                   className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
                 />
               </div>
 
-              <div>
-                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                  TallyPrime XML Server URL (Optional)
-                </label>
-                <input
-                  type="text"
-                  value={tallyEndpointInput}
-                  onChange={(e) => setTallyEndpointInput(e.target.value)}
-                  placeholder="http://localhost:9000"
-                  className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
-                />
-              </div>
+              {/* Live Test Connection Diagnostic Readout */}
+              {modalTestResult && (
+                <div
+                  data-testid="modal-test-diagnostic"
+                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                    modalTestResult.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                      : 'bg-amber-50 border-amber-200 text-amber-950'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold">{modalTestResult.summary}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-white/80 border border-current/20 text-[10px] font-mono font-semibold shrink-0">
+                      {modalTestResult.code}
+                    </span>
+                  </div>
+                  <div className="text-[11px] opacity-90">{modalTestResult.actionHint}</div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Import Cloud ERP JSON Feed (Optional Direct Paste)
                 </label>
                 <textarea
-                  rows={4}
+                  rows={3}
                   value={cloudJsonInput}
                   onChange={(e) => setCloudJsonInput(e.target.value)}
                   placeholder='[{"voucherNo":"BILL-001","partyName":"Shree Masala","date":"2026-12-11","subtotal":10000,"gstAmount":500,"totalAmount":10500}]'
@@ -1107,19 +1575,33 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                 />
               </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                {cloudConfig.connected ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={handleDisconnectCloud}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    disabled={isTestingConnection}
+                    onClick={() => void handleTestModalConnection()}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    <Unlink className="w-3.5 h-3.5" />
-                    <span>Disconnect</span>
+                    <Activity
+                      className={`w-3.5 h-3.5 text-[#115e38] ${
+                        isTestingConnection ? 'animate-pulse' : ''
+                      }`}
+                    />
+                    <span>{isTestingConnection ? 'Testing...' : 'Test Connection'}</span>
                   </button>
-                ) : (
-                  <span />
-                )}
+
+                  {cloudConfig.connected && (
+                    <button
+                      type="button"
+                      onClick={handleDisconnectCloud}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                    >
+                      <Unlink className="w-3.5 h-3.5" />
+                      <span>Disconnect</span>
+                    </button>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-2">
                   <button
@@ -1131,10 +1613,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-xs font-semibold shadow-xs cursor-pointer"
+                    disabled={isSyncingCloud}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] disabled:opacity-60 text-white text-xs font-semibold shadow-xs cursor-pointer"
                   >
                     <Link2 className="w-3.5 h-3.5" />
-                    <span>Save &amp; Reconcile</span>
+                    <span>{isSyncingCloud ? 'Syncing...' : 'Save & Reconcile'}</span>
                   </button>
                 </div>
               </div>

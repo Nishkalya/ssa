@@ -10,13 +10,53 @@ export type CloudMatchState =
   | 'Missing in Cloud'
   | 'Not Connected';
 
+export type CloudSyncRoutingMode = 'server-proxy' | 'direct-browser';
+
+export type CloudSyncSourceMode = 'tally-xml-9000' | 'cloud-json-api';
+
+export type SyncDiagnosticCode =
+  | 'OK'
+  | 'MIXED_CONTENT'
+  | 'CORS_OR_NETWORK'
+  | 'TIMEOUT'
+  | 'FIREWALL_OR_REFUSED'
+  | 'DNS_ERROR'
+  | 'HTML_PORTAL_RESPONSE'
+  | 'INVALID_XML'
+  | 'INVALID_JSON'
+  | 'HTTP_ERROR'
+  | 'UNREACHABLE_TALLY_SERVER'
+  | 'HOST_NOT_ALLOWED'
+  | 'PROXY_UNAVAILABLE';
+
 export interface CloudErpConnectionConfig {
   connected: boolean;
   providerName: string;
   endpointUrl: string;
   tallyCompanyName: string;
   tallyEndpointUrl?: string;
+  serverName?: string;
+  serverIp?: string;
+  odbcPort?: number;
+  gatewayAddress?: string;
+  dataPath?: string;
+  routingMode?: CloudSyncRoutingMode;
+  syncSource?: CloudSyncSourceMode;
   lastSyncedAt?: string;
+  lastError?: string | null;
+  lastDiagnosticCode?: SyncDiagnosticCode | null;
+}
+
+export interface TallyConnectionDiagnostic {
+  ok: boolean;
+  code: SyncDiagnosticCode;
+  via: CloudSyncRoutingMode;
+  targetUrl: string;
+  httpStatus?: number;
+  contentType?: string;
+  summary: string;
+  actionHint: string;
+  voucherCount?: number;
 }
 
 export interface CloudErpVoucherRecord {

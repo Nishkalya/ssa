@@ -9,6 +9,7 @@ export const ERP_MODULES: ERPModule[] = [
   { id: 'sale-orders', name: 'Sale Orders (SO)', iconName: 'ReceiptText', description: 'Client quotes, order confirmations & dispatch' },
   { id: 'payment', name: 'Payment', iconName: 'Wallet', description: 'Vendor settlements, receipts & voucher clearing' },
   { id: 'billing-tally', name: 'Billing & Punch to Tally', iconName: 'Send', description: 'Automated invoice sync & direct Tally XML export' },
+  { id: 'tally-data-view', name: 'Tally Data View', iconName: 'Server', description: 'Live & historical TallyPrime ledgers, bills, stock & cost centers' },
   { id: 'debit-credit-notes', name: 'Debit & Credit Notes', iconName: 'Scale', description: 'Rate differentials, returns & fiscal reconciliations' },
   { id: 'report', name: 'Report', iconName: 'BarChart3', description: 'Financial summaries, GST reports & P&L analytics' },
   { id: 'reminder-tasks', name: 'Reminder Tasks', iconName: 'CalendarCheck', description: 'Due collections, stock reorder alerts & follow-ups' },
@@ -101,6 +102,7 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissionsMap
         perms[mod.id] = { ...APPROVER_OPS_PERMS };
       } else if (
         mod.id === 'dashboard' ||
+        mod.id === 'tally-data-view' ||
         mod.id === 'master-creation' ||
         mod.id === 'purchase-orders' ||
         mod.id === 'purchase-receiving' ||

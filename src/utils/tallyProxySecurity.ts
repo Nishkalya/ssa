@@ -1,0 +1,212 @@
+/**
+ * Server-side URL validation & SSRF protection for the TallyPrime / Cloud ERP proxy.
+ * Shared as pure logic so both server.ts and node:test unit tests exercise identical rules.
+ */
+
+export interface TargetUrlValidationResult {
+  valid: boolean;
+  normalizedUrl?: string;
+  hostname?: string;
+  error?: string;
+  code?: 'INVALID_URL' | 'UNSUPPORTED_PROTOCOL' | 'BLOCKED_PRIVATE_HOST' | 'HOST_NOT_ALLOWED';
+}
+
+export const DEFAULT_ALLOWED_TALLY_HOSTS: readonly string[] = [
+  'shobhit.tallycloud.in',
+  '*.tallycloud.in',
+  '103.49.124.155',
+];
+
+function isIpv4(host: string): boolean {
+  return /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
+}
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const parts = ip.split('.').map((n) => Number(n));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return true;
+  }
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 127) return true; // 127.0.0.0/8 loopback
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local / cloud metadata
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+  if (a >= 224) return true; // multicast / reserved
+  return false;
+}
+
+function isBlockedHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h === 'metadata.google.internal' ||
+    h === '::1' ||
+    h === '0:0:0:0:0:0:0:1' ||
+    h.startsWith('fe80:') ||
+    h.startsWith('fc') ||
+    h.startsWith('fd') ||
+    h.startsWith('::ffff:')
+  ) {
+    return true;
+  }
+  if (isIpv4(h)) {
+    return isPrivateOrReservedIpv4(h);
+  }
+  return false;
+}
+
+function matchesAllowlistPattern(hostname: string, pattern: string): boolean {
+  const h = hostname.toLowerCase();
+  const p = pattern.trim().toLowerCase();
+  if (!p) return false;
+  if (p.startsWith('*.')) {
+    const suffix = p.slice(1); // ".tallycloud.in"
+    return h.endsWith(suffix) && h.length > suffix.length;
+  }
+  return h === p;
+}
+
+export interface ServerTallyEnvConfig {
+  tallyXmlServerUrl: string;
+  tallyCloudUrl: string;
+  companyName: string;
+  serverName: string;
+  gatewayAddress: string;
+  dataPath: string;
+  allowedHosts: string[];
+  timeoutMs: number;
+  apiToken?: string;
+}
+
+function extractHostnameSafe(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.hostname.toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+export function parseAllowedHostsEnv(rawEnv?: string): string[] {
+  const extra = (rawEnv || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return Array.from(new Set([...DEFAULT_ALLOWED_TALLY_HOSTS, ...extra]));
+}
+
+/**
+ * Resolves all server-side TallyPrime & Cloud ERP proxy settings from process.env
+ * so hostnames, target URLs, timeouts, and optional API tokens stay centralized on the server.
+ */
+export function resolveServerTallyConfig(
+  env: Record<string, string | undefined> = {}
+): ServerTallyEnvConfig {
+  const tallyXmlServerUrl = (
+    env.TALLY_XML_SERVER_URL || 'http://103.49.124.155:9000'
+  ).trim();
+  const tallyCloudUrl = (env.TALLY_CLOUD_URL || 'https://shobhit.tallycloud.in').trim();
+  const companyName = (env.TALLY_COMPANY_NAME || 'Shobhit Enterprises').trim();
+  const serverName = (env.TALLY_SERVER_NAME || 'WIN-1RM12NA6Q6E').trim();
+  const gatewayAddress = (env.TALLY_GATEWAY_ADDRESS || '103.49.124.155:20210').trim();
+  const dataPath = (
+    env.TALLY_DATA_PATH || 'D:\\clients\\ShobhitEnterprises\\FileManager\\Data'
+  ).trim();
+
+  const parsedTimeout = Number(env.TALLY_PROXY_TIMEOUT_MS);
+  const timeoutMs =
+    Number.isFinite(parsedTimeout) && parsedTimeout >= 2000 && parsedTimeout <= 30000
+      ? Math.round(parsedTimeout)
+      : 8000;
+
+  const envHosts = (env.ALLOWED_TALLY_HOSTS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+
+  // If ALLOWED_TALLY_HOSTS is explicitly set in env, honor it + configured env target hosts;
+  // otherwise fall back to DEFAULT_ALLOWED_TALLY_HOSTS.
+  const baseHosts = envHosts.length > 0 ? envHosts : [...DEFAULT_ALLOWED_TALLY_HOSTS];
+  const xmlHost = extractHostnameSafe(tallyXmlServerUrl);
+  const cloudHost = extractHostnameSafe(tallyCloudUrl);
+
+  const allowedHosts = Array.from(
+    new Set([...baseHosts, ...(xmlHost ? [xmlHost] : []), ...(cloudHost ? [cloudHost] : [])])
+  );
+
+  const apiToken = env.TALLY_API_TOKEN?.trim() || undefined;
+
+  return {
+    tallyXmlServerUrl,
+    tallyCloudUrl,
+    companyName,
+    serverName,
+    gatewayAddress,
+    dataPath,
+    allowedHosts,
+    timeoutMs,
+    apiToken,
+  };
+}
+
+export function validateProxyTargetUrl(
+  rawUrl: string,
+  allowedHosts: readonly string[] = DEFAULT_ALLOWED_TALLY_HOSTS
+): TargetUrlValidationResult {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    return { valid: false, code: 'INVALID_URL', error: 'Target endpoint URL is required.' };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {
+      valid: false,
+      code: 'INVALID_URL',
+      error: `Invalid URL format: "${trimmed}". Include http:// or https://.`,
+    };
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return {
+      valid: false,
+      code: 'UNSUPPORTED_PROTOCOL',
+      error: `Unsupported URL protocol "${parsed.protocol}". Only http:// and https:// are allowed.`,
+    };
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  if (isBlockedHostname(hostname)) {
+    return {
+      valid: false,
+      code: 'BLOCKED_PRIVATE_HOST',
+      error: `Host "${hostname}" is a local/private address and cannot be reached through the cloud server proxy.`,
+    };
+  }
+
+  const allowed = allowedHosts.some((pattern) => matchesAllowlistPattern(hostname, pattern));
+  if (!allowed) {
+    return {
+      valid: false,
+      code: 'HOST_NOT_ALLOWED',
+      error: `Host "${hostname}" is not in ALLOWED_TALLY_HOSTS (${allowedHosts.join(
+        ', '
+      )}). Add it to ALLOWED_TALLY_HOSTS in server environment settings to enable proxy access.`,
+    };
+  }
+
+  return {
+    valid: true,
+    normalizedUrl: parsed.toString(),
+    hostname,
+  };
+}
