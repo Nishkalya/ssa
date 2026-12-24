@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { CompanyDetailFormInput, CompanyDetailProfile } from '../types/companyDetails';
+import { ERP_SHORTCUT_EVENT, ErpShortcutEventDetail } from '../utils/keyboardShortcuts';
 import {
   formatCompanyFullAddress,
   getActiveCompanyProfile,
@@ -139,6 +140,32 @@ export const CompanyDetailView: React.FC<CompanyDetailViewProps> = ({
     onDeleteCompany(id);
   };
 
+  const formRef = useRef<HTMLFormElement | null>(null);
+
+  useEffect(() => {
+    const onShortcut = (evt: Event) => {
+      const custom = evt as CustomEvent<ErpShortcutEventDetail>;
+      const action = custom.detail?.action;
+      if (!action) return;
+
+      if (action === 'escape') {
+        if (deleteTarget) {
+          custom.preventDefault();
+          setDeleteTarget(null);
+        } else if (showForm) {
+          custom.preventDefault();
+          handleCloseForm();
+        }
+      } else if ((action === 'save' || action === 'ctrl-enter') && showForm && formRef.current) {
+        custom.preventDefault();
+        formRef.current.requestSubmit();
+      }
+    };
+
+    window.addEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+    return () => window.removeEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+  });
+
   return (
     <div className="space-y-4 w-full min-w-0" data-testid="company-detail-view">
       {/* Header Row */}
@@ -224,6 +251,8 @@ export const CompanyDetailView: React.FC<CompanyDetailViewProps> = ({
       {/* Add / Edit Company Form Card */}
       {showForm && (
         <form
+          ref={formRef}
+          data-kb-form="true"
           onSubmit={handleSubmit}
           data-testid="company-detail-form"
           className="bg-white border border-slate-200 rounded-xl overflow-hidden"

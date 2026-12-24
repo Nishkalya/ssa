@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { ERP_MODULES, filterScreens, getPermittedModules } from '../utils/userManagement';
+import { getModuleShortcutHint } from '../utils/keyboardShortcuts';
 import { ERPUser } from '../types/erp';
 
 interface SidebarProps {
@@ -142,6 +143,7 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
         {filteredModules.map((module) => {
           const IconComponent = ICON_MAP[module.iconName] || ShieldCheck;
           const isActive = module.id === activeScreenId;
+          const shortcutHint = getModuleShortcutHint(module.id);
 
           return (
             <button
@@ -153,6 +155,8 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                 onSelectScreen(module.id);
                 if (onCloseMobile) onCloseMobile();
               }}
+              aria-keyshortcuts={shortcutHint || undefined}
+              title={shortcutHint ? `${module.name} (${shortcutHint})` : module.name}
               className={`w-full flex items-center gap-3 px-3 py-2.5 lg:py-2 rounded-lg text-[13px] font-medium transition-colors text-left cursor-pointer ${
                 isActive
                   ? 'bg-[#115e38] text-white shadow-xs font-semibold'
@@ -164,7 +168,16 @@ export const Sidebar: React.FC<SidebarProps> = memo(({
                   isActive ? 'text-white' : 'text-slate-700'
                 }`}
               />
-              <span className="truncate">{module.name}</span>
+              <span className="truncate flex-1">{module.name}</span>
+              {shortcutHint && (
+                <kbd
+                  className={`erp-kbd shrink-0 hidden sm:inline-flex ${
+                    isActive ? 'erp-kbd-dark' : 'opacity-70'
+                  }`}
+                >
+                  {shortcutHint}
+                </kbd>
+              )}
             </button>
           );
         })}

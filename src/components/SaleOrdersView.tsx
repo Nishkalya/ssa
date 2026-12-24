@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Plus,
@@ -44,6 +44,7 @@ import { PartyRecord } from '../types/partyManagement';
 import { downloadSaleOrderPdf } from '../utils/erpPdfGenerator';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
 import { CompanyDetailProfile } from '../types/companyDetails';
+import { ERP_SHORTCUT_EVENT, ErpShortcutEventDetail } from '../utils/keyboardShortcuts';
 
 interface SaleOrdersViewProps {
   orders: SaleOrder[];
@@ -121,6 +122,9 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
   // SKU search state in Form
   const [itemSearchQuery, setItemSearchQuery] = useState('');
   const [showItemSuggestions, setShowItemSuggestions] = useState(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const orderDateInputRef = useRef<HTMLInputElement | null>(null);
 
   const counts = useMemo(() => calculateSOCounts(orders), [orders]);
 
@@ -370,20 +374,91 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
     { id: 'Completed', label: 'Completed', count: counts.completed },
   ];
 
+  const isSoFormDirty =
+    viewMode === 'form' &&
+    (lineItems.length > 0 || Boolean(selectedCustomerName) || Boolean(remarks.trim()));
+
+  const requestExitSoForm = () => {
+    if (isSoFormDirty) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    setShowDiscardConfirm(false);
+    setViewMode('directory');
+    setEditingSo(null);
+    setFormError(null);
+  };
+
+  useEffect(() => {
+    const onShortcut = (evt: Event) => {
+      const custom = evt as CustomEvent<ErpShortcutEventDetail>;
+      const action = custom.detail?.action;
+      if (!action) return;
+
+      switch (action) {
+        case 'sale-orders':
+          if (viewMode === 'directory' && !viewingSo && !deletingSo) {
+            custom.preventDefault();
+            handleOpenCreateForm();
+          }
+          break;
+        case 'focus-date':
+          if (viewMode === 'form' && orderDateInputRef.current) {
+            custom.preventDefault();
+            orderDateInputRef.current.focus();
+            orderDateInputRef.current.select?.();
+          }
+          break;
+        case 'save':
+        case 'ctrl-enter':
+          if (viewMode === 'form' && !showDiscardConfirm && formRef.current) {
+            custom.preventDefault();
+            formRef.current.requestSubmit();
+          }
+          break;
+        case 'escape':
+          if (showDiscardConfirm) {
+            custom.preventDefault();
+            setShowDiscardConfirm(false);
+          } else if (deletingSo) {
+            custom.preventDefault();
+            setDeletingSo(null);
+          } else if (viewingSo) {
+            custom.preventDefault();
+            setViewingSo(null);
+          } else if (showItemSuggestions) {
+            custom.preventDefault();
+            setShowItemSuggestions(false);
+          } else if (viewMode === 'form') {
+            custom.preventDefault();
+            requestExitSoForm();
+          }
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+    return () => window.removeEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+  });
+
   // SCREEN 2: CREATE / EDIT SALE ORDER FORM
   if (viewMode === 'form') {
     return (
-      <form onSubmit={handleSubmitForm} className="space-y-5 pb-8" noValidate>
+      <form
+        ref={formRef}
+        data-kb-form="true"
+        onSubmit={handleSubmitForm}
+        className="space-y-5 pb-8"
+        noValidate
+      >
         {/* Breadcrumb Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-slate-500 text-sm">
             <button
               type="button"
-              onClick={() => {
-                setViewMode('directory');
-                setEditingSo(null);
-                setFormError(null);
-              }}
+              onClick={requestExitSoForm}
               className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-medium cursor-pointer transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
@@ -485,8 +560,11 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
               </label>
               <div className="relative">
                 <input
+                  ref={orderDateInputRef}
                   id="so-order-date-input"
                   type="text"
+                  data-kb-date="true"
+                  title="Order Date (F2)"
                   value={orderDate}
                   onChange={(e) => setOrderDate(e.target.value)}
                   placeholder="DD/MM/YYYY"
@@ -868,23 +946,68 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
         <div className="flex flex-wrap items-center justify-end gap-2.5 sm:gap-3 pt-1">
           <button
             type="button"
-            onClick={() => {
-              setViewMode('directory');
-              setEditingSo(null);
-              setFormError(null);
-            }}
-            className="px-4 sm:px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
+            onClick={requestExitSoForm}
+            className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
           >
-            Cancel
+            <span>Cancel</span>
+            <kbd className="erp-kbd hidden sm:inline-flex">Esc</kbd>
           </button>
           <button
             type="submit"
+            data-kb-final="true"
+            title="Save Sale Order (Ctrl+S)"
             className="px-4 sm:px-5 py-2 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <Check className="w-4 h-4" />
             <span>{editingSo ? 'Save Changes' : 'Create Sale Order'}</span>
+            <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">Ctrl+S</kbd>
           </button>
         </div>
+
+        {/* Non-blocking Dirty SO Discard Confirm Modal */}
+        {showDiscardConfirm && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            data-testid="so-discard-confirm-modal"
+          >
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-sm p-5 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Discard unsaved Sale Order?</h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    You have unsaved customer or line-item entries. Leave without saving?
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDiscardConfirm(false)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Keep Editing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDiscardConfirm(false);
+                    setViewMode('directory');
+                    setEditingSo(null);
+                    setFormError(null);
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Discard Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </form>
     );
   }
@@ -913,10 +1036,12 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
           <button
             type="button"
             onClick={handleOpenCreateForm}
+            title="Create Sale Order (F8)"
             className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Create Sale Order</span>
+            <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F8</kbd>
           </button>
         </div>
       </div>

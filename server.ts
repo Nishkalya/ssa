@@ -798,49 +798,61 @@ async function startServer() {
     };
   };
 
-  // Canonical unified TallyPrime & Cloud ERP backend proxy route supporting GET, POST, and OPTIONS (CORS preflight)
-  app.options('/api/tallyProxy', (_req, res) => {
+  // Canonical unified TallyPrime & Cloud ERP backend proxy route supporting all methods (GET, POST, OPTIONS, PUT, DELETE) without HTTP 405
+  async function handleTallyProxyUnified(req: Request, res: Response) {
     res.header('Access-Control-Allow-Origin', '*');
-    res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS, PUT, DELETE');
     res.header('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With, Authorization');
-    res.sendStatus(204);
-  });
 
-  app.get('/api/tallyProxy', async (req, res) => {
-    res.header('Access-Control-Allow-Origin', '*');
-    const action = String(req.query.action || '').trim().toLowerCase();
-    if (action === 'test') {
-      req.body = { targetUrl: req.query.targetUrl, mode: req.query.mode };
-      return handleTallyTest(req, res);
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
     }
-    if (action === 'sync') {
-      req.body = { targetUrl: req.query.targetUrl, companyName: req.query.companyName, mode: req.query.mode };
-      return handleTallySync(req, res);
-    }
-    return res.json(buildHealthPayload());
-  });
 
-  app.post('/api/tallyProxy', requireSameOriginOrXhr, async (req, res) => {
-    res.header('Access-Control-Allow-Origin', '*');
+    if (req.method === 'GET') {
+      const action = String(req.query.action || '').trim().toLowerCase();
+      if (action === 'test') {
+        req.body = { targetUrl: req.query.targetUrl, mode: req.query.mode };
+        return handleTallyTest(req, res);
+      }
+      if (action === 'sync') {
+        req.body = { targetUrl: req.query.targetUrl, companyName: req.query.companyName, mode: req.query.mode };
+        return handleTallySync(req, res);
+      }
+      if (action === 'data') {
+        req.body = {
+          targetUrl: req.query.targetUrl,
+          companyName: req.query.companyName,
+          fromDate: req.query.fromDate,
+          toDate: req.query.toDate,
+        };
+        return handleTallyDataFetch(req, res);
+      }
+      return res.json(buildHealthPayload());
+    }
+
     const body = req.body;
     if (typeof body === 'string' && body.includes('<ENVELOPE>')) {
       req.body = { xmlPayload: body, targetUrl: req.query.targetUrl };
       return handleTallyPush(req, res);
     }
-    const action = String((body as { action?: string })?.action || 'sync').toLowerCase();
+    const action = String(
+      (body as { action?: string })?.action || req.query.action || 'sync'
+    ).toLowerCase();
     if (action === 'test') return handleTallyTest(req, res);
     if (action === 'push') return handleTallyPush(req, res);
     if (action === 'data') return handleTallyDataFetch(req, res);
     if (action === 'sync') return handleTallySync(req, res);
     return handleTallySync(req, res);
-  });
+  }
 
-  // Dedicated /api/tally/* proxy routes sharing the exact same hardened handlers
-  app.get('/api/tally/health', (_req, res) => res.json(buildHealthPayload()));
-  app.post('/api/tally/test', requireSameOriginOrXhr, handleTallyTest);
-  app.post('/api/tally/sync', requireSameOriginOrXhr, handleTallySync);
-  app.post('/api/tally/push', requireSameOriginOrXhr, handleTallyPush);
-  app.post('/api/tally/data', requireSameOriginOrXhr, handleTallyDataFetch);
+  app.all('/api/tallyProxy', handleTallyProxyUnified);
+
+  // Dedicated /api/tally/* proxy routes supporting all methods
+  app.all('/api/tally/health', (_req, res) => res.json(buildHealthPayload()));
+  app.all('/api/tally/test', handleTallyTest);
+  app.all('/api/tally/sync', handleTallySync);
+  app.all('/api/tally/push', handleTallyPush);
+  app.all('/api/tally/data', handleTallyDataFetch);
 
   // Mount Vite middleware in development, or serve built dist/ in production
   if (process.env.NODE_ENV !== 'production') {

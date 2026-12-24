@@ -29,10 +29,53 @@
   input:focus-visible,
   select:focus-visible,
   textarea:focus-visible,
-  button:focus-visible {
+  button:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible {
     outline: 2px solid #115e38;
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
+
+  tr[data-kb-row]:focus-visible {
+    outline: 2px solid #115e38;
+    outline-offset: -2px;
+    background-color: #ecfdf5 !important;
+  }
+}
+
+.kb-row-active {
+  background-color: #ecfdf5 !important;
+  box-shadow: inset 3px 0 0 #115e38;
+}
+
+.erp-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.55);
+  background-color: rgba(248, 250, 252, 0.92);
+  color: #334155;
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.08);
+  white-space: nowrap;
+}
+
+.erp-kbd-dark {
+  border-color: rgba(255, 255, 255, 0.3);
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  box-shadow: none;
+}
+
+.erp-kbd-lg {
+  font-size: 11px;
+  padding: 4px 7px;
+  border-radius: 6px;
 }
 
 .overflow-x-auto,

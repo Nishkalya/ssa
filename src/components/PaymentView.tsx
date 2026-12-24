@@ -42,6 +42,12 @@ import {
   RecordPaymentModal,
   PaymentVoucherDetailsModal,
 } from './PaymentModals';
+import {
+  ERP_SHORTCUT_EVENT,
+  ErpShortcutEventDetail,
+  getNextRowIndex,
+  isEditableElement,
+} from '../utils/keyboardShortcuts';
 
 interface PaymentViewProps {
   vendorBills: VendorBillSource[];
@@ -96,6 +102,10 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
   const [recordModalType, setRecordModalType] = useState<LedgerEntryType>('Vendor');
   const [recordModalRow, setRecordModalRow] = useState<PaymentLedgerRow | null>(null);
   const [detailsRow, setDetailsRow] = useState<PaymentLedgerRow | null>(null);
+  const [activeRowIndex, setActiveRowIndex] = useState<number>(-1);
+  const fromDateInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
+  const isRefreshingRef = useRef(false);
 
   // Close split dropdown when clicking outside
   useEffect(() => {
@@ -146,6 +156,108 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
       searchQuery,
     ]
   );
+
+  // Clamp active ledger row index on filter change
+  useEffect(() => {
+    setActiveRowIndex((prev) => {
+      if (filteredRows.length === 0) return -1;
+      if (prev >= filteredRows.length) return filteredRows.length - 1;
+      return prev;
+    });
+  }, [filteredRows.length]);
+
+  // Contextual keyboard shortcuts for Payment & Reconciliation
+  useEffect(() => {
+    const onShortcut = (evt: Event) => {
+      const custom = evt as CustomEvent<ErpShortcutEventDetail>;
+      const action = custom.detail?.action;
+      if (!action) return;
+
+      switch (action) {
+        case 'focus-date':
+          if (fromDateInputRef.current) {
+            custom.preventDefault();
+            fromDateInputRef.current.focus();
+            fromDateInputRef.current.scrollIntoView({ block: 'nearest' });
+          }
+          break;
+        case 'contra-payment':
+          if (!recordModalOpen && !detailsRow) {
+            custom.preventDefault();
+            setActiveTab('vendor');
+            openRecordModal('Vendor', null);
+          }
+          break;
+        case 'receipt':
+          if (!recordModalOpen && !detailsRow) {
+            custom.preventDefault();
+            setActiveTab('sales');
+            openRecordModal('Sale Order', null);
+          }
+          break;
+        case 'refresh-sync':
+          if (!isRefreshingRef.current) {
+            custom.preventDefault();
+            isRefreshingRef.current = true;
+            void handleRefreshClick().finally(() => {
+              isRefreshingRef.current = false;
+            });
+          }
+          break;
+        case 'escape':
+          if (showSplitMenu) {
+            custom.preventDefault();
+            setShowSplitMenu(false);
+          } else if (detailsRow) {
+            custom.preventDefault();
+            setDetailsRow(null);
+          } else if (recordModalOpen) {
+            custom.preventDefault();
+            setRecordModalOpen(false);
+            setRecordModalRow(null);
+          }
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+    return () => window.removeEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+  });
+
+  // ArrowUp / ArrowDown / Enter navigation for payment ledger rows
+  useEffect(() => {
+    const onRowNav = (e: KeyboardEvent) => {
+      if (recordModalOpen || detailsRow || showSplitMenu) return;
+      if (filteredRows.length === 0) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (isEditableElement(target)) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const nextIdx = getNextRowIndex(
+          activeRowIndex,
+          filteredRows.length,
+          e.key === 'ArrowDown' ? 'down' : 'up'
+        );
+        setActiveRowIndex(nextIdx);
+        const el = rowRefs.current[nextIdx];
+        el?.focus({ preventScroll: true });
+        el?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && activeRowIndex >= 0 && target?.tagName === 'TR') {
+        const row = filteredRows[activeRowIndex];
+        if (row) {
+          e.preventDefault();
+          setDetailsRow(row);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onRowNav);
+    return () => window.removeEventListener('keydown', onRowNav);
+  });
 
   // Party summary metrics when user clicks a party name in the table
   const selectedPartySummary = useMemo(() => {
@@ -252,10 +364,12 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
             type="button"
             onClick={() => void handleRefreshClick()}
             disabled={isRefreshing}
+            title="Refresh (Alt+R / Ctrl+R)"
             className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-60 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
+            <kbd className="erp-kbd hidden sm:inline-flex">Alt+R</kbd>
           </button>
 
           {/* Export CSV Button */}
@@ -273,19 +387,23 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
             <button
               type="button"
               onClick={() => openRecordModal('Vendor', null)}
+              title="Record Vendor Payment (F4)"
               className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Record Vendor Payment</span>
+              <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F4</kbd>
             </button>
           ) : activeTab === 'sales' ? (
             <button
               type="button"
               onClick={() => openRecordModal('Sale Order', null)}
+              title="Record Sales Receipt (F6)"
               className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               <span>Record Sales Receipt</span>
+              <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F6</kbd>
             </button>
           ) : activeTab === 'debit-notes' ? (
             <button
@@ -857,9 +975,12 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 <span>From</span>
               </label>
               <input
+                ref={fromDateInputRef}
                 id="payment-from-date"
                 type="date"
+                data-kb-date="true"
                 aria-label="From Date"
+                title="From Date (F2)"
                 value={fromDate}
                 onChange={(e) => setFromDate(e.target.value)}
                 className="w-full sm:w-auto px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#0D5C46]"
@@ -961,12 +1082,26 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredRows.map((row) => {
+                {filteredRows.map((row, rowIdx) => {
                   const isVendor = row.entryType === 'Vendor';
                   const isDebitNote = row.entryType === 'Debit Note';
                   const isPaid = row.status === 'Paid';
+                  const isKbActive = rowIdx === activeRowIndex;
                   return (
-                    <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr
+                      key={row.id}
+                      ref={(el) => {
+                        rowRefs.current[rowIdx] = el;
+                      }}
+                      data-kb-row="true"
+                      tabIndex={0}
+                      onClick={() => setActiveRowIndex(rowIdx)}
+                      onFocus={() => setActiveRowIndex(rowIdx)}
+                      aria-selected={isKbActive}
+                      className={`transition-colors cursor-pointer ${
+                        isKbActive ? 'kb-row-active' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
                       {/* Invoice / Voucher */}
                       <td className="py-2.5 pl-3 pr-2 whitespace-nowrap">
                         <button

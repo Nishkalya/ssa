@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Plus,
@@ -53,6 +53,12 @@ import { formatAttributionTimestamp } from '../utils/auditTrail';
 import { DebitCreditLedgerView } from './DebitCreditLedgerView';
 import { CompanyDetailProfile } from '../types/companyDetails';
 import { formatCompanyFullAddress, getActiveCompanyProfile } from '../utils/companyDetails';
+import {
+  ERP_SHORTCUT_EVENT,
+  ErpShortcutEventDetail,
+  getNextRowIndex,
+  isEditableElement,
+} from '../utils/keyboardShortcuts';
 
 interface PurchaseOrdersViewProps {
   orders: PurchaseOrder[];
@@ -120,6 +126,11 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   const [purchaseDate, setPurchaseDate] = useState('12/09/2026');
   const [itemSearchQuery, setItemSearchQuery] = useState('');
   const [showItemSuggestions, setShowItemSuggestions] = useState(false);
+  const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
+  const [activePoRowIndex, setActivePoRowIndex] = useState<number>(-1);
+  const purchaseDateInputRef = useRef<HTMLInputElement | null>(null);
+  const poRowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
+  const isSavingPoRef = useRef(false);
 
   // Quick Create Vendor shortcut modal state
   const [showQuickVendorModal, setShowQuickVendorModal] = useState(false);
@@ -495,8 +506,138 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
 
   const handleOpenCreateNew = () => {
     resetCreatePOForm(orders.length);
+    setShowDiscardConfirm(false);
     setViewMode('create');
   };
+
+  const isCreateFormDirty =
+    viewMode === 'create' &&
+    (lineItems.length > 0 || Boolean(selectedVendor) || Boolean(itemSearchQuery.trim()));
+
+  const requestExitCreateMode = () => {
+    if (isCreateFormDirty) {
+      setShowDiscardConfirm(true);
+      return;
+    }
+    setShowDiscardConfirm(false);
+    setViewMode('directory');
+  };
+
+  const handleSafeSavePO = (status: 'Pending Approval' | 'Draft') => {
+    if (isSavingPoRef.current) return;
+    isSavingPoRef.current = true;
+    try {
+      handleSavePO(status);
+    } finally {
+      window.setTimeout(() => {
+        isSavingPoRef.current = false;
+      }, 250);
+    }
+  };
+
+  // Clamp directory active row index
+  useEffect(() => {
+    setActivePoRowIndex((prev) => {
+      if (filteredOrders.length === 0) return -1;
+      if (prev >= filteredOrders.length) return filteredOrders.length - 1;
+      return prev;
+    });
+  }, [filteredOrders.length]);
+
+  // Contextual keyboard shortcuts for Purchase Orders
+  useEffect(() => {
+    const onShortcut = (evt: Event) => {
+      const custom = evt as CustomEvent<ErpShortcutEventDetail>;
+      const action = custom.detail?.action;
+      if (!action) return;
+
+      switch (action) {
+        case 'focus-date':
+          if (viewMode === 'create' && purchaseDateInputRef.current) {
+            custom.preventDefault();
+            purchaseDateInputRef.current.focus();
+            purchaseDateInputRef.current.select?.();
+          }
+          break;
+        case 'save':
+        case 'ctrl-enter':
+          if (viewMode === 'create' && !showQuickVendorModal && !showDiscardConfirm) {
+            custom.preventDefault();
+            handleSafeSavePO('Pending Approval');
+          }
+          break;
+        case 'purchase-orders':
+          if (viewMode === 'directory' && !viewingPo && !deleteTargetPo) {
+            custom.preventDefault();
+            handleOpenCreateNew();
+          }
+          break;
+        case 'escape':
+          if (showDiscardConfirm) {
+            custom.preventDefault();
+            setShowDiscardConfirm(false);
+          } else if (showQuickVendorModal) {
+            custom.preventDefault();
+            handleCloseQuickVendorModal();
+          } else if (deleteTargetPo) {
+            custom.preventDefault();
+            setDeleteTargetPo(null);
+          } else if (viewingPo) {
+            custom.preventDefault();
+            setViewingPo(null);
+          } else if (changingItemId) {
+            custom.preventDefault();
+            setChangingItemId(null);
+          } else if (showItemSuggestions) {
+            custom.preventDefault();
+            setShowItemSuggestions(false);
+          } else if (viewMode === 'create') {
+            custom.preventDefault();
+            requestExitCreateMode();
+          }
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+    return () => window.removeEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+  });
+
+  // ArrowUp / ArrowDown / Enter navigation for PO directory table
+  useEffect(() => {
+    const onRowNav = (e: KeyboardEvent) => {
+      if (viewMode !== 'directory' || viewingPo || deleteTargetPo) return;
+      if (filteredOrders.length === 0) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (isEditableElement(target)) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const nextIdx = getNextRowIndex(
+          activePoRowIndex,
+          filteredOrders.length,
+          e.key === 'ArrowDown' ? 'down' : 'up'
+        );
+        setActivePoRowIndex(nextIdx);
+        const el = poRowRefs.current[nextIdx];
+        el?.focus({ preventScroll: true });
+        el?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && activePoRowIndex >= 0 && target?.tagName === 'TR') {
+        const po = filteredOrders[activePoRowIndex];
+        if (po) {
+          e.preventDefault();
+          setViewModalTab('document');
+          setViewingPo(po);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onRowNav);
+    return () => window.removeEventListener('keydown', onRowNav);
+  });
 
   // SCREEN 2: Create Purchase Order (Matching image_8774f866.png)
   if (viewMode === 'create') {
@@ -505,7 +646,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         {/* Breadcrumb Header */}
         <div className="flex items-center gap-2 text-slate-500 text-sm">
           <button
-            onClick={() => setViewMode('directory')}
+            type="button"
+            onClick={requestExitCreateMode}
             className="inline-flex items-center gap-1.5 text-slate-600 hover:text-slate-900 font-medium cursor-pointer transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -518,7 +660,10 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         </div>
 
         {/* 1. Header Card with PO, Vendor, Billing Company & Date */}
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs space-y-4">
+        <div
+          data-kb-form="true"
+          className="bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs space-y-4"
+        >
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* PO Number */}
             <div>
@@ -613,7 +758,10 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
               </label>
               <div className="relative">
                 <input
+                  ref={purchaseDateInputRef}
                   type="text"
+                  data-kb-date="true"
+                  title="Purchase Date (F2)"
                   value={purchaseDate}
                   onChange={(e) => setPurchaseDate(e.target.value)}
                   className="w-full pl-3.5 pr-10 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
@@ -1006,27 +1154,74 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         <div className="flex flex-wrap items-center justify-end gap-2.5 sm:gap-3 pt-2">
           <button
             type="button"
-            onClick={() => setViewMode('directory')}
-            className="px-4 sm:px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
+            onClick={requestExitCreateMode}
+            className="inline-flex items-center gap-1.5 px-4 sm:px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
           >
-            Cancel
+            <span>Cancel</span>
+            <kbd className="erp-kbd hidden sm:inline-flex">Esc</kbd>
           </button>
           <button
             type="button"
-            onClick={() => handleSavePO('Draft')}
+            onClick={() => handleSafeSavePO('Draft')}
             className="px-4 sm:px-5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer shadow-2xs"
           >
             Save as Draft
           </button>
           <button
             type="button"
-            onClick={() => handleSavePO('Pending Approval')}
+            data-kb-final="true"
+            onClick={() => handleSafeSavePO('Pending Approval')}
+            title="Create Purchase Order (Ctrl+S)"
             className="px-4 sm:px-5 py-2 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-xl text-xs font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer"
           >
             <Check className="w-4 h-4" />
             <span>Create Purchase Order</span>
+            <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">Ctrl+S</kbd>
           </button>
         </div>
+
+        {/* Non-blocking Dirty Form Discard Confirm Modal */}
+        {showDiscardConfirm && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            data-testid="po-discard-confirm-modal"
+          >
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-sm p-5 space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-700 shrink-0">
+                  <AlertTriangle className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Discard unsaved PO?</h3>
+                  <p className="text-xs text-slate-500 mt-1">
+                    You have unsaved vendor or line-item entries. Leave without saving?
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDiscardConfirm(false)}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Keep Editing
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDiscardConfirm(false);
+                    setViewMode('directory');
+                  }}
+                  className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  Discard Changes
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Quick Create Vendor / Supplier Shortcut Modal */}
         {showQuickVendorModal && (
@@ -1244,11 +1439,14 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           </button>
 
           <button
+            type="button"
             onClick={handleOpenCreateNew}
+            title="Create New Purchase Order (F9)"
             className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Create New Purchase Order</span>
+            <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F9</kbd>
           </button>
         </div>
       </div>
@@ -1331,13 +1529,27 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredOrders.map((po) => {
+                {filteredOrders.map((po, poIdx) => {
                   const isPendingApproval = po.status === 'Pending Approval' || po.status === 'Draft';
                   const isApproved = !isPendingApproval;
                   const isDispatched =
                     po.status === 'Complete Receiving' || po.status === 'Closed';
+                  const isKbActive = poIdx === activePoRowIndex;
                   return (
-                    <tr key={po.id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr
+                      key={po.id}
+                      ref={(el) => {
+                        poRowRefs.current[poIdx] = el;
+                      }}
+                      data-kb-row="true"
+                      tabIndex={0}
+                      onClick={() => setActivePoRowIndex(poIdx)}
+                      onFocus={() => setActivePoRowIndex(poIdx)}
+                      aria-selected={isKbActive}
+                      className={`transition-colors cursor-pointer ${
+                        isKbActive ? 'kb-row-active' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
                       <td className="py-3 px-4 sm:px-5 whitespace-nowrap">
                         <div className="font-mono font-semibold text-slate-900">{po.poNumber}</div>
                         <div className="text-[10px] text-slate-400">

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -53,6 +53,12 @@ import {
 } from '../utils/tallySyncClient';
 import { formatINR } from '../utils/purchaseOrders';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
+import {
+  ERP_SHORTCUT_EVENT,
+  ErpShortcutEventDetail,
+  getNextRowIndex,
+  isEditableElement,
+} from '../utils/keyboardShortcuts';
 
 interface BillingTallyViewProps {
   vendorBills: VendorBillRecord[];
@@ -149,6 +155,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   const [isSyncingCloud, setIsSyncingCloud] = useState(false);
   const [isPushingTally, setIsPushingTally] = useState(false);
   const [syncDiagnostic, setSyncDiagnostic] = useState<TallyConnectionDiagnostic | null>(null);
+  const [activeRowIndex, setActiveRowIndex] = useState<number>(-1);
+  const fromDateInputRef = useRef<HTMLInputElement | null>(null);
+  const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
+  const isSyncingRef = useRef(false);
+  const isPushingRef = useRef(false);
+  const isTestingRef = useRef(false);
 
   // Cloud ERP & TallyPrime Connector Modal state
   const [showConnectorModal, setShowConnectorModal] = useState(false);
@@ -291,7 +303,8 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   // Refresh Local + Pull TallyPrime Port 9000 or Cloud ERP Endpoint via Server Proxy / Direct Browser
   const handleSyncCloudErp = async () => {
-    if (isSyncingCloud) return;
+    if (isSyncingCloud || isSyncingRef.current) return;
+    isSyncingRef.current = true;
     setIsSyncingCloud(true);
     try {
       await onRefreshData();
@@ -326,12 +339,14 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         onNotify?.('info', 'Refreshed finalized local bills and reconciliation status.');
       }
     } finally {
+      isSyncingRef.current = false;
       setIsSyncingCloud(false);
     }
   };
 
   const handleQuickTestBarConnection = async () => {
-    if (isTestingConnection) return;
+    if (isTestingConnection || isTestingRef.current) return;
+    isTestingRef.current = true;
     setIsTestingConnection(true);
     try {
       const diag = await testTallyConnection(cloudConfig);
@@ -343,6 +358,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       });
       onNotify?.(diag.ok ? 'success' : 'warning', diag.summary);
     } finally {
+      isTestingRef.current = false;
       setIsTestingConnection(false);
     }
   };
@@ -397,7 +413,8 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   };
 
   const handleTestModalConnection = async () => {
-    if (isTestingConnection) return;
+    if (isTestingConnection || isTestingRef.current) return;
+    isTestingRef.current = true;
     setIsTestingConnection(true);
     setConnectorError(null);
     try {
@@ -405,6 +422,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       const diag = await testTallyConnection(draft);
       setModalTestResult(diag);
     } finally {
+      isTestingRef.current = false;
       setIsTestingConnection(false);
     }
   };
@@ -519,6 +537,8 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       );
 
     if (shouldTryLivePush) {
+      if (isPushingRef.current) return;
+      isPushingRef.current = true;
       setIsPushingTally(true);
       try {
         const pushResult = await pushXmlToTallyServer(cloudConfig, xml);
@@ -541,6 +561,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         );
         return;
       } finally {
+        isPushingRef.current = false;
         setIsPushingTally(false);
       }
     }
@@ -568,6 +589,8 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       );
 
     if (shouldTryLivePush) {
+      if (isPushingRef.current) return;
+      isPushingRef.current = true;
       setIsPushingTally(true);
       try {
         const pushResult = await pushXmlToTallyServer(cloudConfig, xml);
@@ -589,6 +612,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         );
         return;
       } finally {
+        isPushingRef.current = false;
         setIsPushingTally(false);
       }
     }
@@ -646,6 +670,101 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     });
   };
 
+  // Clamp active table row index when filter changes
+  useEffect(() => {
+    setActiveRowIndex((prev) => {
+      if (filteredRows.length === 0) return -1;
+      if (prev >= filteredRows.length) return filteredRows.length - 1;
+      return prev;
+    });
+  }, [filteredRows.length]);
+
+  // Contextual TallyPrime shortcuts for Billing & Punch to Tally
+  useEffect(() => {
+    const onShortcut = (evt: Event) => {
+      const custom = evt as CustomEvent<ErpShortcutEventDetail>;
+      const action = custom.detail?.action;
+      if (!action) return;
+
+      switch (action) {
+        case 'configure':
+          custom.preventDefault();
+          handleOpenConnector();
+          break;
+        case 'refresh-sync':
+          custom.preventDefault();
+          void handleSyncCloudErp();
+          break;
+        case 'punch-or-print':
+          custom.preventDefault();
+          if (verifiedReadyRows.length > 0) {
+            void handlePunchAllVerified();
+          } else if (activeRowIndex >= 0 && filteredRows[activeRowIndex]) {
+            handlePreviewRowXml(filteredRows[activeRowIndex]);
+          } else if (filteredRows.length > 0) {
+            handlePreviewRowXml(filteredRows[0]);
+          } else {
+            onNotify?.('warning', 'No vouchers available to punch or preview.');
+          }
+          break;
+        case 'focus-date':
+          if (fromDateInputRef.current) {
+            custom.preventDefault();
+            fromDateInputRef.current.focus();
+            fromDateInputRef.current.scrollIntoView({ block: 'nearest' });
+          }
+          break;
+        case 'escape':
+          if (previewPayload) {
+            custom.preventDefault();
+            setPreviewPayload(null);
+          } else if (showConnectorModal) {
+            custom.preventDefault();
+            setShowConnectorModal(false);
+          }
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+    return () => window.removeEventListener(ERP_SHORTCUT_EVENT, onShortcut);
+  });
+
+  // ArrowUp / ArrowDown / Enter navigation for the reconciliation voucher table
+  useEffect(() => {
+    const handleRowNav = (e: KeyboardEvent) => {
+      if (showConnectorModal || previewPayload) return;
+      if (filteredRows.length === 0) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      if (isEditableElement(target)) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const nextIdx = getNextRowIndex(
+          activeRowIndex,
+          filteredRows.length,
+          e.key === 'ArrowDown' ? 'down' : 'up'
+        );
+        setActiveRowIndex(nextIdx);
+        const rowEl = rowRefs.current[nextIdx];
+        rowEl?.focus({ preventScroll: true });
+        rowEl?.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter' && activeRowIndex >= 0 && target?.tagName === 'TR') {
+        const row = filteredRows[activeRowIndex];
+        if (row) {
+          e.preventDefault();
+          handlePreviewRowXml(row);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleRowNav);
+    return () => window.removeEventListener('keydown', handleRowNav);
+  });
+
   return (
     <div className="space-y-5 pb-6 max-w-[1440px] mx-auto">
       {/* 1. HEADER & PRIMARY ACTIONS */}
@@ -661,10 +780,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             type="button"
             onClick={() => void handleSyncCloudErp()}
             disabled={isSyncingCloud}
+            title="Refresh Sync (Alt+R / Ctrl+R)"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs disabled:opacity-60 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
             <span>Refresh Sync</span>
+            <kbd className="erp-kbd hidden sm:inline-flex">Alt+R</kbd>
           </button>
 
           <button
@@ -689,10 +810,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             type="button"
             onClick={() => void handlePunchAllVerified()}
             disabled={verifiedReadyRows.length === 0 || isPushingTally}
+            title="Punch All Verified (Ctrl+P / Alt+P)"
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" />
             <span>Punch All Verified ({verifiedReadyRows.length})</span>
+            <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">Ctrl+P</kbd>
           </button>
         </div>
       </div>
@@ -852,6 +975,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             <button
               type="button"
               onClick={handleOpenConnector}
+              title="Configure Connector (F12)"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 text-xs font-semibold cursor-pointer shadow-2xs"
             >
               {cloudConfig.connected ? (
@@ -860,6 +984,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                 <Link2 className="w-3.5 h-3.5 text-[#115e38]" />
               )}
               <span>{cloudConfig.connected ? 'Configure Connector' : 'Connect Cloud ERP'}</span>
+              <kbd className="erp-kbd hidden sm:inline-flex">F12</kbd>
             </button>
           </div>
         </div>
@@ -970,8 +1095,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           {/* Search & Dates */}
           <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
             <input
+              ref={fromDateInputRef}
               type="date"
+              data-kb-date="true"
               aria-label="Filter from date"
+              title="Filter from date (F2)"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
               className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700"
@@ -1048,16 +1176,27 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredRows.map((row) => {
+                {filteredRows.map((row, rowIdx) => {
                   const isMismatch =
                     row.matchState === 'Mismatch' || row.matchState === 'Missing in Cloud';
                   const isPunched = row.syncStatus === 'Punched to Tally';
                   const isVerified = row.syncStatus === 'Verified';
+                  const isKbActive = rowIdx === activeRowIndex;
 
                   return (
                     <tr
                       key={row.id}
-                      className={`transition-colors ${
+                      ref={(el) => {
+                        rowRefs.current[rowIdx] = el;
+                      }}
+                      data-kb-row="true"
+                      tabIndex={0}
+                      onClick={() => setActiveRowIndex(rowIdx)}
+                      onFocus={() => setActiveRowIndex(rowIdx)}
+                      aria-selected={isKbActive}
+                      className={`transition-colors cursor-pointer ${
+                        isKbActive ? 'kb-row-active' : ''
+                      } ${
                         isMismatch
                           ? 'bg-rose-50/25 hover:bg-rose-50/45'
                           : isPunched
@@ -1607,9 +1746,10 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setShowConnectorModal(false)}
-                    className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
                   >
-                    Cancel
+                    <span>Cancel</span>
+                    <kbd className="erp-kbd hidden sm:inline-flex">Esc</kbd>
                   </button>
                   <button
                     type="submit"
@@ -1653,9 +1793,10 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewPayload(null)}
-                className="px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
               >
-                Close
+                <span>Close</span>
+                <kbd className="erp-kbd hidden sm:inline-flex">Esc</kbd>
               </button>
               <button
                 type="button"

@@ -14,6 +14,7 @@ import {
   ClipboardList,
   CreditCard,
   Database,
+  Keyboard,
   LayoutDashboard,
   LayoutGrid,
   Lock,
@@ -41,6 +42,16 @@ import {
 import { LoginPage } from './components/LoginPage';
 import { Sidebar } from './components/Sidebar';
 import { Toast, ToastMessage } from './components/Toast';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import {
+  dispatchErpShortcut,
+  focusFirstDateInput,
+  isActionShortcut,
+  isSearchField,
+  moveFocusToNextFormControl,
+  resolveGlobalShortcut,
+  shouldIgnoreKeyEvent,
+} from './utils/keyboardShortcuts';
 import { MasterCreationDashboard } from './components/MasterCreationDashboard';
 import {
   INITIAL_MASTER_RECORDS,
@@ -2777,6 +2788,199 @@ export default function App() {
       .slice(0, 4);
   }, [currentUser, activeScreenId]);
 
+  const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false);
+  const mainContentRef = useRef<HTMLElement | null>(null);
+
+  const navigateWithPermission = useCallback(
+    (moduleId: string, label: string) => {
+      if (!sessionUser) return;
+      if (!canAccessModule(currentUser, moduleId)) {
+        addToast('warning', `No permission to access ${label}.`);
+        return;
+      }
+      handleSelectScreen(moduleId);
+    },
+    [sessionUser, currentUser, handleSelectScreen, addToast]
+  );
+
+  // Global TallyPrime-style keyboard shortcuts (F1-F12, Ctrl/Alt combos, ?, Ctrl+K, Enter traversal, Esc)
+  useEffect(() => {
+    if (!sessionUser) return;
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+
+      // Tally-style Enter traversal inside forms (skips search boxes, textareas, buttons, links, autocomplete)
+      if (
+        e.key === 'Enter' &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !e.isComposing &&
+        !shortcutsModalOpen &&
+        target
+      ) {
+        const tag = target.tagName.toUpperCase();
+        const isInputOrSelect = tag === 'INPUT' || tag === 'SELECT';
+        const inputType = tag === 'INPUT' ? (target as HTMLInputElement).type.toLowerCase() : '';
+        const optOut =
+          target.getAttribute('data-kb-enter') === 'native' ||
+          target.getAttribute('aria-expanded') === 'true' ||
+          isSearchField(target);
+
+        if (
+          isInputOrSelect &&
+          !optOut &&
+          inputType !== 'submit' &&
+          inputType !== 'button' &&
+          inputType !== 'reset' &&
+          target.closest('[data-kb-form="true"]')
+        ) {
+          if (moveFocusToNextFormControl(target)) {
+            e.preventDefault();
+          }
+          return;
+        }
+      }
+
+      const action = resolveGlobalShortcut(e, target);
+      if (!action) return;
+
+      // Prevent duplicate triggers when keys are held down
+      if (isActionShortcut(action) && shouldIgnoreKeyEvent(e)) {
+        e.preventDefault();
+        return;
+      }
+
+      if (action === 'open-help') {
+        e.preventDefault();
+        setShortcutsModalOpen((prev) => !prev);
+        return;
+      }
+
+      // When the shortcuts modal is open, let its own Esc handler close it cleanly
+      if (shortcutsModalOpen) {
+        if (action === 'escape') {
+          e.preventDefault();
+          setShortcutsModalOpen(false);
+        } else {
+          e.preventDefault();
+        }
+        return;
+      }
+
+      if (action === 'escape') {
+        // Close top-level App modals first
+        if (permissionsUser) {
+          e.preventDefault();
+          setPermissionsUser(null);
+          return;
+        }
+        if (editUser) {
+          e.preventDefault();
+          setEditUser(null);
+          return;
+        }
+        if (resetUser) {
+          e.preventDefault();
+          setResetUser(null);
+          return;
+        }
+        if (deleteCandidate) {
+          e.preventDefault();
+          setDeleteCandidate(null);
+          return;
+        }
+        // Offer Escape to the active screen view
+        const handledByView = dispatchErpShortcut('escape', e);
+        if (!handledByView && mobileMenuOpen) {
+          e.preventDefault();
+          setMobileMenuOpen(false);
+        }
+        return;
+      }
+
+      // Prevent native browser behaviors for handled ERP keys
+      if (
+        action === 'company-detail' ||
+        action === 'focus-date' ||
+        action === 'contra-payment' ||
+        action === 'payment' ||
+        action === 'receipt' ||
+        action === 'debit-credit' ||
+        action === 'sale-orders' ||
+        action === 'purchase-orders' ||
+        action === 'configure' ||
+        action === 'save' ||
+        action === 'punch-or-print' ||
+        action === 'refresh-sync' ||
+        action === 'ctrl-enter'
+      ) {
+        e.preventDefault();
+      }
+
+      // Offer shortcut to the active view first (allows contextual overrides like F12 Connector, Ctrl+S Save, F4 Vendor Pay)
+      const consumed = dispatchErpShortcut(action, e);
+      if (consumed) return;
+
+      switch (action) {
+        case 'company-detail':
+          navigateWithPermission('company-detail', 'Company Detail');
+          break;
+        case 'focus-date': {
+          const focused = focusFirstDateInput(mainContentRef.current);
+          if (!focused) {
+            addToast('info', 'No date field on this screen.');
+          }
+          break;
+        }
+        case 'contra-payment':
+        case 'payment':
+        case 'receipt':
+          navigateWithPermission('payment', 'Payment');
+          break;
+        case 'debit-credit':
+          navigateWithPermission('debit-credit-notes', 'Debit & Credit Notes');
+          break;
+        case 'sale-orders':
+          navigateWithPermission('sale-orders', 'Sale Orders');
+          break;
+        case 'purchase-orders':
+          navigateWithPermission('purchase-orders', 'Purchase Orders');
+          break;
+        case 'configure':
+          if (activeScreenId === 'billing-tally') return;
+          navigateWithPermission('company-detail', 'Company Detail');
+          break;
+        case 'punch-or-print':
+          window.print();
+          break;
+        case 'refresh-sync':
+          void hydrateFromSupabase(true);
+          addToast('info', 'Refreshing ERP data...');
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [
+    sessionUser,
+    shortcutsModalOpen,
+    permissionsUser,
+    editUser,
+    resetUser,
+    deleteCandidate,
+    mobileMenuOpen,
+    activeScreenId,
+    navigateWithPermission,
+    addToast,
+    hydrateFromSupabase,
+  ]);
+
   // Native database Login Page when no active user session is present
   if (!sessionUser) {
     return (
@@ -2842,10 +3046,28 @@ export default function App() {
               </span>
             </div>
           </div>
+
+          {/* Right: Compact Keyboard Shortcuts trigger */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShortcutsModalOpen(true)}
+              data-testid="open-shortcuts-btn"
+              title="Keyboard Shortcuts (? or Ctrl+K)"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-emerald-50 hover:border-emerald-300 text-slate-700 hover:text-emerald-900 text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <Keyboard className="w-3.5 h-3.5 text-emerald-700" />
+              <span className="hidden sm:inline">Shortcuts</span>
+              <kbd className="erp-kbd hidden md:inline-flex">?</kbd>
+            </button>
+          </div>
         </header>
 
         {/* Content Body (extra bottom padding on mobile to clear sticky bottom tab bar) */}
-        <main className="flex-1 px-3 sm:px-5 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-6 w-full min-w-0">
+        <main
+          ref={mainContentRef}
+          className="flex-1 px-3 sm:px-5 lg:px-8 py-4 sm:py-6 pb-24 lg:pb-6 w-full min-w-0"
+        >
           {supabaseError && (
             <div
               role="alert"
@@ -3306,6 +3528,13 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      {/* Keyboard Shortcuts Cheat Sheet (? / Ctrl+K / Alt+F1) */}
+      <KeyboardShortcutsModal
+        isOpen={shortcutsModalOpen}
+        onClose={() => setShortcutsModalOpen(false)}
+        activeScreenName={activeModuleName}
+      />
 
       {/* Toast notifications */}
       <Toast toasts={toasts} onDismiss={handleDismissToast} />
