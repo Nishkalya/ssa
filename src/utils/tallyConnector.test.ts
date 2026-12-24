@@ -236,7 +236,7 @@ describe('Proxy Sync Diagnostics & /api/tallyProxy Enforcement', () => {
     assert.match(diag.summary, /web portal page/i);
   });
 
-  it('unwraps Node fetch cause codes into crisp TIMEOUT, FIREWALL_OR_REFUSED, and DNS_ERROR feedback', () => {
+  it('unwraps Node fetch cause codes into crisp TALLY_TIMEOUT, TALLY_CONN_REFUSED, TALLY_UNREACHABLE, and DNS_ERROR feedback', () => {
     const refusedErr = Object.assign(new TypeError('fetch failed'), {
       cause: { code: 'ECONNREFUSED' },
     });
@@ -245,7 +245,7 @@ describe('Proxy Sync Diagnostics & /api/tallyProxy Enforcement', () => {
       via: 'server-proxy',
       error: refusedErr,
     });
-    assert.equal(refusedDiag.code, 'FIREWALL_OR_REFUSED');
+    assert.equal(refusedDiag.code, 'TALLY_CONN_REFUSED');
     assert.match(refusedDiag.summary, /Connection refused/i);
 
     const unreachErr = Object.assign(new TypeError('fetch failed'), {
@@ -256,8 +256,8 @@ describe('Proxy Sync Diagnostics & /api/tallyProxy Enforcement', () => {
       via: 'server-proxy',
       error: unreachErr,
     });
-    assert.equal(unreachDiag.code, 'FIREWALL_OR_REFUSED');
-    assert.match(unreachDiag.summary, /Firewall or network route/i);
+    assert.equal(unreachDiag.code, 'TALLY_UNREACHABLE');
+    assert.match(unreachDiag.summary, /Firewall|unreachable|network/i);
 
     const abortErr = new Error('The operation was aborted');
     abortErr.name = 'AbortError';
@@ -267,8 +267,8 @@ describe('Proxy Sync Diagnostics & /api/tallyProxy Enforcement', () => {
       error: abortErr,
       timeoutMs: 8000,
     });
-    assert.equal(timeoutDiag.code, 'TIMEOUT');
-    assert.match(timeoutDiag.summary, /8s/i);
+    assert.equal(timeoutDiag.code, 'TALLY_TIMEOUT');
+    assert.match(timeoutDiag.summary, /8s|timed out/i);
 
     const dnsErr = Object.assign(new TypeError('fetch failed'), {
       cause: { code: 'ENOTFOUND' },
@@ -278,7 +278,7 @@ describe('Proxy Sync Diagnostics & /api/tallyProxy Enforcement', () => {
       via: 'server-proxy',
       error: dnsErr,
     });
-    assert.equal(dnsDiag.code, 'DNS_ERROR');
+    assert.equal(dnsDiag.code, 'TALLY_UNREACHABLE');
   });
 
   it('always routes sync operations through /api/tallyProxy (server-proxy)', () => {

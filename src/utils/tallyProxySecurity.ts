@@ -62,13 +62,17 @@ function isBlockedHostname(hostname: string): boolean {
   return false;
 }
 
-function matchesAllowlistPattern(hostname: string, pattern: string): boolean {
+function matchesAllowlistPattern(hostname: string, hostWithPort: string, pattern: string): boolean {
   const h = hostname.toLowerCase();
-  const p = pattern.trim().toLowerCase();
+  const hp = hostWithPort.toLowerCase();
+  const p = pattern.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
   if (!p) return false;
   if (p.startsWith('*.')) {
     const suffix = p.slice(1); // ".tallycloud.in"
     return h.endsWith(suffix) && h.length > suffix.length;
+  }
+  if (p.includes(':')) {
+    return hp === p;
   }
   return h === p;
 }
@@ -193,7 +197,10 @@ export function validateProxyTargetUrl(
     };
   }
 
-  const allowed = allowedHosts.some((pattern) => matchesAllowlistPattern(hostname, pattern));
+  const hostWithPort = parsed.host.toLowerCase();
+  const allowed = allowedHosts.some((pattern) =>
+    matchesAllowlistPattern(hostname, hostWithPort, pattern)
+  );
   if (!allowed) {
     return {
       valid: false,
