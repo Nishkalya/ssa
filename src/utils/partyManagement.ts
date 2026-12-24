@@ -151,3 +151,70 @@ export function updateParty(
 export function deleteParty(parties: PartyRecord[], id: string): PartyRecord[] {
   return parties.filter((p) => p.id !== id);
 }
+
+export function generateNextVendorCode(
+  parties: PartyRecord[],
+  reservedCodes: string[] = ['VND-001', 'VND-002']
+): string {
+  const existing = new Set<string>(
+    [...reservedCodes, ...parties.map((p) => p.code)].map((c) => c.trim().toUpperCase())
+  );
+
+  let maxNum = 0;
+  for (const code of existing) {
+    const match = /^VND-(\d+)$/.exec(code);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num > maxNum) maxNum = num;
+    }
+  }
+
+  let next = maxNum + 1;
+  let candidate = `VND-${String(next).padStart(3, '0')}`;
+  while (existing.has(candidate)) {
+    next += 1;
+    candidate = `VND-${String(next).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
+export function buildQuickVendorParty(
+  parties: PartyRecord[],
+  input: NewPartyFormData
+): { party?: PartyRecord; updatedParties?: PartyRecord[]; errors?: PartyValidationErrors } {
+  const normalizedCode = (input.code || '').trim().toUpperCase() || generateNextVendorCode(parties);
+  const normalizedName = (input.name || '').trim();
+  const payload: NewPartyFormData = {
+    ...input,
+    partyType: input.partyType || 'Vendor',
+    code: normalizedCode,
+    name: normalizedName,
+  };
+
+  const errors = validatePartyForm(payload);
+
+  if (
+    !errors.code &&
+    parties.some((p) => p.code.trim().toUpperCase() === normalizedCode)
+  ) {
+    errors.code = `Party Code ${normalizedCode} already exists.`;
+  }
+
+  if (
+    !errors.name &&
+    parties.some((p) => p.name.trim().toLowerCase() === normalizedName.toLowerCase())
+  ) {
+    errors.name = `A party named "${normalizedName}" already exists.`;
+  }
+
+  if (Object.keys(errors).length > 0) {
+    return { errors };
+  }
+
+  const updatedParties = createParty(parties, payload);
+  return {
+    party: updatedParties[0],
+    updatedParties,
+  };
+}
+

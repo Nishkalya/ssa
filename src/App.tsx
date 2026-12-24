@@ -1915,6 +1915,20 @@ export default function App() {
     }
   };
 
+  const handleQuickCreateVendor = (newParty: PartyRecord) => {
+    setPartyList((prev) => [newParty, ...prev]);
+    logAuditEvent({
+      action: 'CREATED',
+      moduleKey: 'master-creation',
+      moduleName: 'Master Creation · Party List',
+      recordId: newParty.id,
+      recordReference: newParty.code,
+      summary: `Quick-created vendor ${newParty.name} (${newParty.code}) from Purchase Order`,
+      snapshot: newParty,
+    });
+    addToast('success', `Vendor ${newParty.name} (${newParty.code}) created and selected.`);
+  };
+
   const permittedModules = useMemo(
     () => (sessionUser ? getPermittedModules(sessionUser, ERP_MODULES) : []),
     [sessionUser]
@@ -3011,6 +3025,7 @@ export default function App() {
                 onPreviewDeletePO={handlePreviewDeletePO}
                 onDeletePO={handleDeletePO}
                 onCreateDebitCreditNote={handleCreateDebitCreditNote}
+                onQuickCreateVendor={handleQuickCreateVendor}
                 onLogAuditEvent={(params) =>
                   logAuditEvent({
                     action: params.action,

@@ -35,7 +35,16 @@ import {
   formatINR,
 } from '../utils/purchaseOrders';
 import { ItemRecord } from '../types/itemManagement';
-import { PartyRecord } from '../types/partyManagement';
+import {
+  NewPartyFormData,
+  PartyRecord,
+  PartyType,
+  PartyValidationErrors,
+} from '../types/partyManagement';
+import {
+  buildQuickVendorParty,
+  generateNextVendorCode,
+} from '../utils/partyManagement';
 import { PaymentTransaction } from '../types/payment';
 import { DebitCreditNoteRecord } from '../types/debitCredit';
 import type { VendorBillRecord } from './PurchaseReceivingView';
@@ -62,6 +71,7 @@ interface PurchaseOrdersViewProps {
   onPreviewDeletePO?: (poId: string) => PurchaseOrderCascadeSummary | null;
   onDeletePO?: (poId: string) => void;
   onCreateDebitCreditNote?: (note: DebitCreditNoteRecord) => void;
+  onQuickCreateVendor?: (newParty: PartyRecord) => void;
   onLogAuditEvent?: (params: {
     action: 'CREATED' | 'UPDATED' | 'APPROVED';
     recordId: string;
@@ -88,6 +98,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   onPreviewDeletePO,
   onDeletePO,
   onCreateDebitCreditNote,
+  onQuickCreateVendor,
   onLogAuditEvent,
 }) => {
   const activeCompany = useMemo(
@@ -110,20 +121,51 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   const [itemSearchQuery, setItemSearchQuery] = useState('');
   const [showItemSuggestions, setShowItemSuggestions] = useState(false);
 
-  // Initial line item matching screenshot
-  const [lineItems, setLineItems] = useState<POLineItem[]>([
-    {
-      id: 'po-item-1',
-      itemCode: 'ITM-01',
-      itemName: 'ADHESIVE TAPE - ABRO MASKING',
-      itemSize: '1 INCH X 25 MTR',
-      rate: 20.3,
-      gstPercent: 0,
-      uom: 'ROLL',
-      qty: 1,
-      amount: 20.3,
-    },
-  ]);
+  // Quick Create Vendor shortcut modal state
+  const [showQuickVendorModal, setShowQuickVendorModal] = useState(false);
+  const [quickVendorForm, setQuickVendorForm] = useState<NewPartyFormData>({
+    partyType: 'Vendor',
+    code: '',
+    name: '',
+    gstNumber: '',
+    phoneNumber: '',
+    address: '',
+  });
+  const [quickVendorErrors, setQuickVendorErrors] = useState<PartyValidationErrors>({});
+
+  const handleOpenQuickVendorModal = () => {
+    setQuickVendorForm({
+      partyType: 'Vendor',
+      code: generateNextVendorCode(partyList),
+      name: '',
+      gstNumber: '',
+      phoneNumber: '',
+      address: '',
+    });
+    setQuickVendorErrors({});
+    setShowQuickVendorModal(true);
+  };
+
+  const handleCloseQuickVendorModal = () => {
+    setShowQuickVendorModal(false);
+    setQuickVendorErrors({});
+  };
+
+  const handleSubmitQuickVendor = (e: React.FormEvent) => {
+    e.preventDefault();
+    const result = buildQuickVendorParty(partyList, quickVendorForm);
+    if (result.errors || !result.party) {
+      setQuickVendorErrors(result.errors || { name: 'Please enter valid vendor details.' });
+      return;
+    }
+
+    onQuickCreateVendor?.(result.party);
+    setSelectedVendor(result.party.name);
+    setShowQuickVendorModal(false);
+    setQuickVendorErrors({});
+  };
+
+  const [lineItems, setLineItems] = useState<POLineItem[]>([]);
 
   // Counts for Directory Tabs
   const counts = useMemo(() => calculatePOCounts(orders), [orders]);
@@ -261,6 +303,19 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
 
   const [editingPoId, setEditingPoId] = useState<string | null>(null);
 
+  const resetCreatePOForm = (nextOrderCount: number = orders.length) => {
+    setEditingPoId(null);
+    setPoNumber(`PO-${nextOrderCount + 101}`);
+    setSelectedVendor('');
+    setSelectedCompanyId(activeCompany.id);
+    setPurchaseDate('12/09/2026');
+    setLineItems([]);
+    setItemSearchQuery('');
+    setShowItemSuggestions(false);
+    setChangingItemId(null);
+    setChangeItemSearch('');
+  };
+
   // Submit PO (Create or Edit)
   const handleSavePO = (status: POStatus = 'Pending Approval') => {
     if (lineItems.length === 0) return;
@@ -270,6 +325,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
       selectedCompanyId || undefined
     );
     const nowIso = new Date().toISOString();
+    const clonedItems = lineItems.map((item) => ({ ...item }));
 
     if (editingPoId) {
       let editedSnapshot: PurchaseOrder | null = null;
@@ -282,7 +338,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           companyProfileId: resolvedCompany.id,
           companyName: resolvedCompany.companyName,
           purchaseDate,
-          items: lineItems,
+          items: clonedItems,
           subtotal: totals.subtotal,
           totalGst: totals.totalGst,
           grandTotal: totals.grandTotal,
@@ -313,7 +369,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         companyProfileId: resolvedCompany.id,
         companyName: resolvedCompany.companyName,
         purchaseDate,
-        items: lineItems,
+        items: clonedItems,
         subtotal: totals.subtotal,
         totalGst: totals.totalGst,
         grandTotal: totals.grandTotal,
@@ -326,7 +382,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
       onCreatePO(newPO);
     }
 
-    setEditingPoId(null);
+    const nextOrderCount = editingPoId ? orders.length : orders.length + 1;
+    resetCreatePOForm(nextOrderCount);
     setViewMode('directory');
     setActiveTab('Pending Approval');
   };
@@ -338,7 +395,11 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
     setSelectedVendor(po.vendorName);
     setSelectedCompanyId(po.companyProfileId || activeCompany.id);
     setPurchaseDate(po.purchaseDate);
-    setLineItems(po.items);
+    setLineItems(po.items.map((item) => ({ ...item })));
+    setItemSearchQuery('');
+    setShowItemSuggestions(false);
+    setChangingItemId(null);
+    setChangeItemSearch('');
     setViewMode('create');
   };
 
@@ -433,24 +494,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   };
 
   const handleOpenCreateNew = () => {
-    setEditingPoId(null);
-    setPoNumber(`PO-${orders.length + 101}`);
-    setSelectedVendor('');
-    setSelectedCompanyId(activeCompany.id);
-    setPurchaseDate('12/09/2026');
-    setLineItems([
-      {
-        id: 'po-item-1',
-        itemCode: 'ITM-01',
-        itemName: 'ADHESIVE TAPE - ABRO MASKING',
-        itemSize: '1 INCH X 25 MTR',
-        rate: 20.3,
-        gstPercent: 0,
-        uom: 'ROLL',
-        qty: 1,
-        amount: 20.3,
-      },
-    ]);
+    resetCreatePOForm(orders.length);
     setViewMode('create');
   };
 
@@ -513,14 +557,33 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
             </div>
 
             {/* Vendor / Supplier */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                Vendor / Supplier
-              </label>
+            <div data-testid="po-vendor-field-div">
+              <div className="flex items-center justify-between gap-2 mb-1.5 h-4">
+                <label className="block text-xs font-semibold text-slate-700 leading-4">
+                  Vendor / Supplier
+                </label>
+                <button
+                  type="button"
+                  data-testid="po-quick-create-vendor-btn"
+                  onClick={handleOpenQuickVendorModal}
+                  className="inline-flex items-center gap-1 text-[11px] leading-none font-semibold text-[#115e38] hover:text-[#0d4a2c] hover:bg-emerald-50 px-1.5 py-0.5 -my-0.5 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                  title="Quick create new Vendor / Supplier"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Quick Create</span>
+                </button>
+              </div>
               <div className="relative">
                 <select
+                  data-testid="po-vendor-select"
                   value={selectedVendor}
-                  onChange={(e) => setSelectedVendor(e.target.value)}
+                  onChange={(e) => {
+                    if (e.target.value === '__quick_create_vendor__') {
+                      handleOpenQuickVendorModal();
+                      return;
+                    }
+                    setSelectedVendor(e.target.value);
+                  }}
                   className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38] appearance-none pr-9 cursor-pointer"
                 >
                   <option value="">Select vendor...</option>
@@ -534,6 +597,9 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                   </option>
                   <option value="National Adhesives & Tapes">
                     National Adhesives & Tapes (VND-002)
+                  </option>
+                  <option value="__quick_create_vendor__">
+                    + Create New Vendor / Supplier...
                   </option>
                 </select>
                 <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -961,6 +1027,192 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
             <span>Create Purchase Order</span>
           </button>
         </div>
+
+        {/* Quick Create Vendor / Supplier Shortcut Modal */}
+        {showQuickVendorModal && (
+          <div
+            className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="quick-create-vendor-title"
+            data-testid="po-quick-create-vendor-modal"
+          >
+            <div className="bg-white border border-slate-200 rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+              <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
+                <div>
+                  <h2
+                    id="quick-create-vendor-title"
+                    className="text-sm font-bold text-slate-900"
+                  >
+                    Quick Create Vendor / Supplier
+                  </h2>
+                  <p className="text-[11px] text-slate-500">
+                    Saves to Party Master and selects immediately for this PO.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCloseQuickVendorModal}
+                  aria-label="Close quick create vendor modal"
+                  className="p-1 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmitQuickVendor} className="p-5 space-y-3.5">
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Vendor Code *
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="quick-vendor-code-input"
+                      value={quickVendorForm.code}
+                      onChange={(e) =>
+                        setQuickVendorForm((prev) => ({
+                          ...prev,
+                          code: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      placeholder="VND-003"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                    />
+                    {quickVendorErrors.code && (
+                      <p className="text-[11px] text-rose-600 mt-1">{quickVendorErrors.code}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Party Type *
+                    </label>
+                    <select
+                      data-testid="quick-vendor-type-select"
+                      value={quickVendorForm.partyType}
+                      onChange={(e) =>
+                        setQuickVendorForm((prev) => ({
+                          ...prev,
+                          partyType: e.target.value as PartyType,
+                        }))
+                      }
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                    >
+                      <option value="Vendor">Vendor</option>
+                      <option value="Both">Both (Vendor &amp; Customer)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Vendor / Legal Business Name *
+                  </label>
+                  <input
+                    type="text"
+                    autoFocus
+                    data-testid="quick-vendor-name-input"
+                    value={quickVendorForm.name}
+                    onChange={(e) =>
+                      setQuickVendorForm((prev) => ({ ...prev, name: e.target.value }))
+                    }
+                    placeholder="e.g. Bharat Kraft Paper Mills Pvt Ltd"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                  />
+                  {quickVendorErrors.name && (
+                    <p className="text-[11px] text-rose-600 mt-1">{quickVendorErrors.name}</p>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      GSTIN (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="quick-vendor-gst-input"
+                      value={quickVendorForm.gstNumber || ''}
+                      onChange={(e) =>
+                        setQuickVendorForm((prev) => ({
+                          ...prev,
+                          gstNumber: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      maxLength={15}
+                      placeholder="07AAAAA0000A1Z5"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                    />
+                    {quickVendorErrors.gstNumber && (
+                      <p className="text-[11px] text-rose-600 mt-1">
+                        {quickVendorErrors.gstNumber}
+                      </p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      Phone Number (Optional)
+                    </label>
+                    <input
+                      type="text"
+                      data-testid="quick-vendor-phone-input"
+                      value={quickVendorForm.phoneNumber || ''}
+                      onChange={(e) =>
+                        setQuickVendorForm((prev) => ({
+                          ...prev,
+                          phoneNumber: e.target.value,
+                        }))
+                      }
+                      placeholder="9811023456"
+                      className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                    />
+                    {quickVendorErrors.phoneNumber && (
+                      <p className="text-[11px] text-rose-600 mt-1">
+                        {quickVendorErrors.phoneNumber}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Address (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    data-testid="quick-vendor-address-input"
+                    value={quickVendorForm.address || ''}
+                    onChange={(e) =>
+                      setQuickVendorForm((prev) => ({ ...prev, address: e.target.value }))
+                    }
+                    placeholder="Industrial Area, City, State"
+                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                  />
+                </div>
+
+                <div className="pt-2 flex items-center justify-end gap-2 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={handleCloseQuickVendorModal}
+                    className="px-3.5 py-2 border border-slate-200 rounded-lg text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    data-testid="quick-vendor-submit-btn"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-xs font-semibold cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Save &amp; Select Vendor</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* Change Item Toast Notification */}
         {changeToast?.visible && (

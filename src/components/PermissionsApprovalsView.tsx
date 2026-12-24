@@ -22,6 +22,66 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
 }) => {
   return (
     <div className="space-y-6">
+      {/* Function & Module Access Explanation Banner */}
+      <div className="bg-gradient-to-br from-slate-900 via-slate-800 to-[#115e38] text-white rounded-2xl p-6 shadow-sm space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-white/10 border border-white/20 text-emerald-400">
+            <ShieldCheck className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base font-bold text-white tracking-tight">
+              Function-Level &amp; Module Access Control Guide
+            </h2>
+            <p className="text-xs text-slate-300">
+              Granular security governance powering every action and workspace module in Shobhit Sales Agencies ERP.
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-3 pt-2">
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              1. Read (View)
+            </span>
+            <p className="text-[11px] text-slate-200 leading-relaxed">
+              Allows viewing records, dashboards, ledger statements, and searching directory tables.
+            </p>
+          </div>
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              2. Create (Add)
+            </span>
+            <p className="text-[11px] text-slate-200 leading-relaxed">
+              Enables creating new Purchase Orders, Sales Orders, GRNs, items, parties, and vouchers.
+            </p>
+          </div>
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              3. Edit (Modify)
+            </span>
+            <p className="text-[11px] text-slate-200 leading-relaxed">
+              Grants permission to update draft documents, modify quantities, and adjust profile master details.
+            </p>
+          </div>
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              4. Delete (Remove)
+            </span>
+            <p className="text-[11px] text-slate-200 leading-relaxed">
+              Strictly restricted to Admin users for cascading record deletions, audit logs, and safety reversals.
+            </p>
+          </div>
+          <div className="bg-white/10 border border-white/15 rounded-xl p-3.5 space-y-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+              5. Approve (Sign-off)
+            </span>
+            <p className="text-[11px] text-slate-200 leading-relaxed">
+              Authorizes workflow approval, Tally syncing sign-offs, and high-value payment authorizations.
+            </p>
+          </div>
+        </div>
+      </div>
+
       {/* Overview Info Card */}
       <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
@@ -31,7 +91,7 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                14 Enterprise Workspace Modules & Approval Policy
+                17 Enterprise Workspace Modules &amp; Approval Policy
               </h2>
               <p className="text-xs text-slate-500">
                 Live RBAC module matrix enforced upon user sign-in

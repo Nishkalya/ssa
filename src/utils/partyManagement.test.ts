@@ -9,6 +9,8 @@ import {
   updateParty,
   deleteParty,
   validatePartyForm,
+  generateNextVendorCode,
+  buildQuickVendorParty,
 } from './partyManagement';
 import { PartyRecord } from '../types/partyManagement';
 
@@ -131,3 +133,50 @@ test('Update and delete party modify the directory properly', () => {
   assert.equal(remaining.length, 1);
   assert.equal(remaining.find((p) => p.id === 'pty-1'), undefined);
 });
+
+test('generateNextVendorCode avoids reserved and existing codes', () => {
+  assert.equal(generateNextVendorCode([]), 'VND-003');
+  assert.equal(generateNextVendorCode(SAMPLE_PARTIES), 'VND-003');
+  const withHighCode: PartyRecord[] = [
+    ...SAMPLE_PARTIES,
+    {
+      id: 'pty-9',
+      code: 'VND-009',
+      name: 'Metro Paper Mills',
+      partyType: 'Vendor',
+      lastUpdated: 'Today',
+      status: 'Active',
+    },
+  ];
+  assert.equal(generateNextVendorCode(withHighCode), 'VND-010');
+});
+
+test('buildQuickVendorParty validates duplicates and creates normalized vendor', () => {
+  const dupCode = buildQuickVendorParty(SAMPLE_PARTIES, {
+    partyType: 'Vendor',
+    code: 'vnd-001',
+    name: 'Fresh Packaging Co',
+  });
+  assert.equal(Boolean(dupCode.errors?.code), true);
+
+  const dupName = buildQuickVendorParty(SAMPLE_PARTIES, {
+    partyType: 'Vendor',
+    code: 'VND-004',
+    name: 'apex packaging & boards',
+  });
+  assert.equal(Boolean(dupName.errors?.name), true);
+
+  const ok = buildQuickVendorParty(SAMPLE_PARTIES, {
+    partyType: 'Vendor',
+    code: '',
+    name: 'Bharat Kraft Suppliers',
+    gstNumber: '07CCCCC2222C1Z7',
+    phoneNumber: '9810011223',
+    address: 'Sector 63, Noida',
+  });
+  assert.equal(ok.errors, undefined);
+  assert.equal(ok.party?.code, 'VND-003');
+  assert.equal(ok.party?.name, 'Bharat Kraft Suppliers');
+  assert.equal(ok.updatedParties?.length, 3);
+});
+
