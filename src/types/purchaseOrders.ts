@@ -36,6 +36,8 @@ export interface PurchaseOrder {
   poNumber: string;
   vendorId?: string;
   vendorName: string;
+  companyProfileId?: string;
+  companyName?: string;
   purchaseDate: string;
   items: POLineItem[];
   subtotal: number;

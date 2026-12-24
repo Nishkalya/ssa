@@ -515,12 +515,14 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
 
 interface PaymentVoucherDetailsModalProps {
   row: PaymentLedgerRow | null;
+  activeCompany?: import('../types/companyDetails').CompanyDetailProfile;
   onClose: () => void;
   onRecordMore: (row: PaymentLedgerRow) => void;
 }
 
 export const PaymentVoucherDetailsModal: React.FC<PaymentVoucherDetailsModalProps> = ({
   row,
+  activeCompany,
   onClose,
   onRecordMore,
 }) => {
@@ -731,7 +733,9 @@ export const PaymentVoucherDetailsModal: React.FC<PaymentVoucherDetailsModalProp
                 {row.transactions[0]?.createdBy || row.createdBy || 'System'}
               </strong>
             </span>
-            <span className="font-mono">Shobhit Sales Agencies ERP</span>
+            <span className="font-mono">
+              {activeCompany?.companyName || 'SHOBHIT SALES AGENCIES'}
+            </span>
           </div>
         </div>
 
@@ -765,7 +769,8 @@ export const PaymentVoucherDetailsModal: React.FC<PaymentVoucherDetailsModalProp
                 downloadPaymentReceiptPdf(
                   row,
                   null,
-                  row.transactions[0]?.createdBy || row.createdBy || 'Admin'
+                  row.transactions[0]?.createdBy || row.createdBy || 'Admin',
+                  activeCompany
                 )
               }
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"

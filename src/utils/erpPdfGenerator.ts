@@ -3,6 +3,12 @@ import { SaleOrder } from '../types/saleOrders';
 import { PaymentLedgerRow, PaymentTransaction } from '../types/payment';
 import type { GRNRecord, VendorBillRecord } from '../components/PurchaseReceivingView';
 import { formatAttributionTimestamp } from './auditTrail';
+import { CompanyDetailProfile } from '../types/companyDetails';
+import { DEFAULT_COMPANY_PROFILES, formatCompanyFullAddress } from './companyDetails';
+
+function resolvePdfCompany(company?: CompanyDetailProfile | null): CompanyDetailProfile {
+  return company || DEFAULT_COMPANY_PROFILES[0];
+}
 
 function escapePdfText(input: string): string {
   const ascii = String(input || '')
@@ -75,7 +81,12 @@ function makePdfHelpers() {
   const drawLine = (x1: number, y1: number, x2: number, y2: number, width: number = 0.6) => {
     commands.push(`${width} w ${x1} ${y1} m ${x2} ${y2} l S`);
   };
-  const drawAttributionFooter = (createdBy: string, createdAt?: string, approvedBy?: string) => {
+  const drawAttributionFooter = (
+    createdBy: string,
+    createdAt?: string,
+    approvedBy?: string,
+    companyName?: string
+  ) => {
     drawLine(42, 74, 553, 74, 0.5);
     const creatorLabel = `Created by: ${createdBy || 'System'}`;
     const timePart = createdAt ? `  |  Timestamp: ${formatAttributionTimestamp(createdAt)}` : '';
@@ -83,7 +94,8 @@ function makePdfHelpers() {
     if (approvedBy) {
       drawText(`Approved by: ${approvedBy}`, 42, 45, 'F1', 8);
     }
-    drawText('Shobhit Sales Agencies ERP', 428, 58, 'F1', 8);
+    const footerBrand = (companyName || 'SHOBHIT SALES AGENCIES').slice(0, 32);
+    drawText(footerBrand, 405, 58, 'F1', 8);
     drawText('Authorized Signatory', 446, 45, 'F2', 8.5);
   };
   return { commands, drawText, drawLine, drawAttributionFooter };
@@ -106,14 +118,35 @@ function triggerPdfDownload(bytes: Uint8Array, filename: string): void {
  */
 export function generatePurchaseOrderPdfBytes(
   po: PurchaseOrder,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): Uint8Array {
   const { commands, drawText, drawLine, drawAttributionFooter } = makePdfHelpers();
   const creator = po.createdBy || fallbackCreator;
+  const activeCo = resolvePdfCompany(company);
+  const billingName = (activeCo.companyName || po.companyName || 'SHOBHIT SALES AGENCIES').toUpperCase();
+  const companyAddr = formatCompanyFullAddress(activeCo);
   let y = 795;
 
-  drawText('SHOBHIT SALES AGENCIES', 42, y, 'F2', 15);
-  y -= 18;
+  drawText(billingName, 42, y, 'F2', 15);
+  y -= 14;
+  if (companyAddr || activeCo.gstNumber) {
+    const metaLine = [
+      activeCo.gstNumber ? `GSTIN: ${activeCo.gstNumber}` : '',
+      activeCo.phoneNumber ? `Ph: ${activeCo.phoneNumber}` : '',
+      activeCo.email ? activeCo.email : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    if (companyAddr) {
+      drawText(companyAddr.slice(0, 88), 42, y, 'F1', 8.5);
+      y -= 12;
+    }
+    if (metaLine) {
+      drawText(metaLine.slice(0, 88), 42, y, 'F1', 8.5);
+      y -= 14;
+    }
+  }
   drawText('PURCHASE ORDER', 42, y, 'F2', 11);
   drawText(`PO No: ${po.poNumber}`, 390, y, 'F2', 10);
   y -= 15;
@@ -124,10 +157,17 @@ export function generatePurchaseOrderPdfBytes(
   y -= 18;
 
   drawText('VENDOR / SUPPLIER:', 42, y, 'F2', 9);
+  if (activeCo.shippingAddress) {
+    drawText('SHIP TO:', 310, y, 'F2', 9);
+  }
   y -= 14;
   drawText(po.vendorName, 42, y, 'F2', 11);
+  if (activeCo.shippingAddress) {
+    drawText(activeCo.shippingAddress.slice(0, 42), 310, y, 'F1', 9);
+  }
   if (po.reconciledGrnNumber) {
-    drawText(`Linked GRN: ${po.reconciledGrnNumber}`, 390, y, 'F1', 9);
+    y -= 13;
+    drawText(`Linked GRN: ${po.reconciledGrnNumber}`, 42, y, 'F1', 9);
   }
   y -= 14;
   drawLine(42, y, 553, y, 0.8);
@@ -174,15 +214,16 @@ export function generatePurchaseOrderPdfBytes(
   drawText('GRAND TOTAL:', 360, y - 6, 'F2', 11);
   drawText(formatPdfMoney(po.grandTotal), 455, y - 6, 'F2', 11);
 
-  drawAttributionFooter(creator, po.createdAt, po.approvedBy);
+  drawAttributionFooter(creator, po.createdAt, po.approvedBy, billingName);
   return buildSinglePagePdf(commands);
 }
 
 export function downloadPurchaseOrderPdf(
   po: PurchaseOrder,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): void {
-  const bytes = generatePurchaseOrderPdfBytes(po, fallbackCreator);
+  const bytes = generatePurchaseOrderPdfBytes(po, fallbackCreator, company);
   const safeName = `${po.poNumber}_${po.vendorName}`.replace(/[^A-Za-z0-9_-]/g, '_');
   triggerPdfDownload(bytes, `${safeName}.pdf`);
 }
@@ -192,14 +233,34 @@ export function downloadPurchaseOrderPdf(
  */
 export function generateSaleOrderPdfBytes(
   so: SaleOrder,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): Uint8Array {
   const { commands, drawText, drawLine, drawAttributionFooter } = makePdfHelpers();
   const creator = so.createdBy || fallbackCreator;
+  const activeCo = resolvePdfCompany(company);
+  const billingName = (activeCo.companyName || 'SHOBHIT SALES AGENCIES').toUpperCase();
+  const companyAddr = formatCompanyFullAddress(activeCo);
   let y = 795;
 
-  drawText('SHOBHIT SALES AGENCIES', 42, y, 'F2', 15);
-  y -= 18;
+  drawText(billingName, 42, y, 'F2', 15);
+  y -= 14;
+  if (companyAddr || activeCo.gstNumber) {
+    const meta = [
+      activeCo.gstNumber ? `GSTIN: ${activeCo.gstNumber}` : '',
+      activeCo.phoneNumber ? `Ph: ${activeCo.phoneNumber}` : '',
+    ]
+      .filter(Boolean)
+      .join(' | ');
+    if (companyAddr) {
+      drawText(companyAddr.slice(0, 88), 42, y, 'F1', 8.5);
+      y -= 12;
+    }
+    if (meta) {
+      drawText(meta.slice(0, 88), 42, y, 'F1', 8.5);
+      y -= 14;
+    }
+  }
   drawText('SALE ORDER / TAX INVOICE', 42, y, 'F2', 11);
   drawText(`SO No: ${so.soNumber}`, 390, y, 'F2', 10);
   y -= 15;
@@ -261,15 +322,16 @@ export function generateSaleOrderPdfBytes(
   drawText('GRAND TOTAL:', 360, y - 6, 'F2', 11);
   drawText(formatPdfMoney(so.grandTotal), 455, y - 6, 'F2', 11);
 
-  drawAttributionFooter(creator, so.createdAt);
+  drawAttributionFooter(creator, so.createdAt, undefined, billingName);
   return buildSinglePagePdf(commands);
 }
 
 export function downloadSaleOrderPdf(
   so: SaleOrder,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): void {
-  const bytes = generateSaleOrderPdfBytes(so, fallbackCreator);
+  const bytes = generateSaleOrderPdfBytes(so, fallbackCreator, company);
   const safeName = `${so.soNumber}_${so.customerName}`.replace(/[^A-Za-z0-9_-]/g, '_');
   triggerPdfDownload(bytes, `${safeName}.pdf`);
 }
@@ -279,14 +341,23 @@ export function downloadSaleOrderPdf(
  */
 export function generateVendorBillPdfBytes(
   bill: VendorBillRecord,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): Uint8Array {
   const { commands, drawText, drawLine, drawAttributionFooter } = makePdfHelpers();
   const creator = bill.createdBy || fallbackCreator;
+  const activeCo = resolvePdfCompany(company);
+  const billingName = (activeCo.companyName || 'SHOBHIT SALES AGENCIES').toUpperCase();
   let y = 795;
 
-  drawText('SHOBHIT SALES AGENCIES', 42, y, 'F2', 15);
-  y -= 18;
+  drawText(billingName, 42, y, 'F2', 15);
+  y -= 14;
+  if (activeCo.gstNumber) {
+    drawText(`GSTIN: ${activeCo.gstNumber}`, 42, y, 'F1', 8.5);
+    y -= 14;
+  } else {
+    y -= 4;
+  }
   drawText('FINAL VENDOR PURCHASE BILL', 42, y, 'F2', 11);
   drawText(`Bill No: ${bill.billNumber}`, 390, y, 'F2', 10);
   y -= 15;
@@ -342,15 +413,16 @@ export function generateVendorBillPdfBytes(
   drawText('FINAL PAYABLE:', 335, y - 6, 'F2', 11);
   drawText(formatPdfMoney(bill.grandTotal), 455, y - 6, 'F2', 11);
 
-  drawAttributionFooter(creator, bill.createdAt);
+  drawAttributionFooter(creator, bill.createdAt, undefined, billingName);
   return buildSinglePagePdf(commands);
 }
 
 export function downloadVendorBillPdf(
   bill: VendorBillRecord,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): void {
-  const bytes = generateVendorBillPdfBytes(bill, fallbackCreator);
+  const bytes = generateVendorBillPdfBytes(bill, fallbackCreator, company);
   const safeName = `${bill.billNumber}_${bill.vendorName}`.replace(/[^A-Za-z0-9_-]/g, '_');
   triggerPdfDownload(bytes, `${safeName}.pdf`);
 }
@@ -361,14 +433,17 @@ export function downloadVendorBillPdf(
 export function generatePaymentReceiptPdfBytes(
   row: PaymentLedgerRow,
   tx?: PaymentTransaction | null,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): Uint8Array {
   const { commands, drawText, drawLine, drawAttributionFooter } = makePdfHelpers();
   const isVendor = row.entryType === 'Vendor';
   const creator = tx?.createdBy || row.createdBy || fallbackCreator;
+  const activeCo = resolvePdfCompany(company);
+  const billingName = (activeCo.companyName || 'SHOBHIT SALES AGENCIES').toUpperCase();
   let y = 795;
 
-  drawText('SHOBHIT SALES AGENCIES', 42, y, 'F2', 15);
+  drawText(billingName, 42, y, 'F2', 15);
   y -= 18;
   drawText(isVendor ? 'VENDOR PAYMENT VOUCHER' : 'CUSTOMER PAYMENT RECEIPT', 42, y, 'F2', 11);
   drawText(`Doc No: ${row.docNumber}`, 390, y, 'F2', 10);
@@ -412,16 +487,17 @@ export function generatePaymentReceiptPdfBytes(
     y -= 14;
   });
 
-  drawAttributionFooter(creator, tx?.createdAt || row.createdAt);
+  drawAttributionFooter(creator, tx?.createdAt || row.createdAt, undefined, billingName);
   return buildSinglePagePdf(commands);
 }
 
 export function downloadPaymentReceiptPdf(
   row: PaymentLedgerRow,
   tx?: PaymentTransaction | null,
-  fallbackCreator: string = 'Admin'
+  fallbackCreator: string = 'Admin',
+  company?: CompanyDetailProfile | null
 ): void {
-  const bytes = generatePaymentReceiptPdfBytes(row, tx, fallbackCreator);
+  const bytes = generatePaymentReceiptPdfBytes(row, tx, fallbackCreator, company);
   const safeName = `Receipt_${row.docNumber}_${row.partyName}`.replace(/[^A-Za-z0-9_-]/g, '_');
   triggerPdfDownload(bytes, `${safeName}.pdf`);
 }

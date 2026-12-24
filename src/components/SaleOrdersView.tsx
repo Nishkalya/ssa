@@ -43,11 +43,13 @@ import { ItemRecord } from '../types/itemManagement';
 import { PartyRecord } from '../types/partyManagement';
 import { downloadSaleOrderPdf } from '../utils/erpPdfGenerator';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
+import { CompanyDetailProfile } from '../types/companyDetails';
 
 interface SaleOrdersViewProps {
   orders: SaleOrder[];
   itemsList: ItemRecord[];
   partyList: PartyRecord[];
+  activeCompany?: CompanyDetailProfile;
   warehouseStock: WarehouseStockMap;
   currentUser?: { id: string; name: string; role: string };
   canDeleteSO?: boolean;
@@ -87,6 +89,7 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
   orders,
   itemsList,
   partyList,
+  activeCompany,
   warehouseStock,
   currentUser = { id: 'user-1', name: 'Admin', role: 'Admin' },
   canDeleteSO = false,
@@ -1102,7 +1105,7 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => downloadSaleOrderPdf(so, currentUser.name)}
+                            onClick={() => downloadSaleOrderPdf(so, currentUser.name, activeCompany)}
                             aria-label={`Download ${so.soNumber} PDF`}
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
                           >
@@ -1383,7 +1386,7 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  onClick={() => downloadSaleOrderPdf(viewingSo, currentUser.name)}
+                  onClick={() => downloadSaleOrderPdf(viewingSo, currentUser.name, activeCompany)}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />

@@ -98,6 +98,7 @@ const loadInventoryView = () => import('./components/InventoryView');
 const loadDebitCreditLedgerView = () => import('./components/DebitCreditLedgerView');
 const loadBillingTallyView = () => import('./components/BillingTallyView');
 const loadTallyDataView = () => import('./components/TallyDataView');
+const loadCompanyDetailView = () => import('./components/CompanyDetailView');
 
 const ItemsManagementView = lazy(() =>
   loadItemsView().then((m) => ({ default: m.ItemsManagementView }))
@@ -159,6 +160,9 @@ const BillingTallyView = lazy(() =>
 const TallyDataView = lazy(() =>
   loadTallyDataView().then((m) => ({ default: m.TallyDataView }))
 );
+const CompanyDetailView = lazy(() =>
+  loadCompanyDetailView().then((m) => ({ default: m.CompanyDetailView }))
+);
 
 const PermissionsModal = lazy(() =>
   import('./components/PermissionsModal').then((m) => ({ default: m.PermissionsModal }))
@@ -189,6 +193,7 @@ const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   'debit-credit-notes': loadDebitCreditLedgerView,
   'billing-tally': loadBillingTallyView,
   'tally-data-view': loadTallyDataView,
+  'company-detail': loadCompanyDetailView,
 };
 
 const ModuleLoadingSkeleton: React.FC = () => (
@@ -259,6 +264,16 @@ import {
   DEFAULT_CLOUD_ERP_CONFIG,
   TALLY_PUNCH_STORAGE_KEY,
 } from './utils/billingTally';
+import { CompanyDetailFormInput, CompanyDetailProfile } from './types/companyDetails';
+import {
+  COMPANY_DETAILS_STORAGE_KEY,
+  createCompanyDetailRecord,
+  DEFAULT_COMPANY_PROFILES,
+  deleteCompanyDetailRecord,
+  getActiveCompanyProfile,
+  setDefaultCompanyProfile,
+  updateCompanyDetailRecord,
+} from './utils/companyDetails';
 import { SaleOrder } from './types/saleOrders';
 import {
   INITIAL_SALE_ORDERS,
@@ -497,6 +512,18 @@ export default function App() {
   const [cloudErpRecords, setCloudErpRecords, hydrateCloudErpRecords] =
     useSupabaseCollection<CloudErpVoucherRecord>(CLOUD_ERP_RECORDS_STORAGE_KEY, []);
 
+  // Company Detail profiles (used across Purchase Orders, Billing Formats & PDF exports)
+  const [companyProfiles, setCompanyProfiles, hydrateCompanyProfiles] =
+    useSupabaseCollection<CompanyDetailProfile>(
+      COMPANY_DETAILS_STORAGE_KEY,
+      DEFAULT_COMPANY_PROFILES,
+      { requireNonEmptyLocal: true }
+    );
+  const activeCompanyProfile = useMemo(
+    () => getActiveCompanyProfile(companyProfiles),
+    [companyProfiles]
+  );
+
   const [cloudErpConfig, setCloudErpConfig] = useState<CloudErpConnectionConfig>(() => {
     try {
       const saved = localStorage.getItem(CLOUD_ERP_CONFIG_STORAGE_KEY);
@@ -659,6 +686,7 @@ export default function App() {
             remoteDebitCreditNotes,
             remoteTallyPunchRecords,
             remoteCloudErpRecords,
+            remoteCompanyProfiles,
             remoteLifecycleAudit,
             remoteDeletionAudit,
           ] = await Promise.all([
@@ -679,6 +707,7 @@ export default function App() {
             fetchErpStoreFromSupabase<DebitCreditNoteRecord[]>('ssa_debit_credit_notes'),
             fetchErpStoreFromSupabase<TallyPunchRecord[]>(TALLY_PUNCH_STORAGE_KEY),
             fetchErpStoreFromSupabase<CloudErpVoucherRecord[]>(CLOUD_ERP_RECORDS_STORAGE_KEY),
+            fetchErpStoreFromSupabase<CompanyDetailProfile[]>(COMPANY_DETAILS_STORAGE_KEY),
             fetchErpStoreFromSupabase<PermanentLifecycleAuditRecord[]>(PERMANENT_AUDIT_STORAGE_KEY),
             fetchErpStoreFromSupabase<DeletionAuditLogRecord[]>(DELETION_AUDIT_STORAGE_KEY),
           ]);
@@ -700,6 +729,7 @@ export default function App() {
           hydrateDebitCreditNotes(remoteDebitCreditNotes);
           hydrateTallyPunchRecords(remoteTallyPunchRecords);
           hydrateCloudErpRecords(remoteCloudErpRecords);
+          hydrateCompanyProfiles(remoteCompanyProfiles);
 
           // Strictly append-only merge for permanent audit logs (never overwrite with empty/partial remote)
           if (Array.isArray(remoteLifecycleAudit) && remoteLifecycleAudit.length > 0) {
@@ -771,6 +801,7 @@ export default function App() {
       hydrateDebitCreditNotes,
       hydrateTallyPunchRecords,
       hydrateCloudErpRecords,
+      hydrateCompanyProfiles,
     ]
   );
 
@@ -893,6 +924,96 @@ export default function App() {
     },
     [appendImmutableAuditRecords, currentUser.id, currentUser.name, currentUser.role]
   );
+
+  const handleCreateCompany = (input: CompanyDetailFormInput) => {
+    const { companies: next, created } = createCompanyDetailRecord(
+      input,
+      companyProfiles,
+      currentUser.name
+    );
+    setCompanyProfiles(next);
+    logAuditEvent({
+      action: 'CREATED',
+      moduleKey: 'company-detail',
+      moduleName: 'Company Detail',
+      recordId: created.id,
+      recordReference: created.companyName,
+      summary: `Added Company Detail "${created.companyName}" (GSTIN: ${created.gstNumber || 'N/A'})${created.isDefault ? ' as Active Default' : ''}.`,
+      snapshot: created,
+    });
+    addToast('success', `Saved company "${created.companyName}" for PO & billing formats.`);
+  };
+
+  const handleUpdateCompany = (id: string, input: CompanyDetailFormInput) => {
+    const { companies: next, updated } = updateCompanyDetailRecord(
+      companyProfiles,
+      id,
+      input,
+      currentUser.name
+    );
+    if (!updated) return;
+    setCompanyProfiles(next);
+    logAuditEvent({
+      action: 'UPDATED',
+      moduleKey: 'company-detail',
+      moduleName: 'Company Detail',
+      recordId: updated.id,
+      recordReference: updated.companyName,
+      summary: `Updated Company Detail "${updated.companyName}" (GSTIN: ${updated.gstNumber || 'N/A'}).`,
+      snapshot: updated,
+    });
+    addToast('success', `Updated company "${updated.companyName}".`);
+  };
+
+  const handleSetDefaultCompany = (id: string) => {
+    const target = companyProfiles.find((c) => c.id === id);
+    if (!target) return;
+    const next = setDefaultCompanyProfile(companyProfiles, id, currentUser.name);
+    setCompanyProfiles(next);
+    logAuditEvent({
+      action: 'UPDATED',
+      moduleKey: 'company-detail',
+      moduleName: 'Company Detail',
+      recordId: target.id,
+      recordReference: target.companyName,
+      summary: `Set "${target.companyName}" as active billing & PO company profile.`,
+      snapshot: target,
+    });
+    addToast('success', `"${target.companyName}" is now active for Purchase Orders & Billing.`);
+  };
+
+  const handleDeleteCompany = (id: string) => {
+    const canDelete =
+      currentUser.role === 'Admin' &&
+      getUserModulePermissions(currentUser, 'company-detail').canDelete;
+    if (!canDelete) {
+      addToast('warning', 'Only Administrators can delete Company Details.');
+      return;
+    }
+    const { companies: next, deleted } = deleteCompanyDetailRecord(companyProfiles, id);
+    if (!deleted) return;
+    setCompanyProfiles(next);
+    const delLog = createDeletionAuditLog({
+      currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+      moduleKey: 'company-detail',
+      moduleName: 'Company Detail',
+      recordId: deleted.id,
+      recordTitle: deleted.companyName,
+      details: `Deleted Company Detail "${deleted.companyName}" (GSTIN: ${deleted.gstNumber || 'N/A'}).`,
+    });
+    const lifecycleLog = createLifecycleAuditRecord({
+      action: 'DELETED',
+      moduleKey: 'company-detail',
+      moduleName: 'Company Detail',
+      recordId: deleted.id,
+      recordReference: deleted.companyName,
+      currentUser: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
+      summary: `Deleted Company Detail "${deleted.companyName}".`,
+      snapshot: deleted,
+    });
+    appendImmutableAuditRecords(delLog, [lifecycleLog]);
+    addToast('success', `Deleted company "${deleted.companyName}" and logged audit record.`);
+  };
 
   const handleCreatePO = (newPO: PurchaseOrder) => {
     const attributedPO: PurchaseOrder = {
@@ -2845,6 +2966,19 @@ export default function App() {
                   onBackToUsers={() => setActiveTab('users')}
                 />
               )
+            ) : activeScreenId === 'company-detail' ? (
+              <CompanyDetailView
+                companies={companyProfiles}
+                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                canDeleteCompany={
+                  currentUser.role === 'Admin' &&
+                  getUserModulePermissions(currentUser, 'company-detail').canDelete
+                }
+                onCreateCompany={handleCreateCompany}
+                onUpdateCompany={handleUpdateCompany}
+                onSetDefaultCompany={handleSetDefaultCompany}
+                onDeleteCompany={handleDeleteCompany}
+              />
             ) : activeScreenId === 'inventory' ? (
               <InventoryView
                 snapshot={inventorySnapshot}
@@ -2861,6 +2995,7 @@ export default function App() {
                 orders={purchaseOrders}
                 itemsList={itemsList}
                 partyList={partyList}
+                companyProfiles={companyProfiles}
                 vendorBills={vendorBills}
                 paymentTransactions={paymentTransactions}
                 debitCreditNotes={debitCreditNotes}
@@ -2893,6 +3028,7 @@ export default function App() {
                 orders={purchaseOrders}
                 itemsList={itemsList}
                 partyList={partyList}
+                activeCompany={activeCompanyProfile}
                 externalGrnRecords={grnRecords}
                 externalVendorBills={vendorBills}
                 currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
@@ -2927,6 +3063,7 @@ export default function App() {
                 orders={saleOrders}
                 itemsList={itemsList}
                 partyList={partyList}
+                activeCompany={activeCompanyProfile}
                 warehouseStock={warehouseStock}
                 currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
                 canDeleteSO={
@@ -2944,6 +3081,7 @@ export default function App() {
                 saleOrders={saleOrders}
                 debitCreditNotes={debitCreditNotes}
                 partyList={partyList}
+                activeCompany={activeCompanyProfile}
                 transactions={paymentTransactions}
                 mastersError={mastersLoadError}
                 onRecordTransaction={handleRecordPaymentTransaction}

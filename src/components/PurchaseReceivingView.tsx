@@ -110,6 +110,7 @@ interface PurchaseReceivingViewProps {
   orders: PurchaseOrder[];
   itemsList: ItemRecord[];
   partyList: PartyRecord[];
+  activeCompany?: import('../types/companyDetails').CompanyDetailProfile;
   externalGrnRecords?: GRNRecord[];
   externalVendorBills?: VendorBillRecord[];
   currentUser?: { id: string; name: string; role: string };
@@ -139,6 +140,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   orders,
   itemsList,
   partyList,
+  activeCompany,
   externalGrnRecords,
   externalVendorBills,
   currentUser = { id: 'user-1', name: 'Admin', role: 'Admin' },
@@ -2374,7 +2376,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => downloadVendorBillPdf(viewingBill, currentUser.name)}
+                  onClick={() => downloadVendorBillPdf(viewingBill, currentUser.name, activeCompany)}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />

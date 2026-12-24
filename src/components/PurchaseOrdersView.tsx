@@ -42,11 +42,14 @@ import type { VendorBillRecord } from './PurchaseReceivingView';
 import { downloadPurchaseOrderPdf } from '../utils/erpPdfGenerator';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
 import { DebitCreditLedgerView } from './DebitCreditLedgerView';
+import { CompanyDetailProfile } from '../types/companyDetails';
+import { formatCompanyFullAddress, getActiveCompanyProfile } from '../utils/companyDetails';
 
 interface PurchaseOrdersViewProps {
   orders: PurchaseOrder[];
   itemsList: ItemRecord[];
   partyList: PartyRecord[];
+  companyProfiles?: CompanyDetailProfile[];
   vendorBills?: VendorBillRecord[];
   paymentTransactions?: PaymentTransaction[];
   debitCreditNotes?: DebitCreditNoteRecord[];
@@ -72,6 +75,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   orders,
   itemsList,
   partyList,
+  companyProfiles = [],
   vendorBills = [],
   paymentTransactions = [],
   debitCreditNotes = [],
@@ -86,6 +90,11 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   onCreateDebitCreditNote,
   onLogAuditEvent,
 }) => {
+  const activeCompany = useMemo(
+    () => getActiveCompanyProfile(companyProfiles),
+    [companyProfiles]
+  );
+
   // Navigation mode within PO module: 'directory' | 'create'
   const [viewMode, setViewMode] = useState<'directory' | 'create'>('directory');
 
@@ -96,6 +105,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   // Form states for Create PO
   const [poNumber, setPoNumber] = useState('PO-101');
   const [selectedVendor, setSelectedVendor] = useState('');
+  const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
   const [purchaseDate, setPurchaseDate] = useState('12/09/2026');
   const [itemSearchQuery, setItemSearchQuery] = useState('');
   const [showItemSuggestions, setShowItemSuggestions] = useState(false);
@@ -255,6 +265,10 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   const handleSavePO = (status: POStatus = 'Pending Approval') => {
     if (lineItems.length === 0) return;
     const vendorName = selectedVendor.trim() || 'Apex Packaging & Boards';
+    const resolvedCompany = getActiveCompanyProfile(
+      companyProfiles,
+      selectedCompanyId || undefined
+    );
     const nowIso = new Date().toISOString();
 
     if (editingPoId) {
@@ -265,6 +279,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           ...o,
           poNumber: poNumber.trim() || o.poNumber,
           vendorName,
+          companyProfileId: resolvedCompany.id,
+          companyName: resolvedCompany.companyName,
           purchaseDate,
           items: lineItems,
           subtotal: totals.subtotal,
@@ -294,6 +310,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         id: `po-${Date.now()}`,
         poNumber: poNumber.trim() || `PO-${orders.length + 101}`,
         vendorName,
+        companyProfileId: resolvedCompany.id,
+        companyName: resolvedCompany.companyName,
         purchaseDate,
         items: lineItems,
         subtotal: totals.subtotal,
@@ -318,6 +336,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
     setEditingPoId(po.id);
     setPoNumber(po.poNumber);
     setSelectedVendor(po.vendorName);
+    setSelectedCompanyId(po.companyProfileId || activeCompany.id);
     setPurchaseDate(po.purchaseDate);
     setLineItems(po.items);
     setViewMode('create');
@@ -377,11 +396,12 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   };
 
   const handleSendToVendorWhatsApp = (po: PurchaseOrder) => {
+    const poCompany = getActiveCompanyProfile(companyProfiles, po.companyProfileId);
     const itemsListStr = po.items
       .map((i, idx) => `${idx + 1}. *${i.itemName}* (${i.itemCode}) - Qty: ${i.qty} ${i.uom} @ ₹${i.rate} = ₹${i.amount}`)
       .join('\n');
     const msg = encodeURIComponent(
-      `Hello *${po.vendorName}*,\n\nPlease find Purchase Order *${po.poNumber}* dated ${po.purchaseDate}:\n\n${itemsListStr}\n\n*Grand Total: ₹${po.grandTotal.toFixed(2)}*\n\nCreated by: ${po.createdBy || currentUser.name}\n\nPlease confirm receipt and dispatch schedule.\n\n*Shobhit Sales Agencies*`
+      `Hello *${po.vendorName}*,\n\nPlease find Purchase Order *${po.poNumber}* dated ${po.purchaseDate}:\n\n${itemsListStr}\n\n*Grand Total: ₹${po.grandTotal.toFixed(2)}*\n\nCreated by: ${po.createdBy || currentUser.name}\n\nPlease confirm receipt and dispatch schedule.\n\n*${poCompany.companyName}*`
     );
     window.open(`https://wa.me/?text=${msg}`, '_blank');
 
@@ -403,9 +423,10 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   };
 
   const handleDownloadPO = (po: PurchaseOrder) => {
-    downloadPurchaseOrderPdf(po, currentUser.name);
+    const poCompany = getActiveCompanyProfile(companyProfiles, po.companyProfileId);
+    downloadPurchaseOrderPdf(po, currentUser.name, poCompany);
     setChangeToast({
-      message: `Downloaded ${po.poNumber}.pdf (Created by: ${po.createdBy || currentUser.name}).`,
+      message: `Downloaded ${po.poNumber}.pdf (${poCompany.companyName}).`,
       visible: true,
     });
     setTimeout(() => setChangeToast(null), 3000);
@@ -415,6 +436,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
     setEditingPoId(null);
     setPoNumber(`PO-${orders.length + 101}`);
     setSelectedVendor('');
+    setSelectedCompanyId(activeCompany.id);
     setPurchaseDate('12/09/2026');
     setLineItems([
       {
@@ -451,9 +473,9 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           </h1>
         </div>
 
-        {/* 1. Header Card with 3 Inputs */}
-        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        {/* 1. Header Card with PO, Vendor, Billing Company & Date */}
+        <div className="bg-white border border-[#e2e8f0] rounded-2xl p-6 shadow-xs space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             {/* PO Number */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
@@ -465,6 +487,29 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 onChange={(e) => setPoNumber(e.target.value)}
                 className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl font-mono text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
               />
+            </div>
+
+            {/* Billing Company Profile */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Billing Company
+              </label>
+              <div className="relative">
+                <select
+                  data-testid="po-company-select"
+                  value={selectedCompanyId || activeCompany.id}
+                  onChange={(e) => setSelectedCompanyId(e.target.value)}
+                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38] appearance-none pr-9 cursor-pointer"
+                >
+                  {(companyProfiles.length > 0 ? companyProfiles : [activeCompany]).map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.companyName}
+                      {c.isDefault ? ' (Active)' : ''}
+                    </option>
+                  ))}
+                </select>
+                <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
             </div>
 
             {/* Vendor / Supplier */}
@@ -511,6 +556,25 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
               </div>
             </div>
           </div>
+
+          {(() => {
+            const previewCompany = getActiveCompanyProfile(
+              companyProfiles,
+              selectedCompanyId || undefined
+            );
+            return (
+              <div
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600"
+                data-testid="po-create-company-preview"
+              >
+                <span className="font-bold text-slate-900">{previewCompany.companyName}</span>
+                {previewCompany.gstNumber && (
+                  <span className="font-mono">GSTIN: {previewCompany.gstNumber}</span>
+                )}
+                <span>{formatCompanyFullAddress(previewCompany)}</span>
+              </div>
+            );
+          })()}
         </div>
 
         {/* 2. Item Search Input */}
@@ -1338,29 +1402,64 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1.5">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                          Billing &amp; Shipping Information
-                        </div>
-                        <div className="text-sm font-bold text-slate-900">Shobhit Sales Agencies</div>
-                        <div className="text-slate-600">
-                          Ship To: Main Warehouse · Jaipur Distribution Hub
-                        </div>
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600 pt-1">
-                          <span>
-                            Linked GRN:{' '}
-                            <strong className="font-mono text-slate-800">
-                              {viewingPo.reconciledGrnNumber || 'Pending'}
-                            </strong>
-                          </span>
-                          <span>
-                            Bill Ref:{' '}
-                            <strong className="font-mono text-slate-800">
-                              {viewingPo.generatedBillNumber || 'Pending'}
-                            </strong>
-                          </span>
-                        </div>
-                      </div>
+                      {(() => {
+                        const poCompany = getActiveCompanyProfile(
+                          companyProfiles,
+                          viewingPo.companyProfileId
+                        );
+                        return (
+                          <div
+                            className="bg-slate-50/70 border border-slate-200 rounded-xl p-4 space-y-1.5"
+                            data-testid="po-view-company-card"
+                          >
+                            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Billing &amp; Shipping Information
+                            </div>
+                            <div
+                              className="text-sm font-bold text-slate-900"
+                              data-testid="po-view-company-name"
+                            >
+                              {poCompany.companyName}
+                            </div>
+                            <div className="text-slate-600">
+                              Billing: {formatCompanyFullAddress(poCompany) || '—'}
+                            </div>
+                            {poCompany.shippingAddress && (
+                              <div className="text-slate-600">
+                                Ship To: {poCompany.shippingAddress}
+                              </div>
+                            )}
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-600 pt-1">
+                              <span>
+                                GSTIN:{' '}
+                                <strong className="font-mono text-slate-800">
+                                  {poCompany.gstNumber || 'N/A'}
+                                </strong>
+                              </span>
+                              {poCompany.phoneNumber && (
+                                <span>
+                                  Contact:{' '}
+                                  <strong className="font-mono text-slate-800">
+                                    {poCompany.phoneNumber}
+                                  </strong>
+                                </span>
+                              )}
+                              <span>
+                                Linked GRN:{' '}
+                                <strong className="font-mono text-slate-800">
+                                  {viewingPo.reconciledGrnNumber || 'Pending'}
+                                </strong>
+                              </span>
+                              <span>
+                                Bill Ref:{' '}
+                                <strong className="font-mono text-slate-800">
+                                  {viewingPo.generatedBillNumber || 'Pending'}
+                                </strong>
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     {/* Line Items Table */}

@@ -48,6 +48,7 @@ interface PaymentViewProps {
   saleOrders: SaleOrder[];
   debitCreditNotes?: DebitCreditNoteRecord[];
   partyList: PartyRecord[];
+  activeCompany?: import('../types/companyDetails').CompanyDetailProfile;
   transactions: PaymentTransaction[];
   mastersError?: string | null;
   onRecordTransaction: (
@@ -71,6 +72,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
   saleOrders,
   debitCreditNotes = [],
   partyList,
+  activeCompany,
   transactions,
   mastersError,
   onRecordTransaction,
@@ -1188,6 +1190,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
       {/* VIEW VOUCHER / TRANSACTION HISTORY MODAL */}
       <PaymentVoucherDetailsModal
         row={detailsRow}
+        activeCompany={activeCompany}
         onClose={() => setDetailsRow(null)}
         onRecordMore={(row) => openRecordModal(row.entryType, row)}
       />

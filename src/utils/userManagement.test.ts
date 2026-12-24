@@ -116,7 +116,7 @@ test('filterScreens matches screens by query', () => {
   assert.ok(filtered.some((m) => m.name === 'Inventory'));
 
   const emptyFilter = filterScreens(ERP_MODULES, '');
-  assert.equal(emptyFilter.length, 16);
+  assert.equal(emptyFilter.length, 17);
   assert.equal(emptyFilter[0].id, 'dashboard');
 });
 

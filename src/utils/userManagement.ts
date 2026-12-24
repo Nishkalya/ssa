@@ -3,6 +3,7 @@ import { ERPUser, ERPModule, UserStats, UserRole } from '../types/erp';
 export const ERP_MODULES: ERPModule[] = [
   { id: 'dashboard', name: 'Executive Dashboard', iconName: 'LayoutDashboard', description: 'Live sales, purchases, stock alerts & payables overview' },
   { id: 'master-creation', name: 'Master Creation', iconName: 'Database', description: 'Ledgers, items, tax units & master tables' },
+  { id: 'company-detail', name: 'Company Detail', iconName: 'Building2', description: 'Billing company profile, GSTIN, address & PO format header' },
   { id: 'inventory', name: 'Inventory', iconName: 'Boxes', description: 'Stock ledger, batch tracking & warehouse counts' },
   { id: 'purchase-orders', name: 'Purchase Orders (PO)', iconName: 'ClipboardList', description: 'Supplier purchase requisitions and approvals' },
   { id: 'purchase-receiving', name: 'Purchase Receiving', iconName: 'ArrowDownToLine', description: 'GRN, inward goods receipt & inspection notes' },
@@ -103,6 +104,7 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissionsMap
       } else if (
         mod.id === 'dashboard' ||
         mod.id === 'tally-data-view' ||
+        mod.id === 'company-detail' ||
         mod.id === 'master-creation' ||
         mod.id === 'purchase-orders' ||
         mod.id === 'purchase-receiving' ||

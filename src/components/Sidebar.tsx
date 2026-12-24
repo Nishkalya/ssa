@@ -2,6 +2,7 @@ import React, { memo, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   Database,
+  Building2,
   Boxes,
   ClipboardList,
   ArrowDownToLine,
@@ -37,6 +38,7 @@ interface SidebarProps {
 const ICON_MAP: Record<string, React.FC<{ className?: string }>> = {
   LayoutDashboard,
   Database,
+  Building2,
   Boxes,
   ClipboardList,
   ArrowDownToLine,
