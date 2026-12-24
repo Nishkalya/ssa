@@ -111,3 +111,36 @@ export function mergeRemoteWithLocalHydration<T extends Record<string, any>>(
 
   return [...extras, ...remoteRecords];
 }
+
+export const TASK_CHILD_STORE_KEYS = new Set<string>([
+  'ssa_task_comments',
+  'ssa_task_attachments',
+  'ssa_task_activity_logs',
+  'ssa_task_notifications',
+]);
+
+/**
+ * Returns true when `storeKey` belongs to a child table referencing `public.tasks(id)`.
+ * Parent `ssa_tasks` writes must complete before these child upserts execute.
+ */
+export function isTaskChildStoreKey(storeKey: string): boolean {
+  return TASK_CHILD_STORE_KEYS.has(storeKey);
+}
+
+/**
+ * Detects Postgres / PostgREST Row-Level Security (RLS) policy violations (code 42501).
+ */
+export function isRlsPolicyError(
+  error: { code?: string; message?: string } | null | undefined
+): boolean {
+  if (!error) return false;
+  if (error.code === '42501') return true;
+  return /row-level security policy/i.test(error.message || '');
+}
+
+/**
+ * Returns a clear, actionable troubleshooting hint when a remote table rejects an upsert via RLS.
+ */
+export function formatRlsSyncHint(tableName: string): string {
+  return `${tableName} blocked by Supabase RLS policy (data saved locally & in JSON snapshot). Run the updated supabase_schema.sql policy fix in your Supabase SQL Editor to clear this error.`;
+}

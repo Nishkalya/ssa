@@ -2,6 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeExplicitCollectionDiff,
+  formatRlsSyncHint,
+  isRlsPolicyError,
+  isTaskChildStoreKey,
   isSafeSupabaseUpsertPayload,
   mergeRemoteWithLocalHydration,
 } from './supabaseSyncSafety';
@@ -96,4 +99,25 @@ test('mergeRemoteWithLocalHydration preserves remote truth and pending pre-hydra
     preserved.map((r) => r.id),
     ['item-1', 'item-2']
   );
+});
+
+test('identifies task child stores and detects RLS policy violations', () => {
+  assert.equal(isTaskChildStoreKey('ssa_task_notifications'), true);
+  assert.equal(isTaskChildStoreKey('ssa_task_activity_logs'), true);
+  assert.equal(isTaskChildStoreKey('ssa_task_comments'), true);
+  assert.equal(isTaskChildStoreKey('ssa_task_attachments'), true);
+  assert.equal(isTaskChildStoreKey('ssa_tasks'), false);
+  assert.equal(isTaskChildStoreKey('ssa_purchase_orders'), false);
+
+  assert.equal(isRlsPolicyError({ code: '42501', message: 'permission denied' }), true);
+  assert.equal(
+    isRlsPolicyError({ message: 'new row violates row-level security policy for table "task_notifications"' }),
+    true
+  );
+  assert.equal(isRlsPolicyError({ code: 'PGRST205', message: 'table not found' }), false);
+  assert.equal(isRlsPolicyError(null), false);
+
+  const hint = formatRlsSyncHint('task_notifications');
+  assert.match(hint, /task_notifications/);
+  assert.match(hint, /supabase_schema\.sql/);
 });

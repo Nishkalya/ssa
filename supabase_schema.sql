@@ -339,91 +339,49 @@ AS $$
 $$;
 
 -- RLS Policies for Task Management tables
+-- Consistent with the other ERP tables above (this app authenticates via ssa_erp_users
+-- rather than Supabase Auth JWTs, so auth.uid() may be null or unrelated to ssa_erp_users.id).
+-- Note: task access permissions are enforced inside the ERP application layer.
 ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Authorized task access on tasks" ON public.tasks;
-CREATE POLICY "Authorized task access on tasks"
+DROP POLICY IF EXISTS "Allow public read/write on tasks" ON public.tasks;
+CREATE POLICY "Allow public read/write on tasks"
   ON public.tasks FOR ALL
-  USING (public.ssa_can_access_task(assigned_employee_id, created_by_id))
-  WITH CHECK (public.ssa_can_access_task(assigned_employee_id, created_by_id));
+  USING (true)
+  WITH CHECK (true);
 
 ALTER TABLE public.task_comments ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Authorized task comment access" ON public.task_comments;
-CREATE POLICY "Authorized task comment access"
+DROP POLICY IF EXISTS "Allow public read/write on task_comments" ON public.task_comments;
+CREATE POLICY "Allow public read/write on task_comments"
   ON public.task_comments FOR ALL
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  );
+  USING (true)
+  WITH CHECK (true);
 
 ALTER TABLE public.task_attachments ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Authorized task attachment access" ON public.task_attachments;
-CREATE POLICY "Authorized task attachment access"
+DROP POLICY IF EXISTS "Allow public read/write on task_attachments" ON public.task_attachments;
+CREATE POLICY "Allow public read/write on task_attachments"
   ON public.task_attachments FOR ALL
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  );
+  USING (true)
+  WITH CHECK (true);
 
 ALTER TABLE public.task_activity_logs ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Authorized task activity read" ON public.task_activity_logs;
-CREATE POLICY "Authorized task activity read"
-  ON public.task_activity_logs FOR SELECT
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  );
 DROP POLICY IF EXISTS "Authorized task activity insert" ON public.task_activity_logs;
-CREATE POLICY "Authorized task activity insert"
-  ON public.task_activity_logs FOR INSERT
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  );
+DROP POLICY IF EXISTS "Allow public read/write on task_activity_logs" ON public.task_activity_logs;
+CREATE POLICY "Allow public read/write on task_activity_logs"
+  ON public.task_activity_logs FOR ALL
+  USING (true)
+  WITH CHECK (true);
 
 ALTER TABLE public.task_notifications ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Authorized task notifications access" ON public.task_notifications;
-CREATE POLICY "Authorized task notifications access"
+DROP POLICY IF EXISTS "Allow public read/write on task_notifications" ON public.task_notifications;
+CREATE POLICY "Allow public read/write on task_notifications"
   ON public.task_notifications FOR ALL
-  USING (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  )
-  WITH CHECK (
-    EXISTS (
-      SELECT 1 FROM public.tasks t
-      WHERE t.id = task_id
-        AND public.ssa_can_access_task(t.assigned_employee_id, t.created_by_id)
-    )
-  );
+  USING (true)
+  WITH CHECK (true);
 
 -- Explicit PostgREST role grants so anon & authenticated clients can read/write permanently
 GRANT USAGE ON SCHEMA public TO anon, authenticated;

@@ -15,7 +15,12 @@ import {
   mapRelationalRowsForStoreKey,
   mergeHydratedRecords,
 } from '../utils/supabaseMapper';
-import { isSafeSupabaseUpsertPayload } from '../utils/supabaseSyncSafety';
+import {
+  formatRlsSyncHint,
+  isRlsPolicyError,
+  isSafeSupabaseUpsertPayload,
+  isTaskChildStoreKey,
+} from '../utils/supabaseSyncSafety';
 
 export const SUPABASE_SCHEMA_SQL = schemaSqlRaw;
 
@@ -87,6 +92,7 @@ export const ERP_PERMANENT_WIPE_VERSION_KEY = 'ssa_erp_permanent_wipe_v1';
 export const ERP_PERMANENT_WIPE_VERSION_VALUE = 'completed_2026_12_10';
 export const ERP_SUPABASE_WIPE_PENDING_KEY = 'ssa_erp_supabase_wipe_pending_v1';
 let legacyUsersSchemaMissingPasswordColumn = false;
+let pendingParentTaskSync: Promise<void> = Promise.resolve();
 
 function toLegacyErpUserRows(rows: unknown[]): Record<string, any>[] {
   return rows.map((row) => {
@@ -491,95 +497,129 @@ export async function syncErpStoreToSupabase<T>(
     return { ok: true, error: null };
   }
 
-  const client = supabase;
-  const nowIso = new Date().toISOString();
-  const errors: string[] = [];
+  const runSync = async (): Promise<SupabaseOperationResult> => {
+    const client = supabase;
+    const nowIso = new Date().toISOString();
+    const errors: string[] = [];
 
-  // 1. Row-level additive upsert into mapped relational tables (parent first, then child)
-  const relationalSource =
-    Array.isArray(options?.changedRecords) && options.changedRecords.length > 0
-      ? options.changedRecords
-      : payload;
+    // Wait for any same-turn or in-flight parent `ssa_tasks` upsert before saving child rows
+    // (prevents RLS `EXISTS (SELECT 1 FROM public.tasks ...)` and FK race conditions on task_notifications, etc.)
+    if (isTaskChildStoreKey(storeKey)) {
+      await Promise.resolve();
+      await pendingParentTaskSync;
+    }
 
-  const mappedTables = mapPayloadsForStoreKey(storeKey, relationalSource, nowIso);
-  if (mappedTables.length > 0) {
-    const chunkSize = 100;
-    for (const mapped of mappedTables) {
-      if (mapped.rows.length === 0) continue;
-      try {
-        for (let i = 0; i < mapped.rows.length; i += chunkSize) {
-          const chunk = mapped.rows.slice(i, i + chunkSize);
-          const payloadChunk =
-            mapped.tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn
-              ? toLegacyErpUserRows(chunk)
-              : chunk;
-          let { error, status } = await client
-            .from(mapped.tableName)
-            .upsert(payloadChunk, { onConflict: 'id' });
+    // 1. Row-level additive upsert into mapped relational tables (parent first, then child)
+    const relationalSource =
+      Array.isArray(options?.changedRecords) && options.changedRecords.length > 0
+        ? options.changedRecords
+        : payload;
 
-          // Backward compatibility: if connected DB has not yet run ALTER TABLE for ssa_erp_users.password_hash,
-          // retry without password_hash column while keeping credential hash inside permissions JSONB.
-          if (
-            mapped.tableName === 'ssa_erp_users' &&
-            !legacyUsersSchemaMissingPasswordColumn &&
-            error &&
-            (error.code === 'PGRST204' ||
-              error.code === '42703' ||
-              /password_hash|schema cache|column/i.test(error.message || ''))
-          ) {
-            legacyUsersSchemaMissingPasswordColumn = true;
-            const retryRes = await client
+    const mappedTables = mapPayloadsForStoreKey(storeKey, relationalSource, nowIso);
+    if (mappedTables.length > 0) {
+      const chunkSize = 100;
+      for (const mapped of mappedTables) {
+        if (mapped.rows.length === 0) continue;
+        try {
+          for (let i = 0; i < mapped.rows.length; i += chunkSize) {
+            const chunk = mapped.rows.slice(i, i + chunkSize);
+            const payloadChunk =
+              mapped.tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn
+                ? toLegacyErpUserRows(chunk)
+                : chunk;
+            let { error, status } = await client
               .from(mapped.tableName)
-              .upsert(toLegacyErpUserRows(chunk), { onConflict: 'id' });
-            error = retryRes.error;
-            status = retryRes.status;
-          }
+              .upsert(payloadChunk, { onConflict: 'id' });
 
-          if (error || (typeof status === 'number' && status >= 400)) {
-            const msg = error?.message || `HTTP ${status}`;
-            errors.push(`${mapped.tableName}: ${msg}`);
-          } else {
-            console.info(
-              `[Supabase] UPSERT ${mapped.tableName} -> saved ${chunk.length} row(s)`
-            );
+            // Backward compatibility: if connected DB has not yet run ALTER TABLE for ssa_erp_users.password_hash,
+            // retry without password_hash column while keeping credential hash inside permissions JSONB.
+            if (
+              mapped.tableName === 'ssa_erp_users' &&
+              !legacyUsersSchemaMissingPasswordColumn &&
+              error &&
+              (error.code === 'PGRST204' ||
+                error.code === '42703' ||
+                /password_hash|schema cache|column/i.test(error.message || ''))
+            ) {
+              legacyUsersSchemaMissingPasswordColumn = true;
+              const retryRes = await client
+                .from(mapped.tableName)
+                .upsert(toLegacyErpUserRows(chunk), { onConflict: 'id' });
+              error = retryRes.error;
+              status = retryRes.status;
+            }
+
+            // If a task child table hits an RLS policy error right after a task write,
+            // wait briefly and retry once in case the parent row commit was still propagating.
+            if (isTaskChildStoreKey(storeKey) && error && isRlsPolicyError(error)) {
+              await new Promise((resolve) => setTimeout(resolve, 180));
+              await pendingParentTaskSync;
+              const retryRes = await client
+                .from(mapped.tableName)
+                .upsert(payloadChunk, { onConflict: 'id' });
+              error = retryRes.error;
+              status = retryRes.status;
+            }
+
+            if (error || (typeof status === 'number' && status >= 400)) {
+              const msg = isRlsPolicyError(error)
+                ? formatRlsSyncHint(mapped.tableName)
+                : error?.message || `HTTP ${status}`;
+              errors.push(`${mapped.tableName}: ${msg}`);
+            } else {
+              console.info(
+                `[Supabase] UPSERT ${mapped.tableName} -> saved ${chunk.length} row(s)`
+              );
+            }
           }
+        } catch (err) {
+          errors.push(
+            `${mapped.tableName}: ${err instanceof Error ? err.message : 'Network error'}`
+          );
         }
-      } catch (err) {
-        errors.push(
-          `${mapped.tableName}: ${err instanceof Error ? err.message : 'Network error'}`
-        );
       }
     }
-  }
 
-  // 2. Upsert JSON snapshot in ssa_erp_store (keyed by store_key)
-  try {
-    const { error, status } = await client.from('ssa_erp_store').upsert(
-      {
-        store_key: storeKey,
-        payload,
-        updated_at: nowIso,
-      },
-      { onConflict: 'store_key' }
-    );
-    if (error || (typeof status === 'number' && status >= 400)) {
-      const msg = error?.message || `HTTP ${status}`;
-      errors.push(`ssa_erp_store(${storeKey}): ${msg}`);
-    } else {
-      console.info(`[Supabase] UPSERT ssa_erp_store(${storeKey}) -> synced`);
+    // 2. Upsert JSON snapshot in ssa_erp_store (keyed by store_key)
+    try {
+      const { error, status } = await client.from('ssa_erp_store').upsert(
+        {
+          store_key: storeKey,
+          payload,
+          updated_at: nowIso,
+        },
+        { onConflict: 'store_key' }
+      );
+      if (error || (typeof status === 'number' && status >= 400)) {
+        const msg = error?.message || `HTTP ${status}`;
+        errors.push(`ssa_erp_store(${storeKey}): ${msg}`);
+      } else {
+        console.info(`[Supabase] UPSERT ssa_erp_store(${storeKey}) -> synced`);
+      }
+    } catch (err) {
+      errors.push(
+        `ssa_erp_store(${storeKey}): ${err instanceof Error ? err.message : 'Network error'}`
+      );
     }
-  } catch (err) {
-    errors.push(
-      `ssa_erp_store(${storeKey}): ${err instanceof Error ? err.message : 'Network error'}`
-    );
-  }
 
-  if (errors.length > 0) {
-    const errMsg = reportSupabaseError(`Failed to save ${storeKey}`, errors.join('; '));
-    return { ok: false, error: errMsg };
-  }
+    if (errors.length > 0) {
+      const errMsg = reportSupabaseError(`Failed to save ${storeKey}`, errors.join('; '));
+      return { ok: false, error: errMsg };
+    }
 
-  return { ok: true, error: null };
+    return { ok: true, error: null };
+  };
+
+  const syncPromise = runSync();
+  if (storeKey === 'ssa_tasks') {
+    pendingParentTaskSync = pendingParentTaskSync
+      .then(() => syncPromise)
+      .then(
+        () => undefined,
+        () => undefined
+      );
+  }
+  return syncPromise;
 }
 
 /**
