@@ -80,8 +80,12 @@ async function fetchBoundedWithTimeout(
   ok: boolean;
   contentType: string;
   bodyText: string;
+  elapsedMs: number;
+  errorCode?: string;
+  errorMessage?: string;
   redirectLocation?: string;
 }> {
+  const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -90,6 +94,7 @@ async function fetchBoundedWithTimeout(
       redirect: 'manual', // Prevent open-redirect SSRF bypass
       signal: controller.signal,
     });
+    const elapsedMs = Date.now() - startedAt;
     const contentType = resp.headers.get('content-type') || '';
     const redirectLocation = resp.headers.get('location') || undefined;
 
@@ -99,48 +104,58 @@ async function fetchBoundedWithTimeout(
         ok: false,
         contentType,
         bodyText: '',
+        elapsedMs,
+        errorCode: 'TALLY_HTTP_ERROR',
         redirectLocation,
       };
     }
 
-    const reader = resp.body?.getReader();
-    if (!reader) {
-      const text = await resp.text();
-      return {
-        status: resp.status,
-        ok: resp.ok,
-        contentType,
-        bodyText: text.slice(0, MAX_RESPONSE_BYTES),
-      };
-    }
-
-    const chunks: Uint8Array[] = [];
-    let received = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        received += value.byteLength;
-        if (received > MAX_RESPONSE_BYTES) {
-          await reader.cancel();
-          throw new Error('Upstream response exceeded 5 MB limit.');
-        }
-        chunks.push(value);
-      }
-    }
-
-    const merged = new Uint8Array(received);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
+    const text = await resp.text();
+    const ok = resp.ok;
+    const errorCode = ok ? undefined : resp.status >= 400 ? 'TALLY_HTTP_ERROR' : undefined;
 
     return {
       status: resp.status,
-      ok: resp.ok,
+      ok,
       contentType,
-      bodyText: new TextDecoder('utf-8', { fatal: false }).decode(merged),
+      bodyText: text.slice(0, MAX_RESPONSE_BYTES),
+      elapsedMs,
+      errorCode,
+    };
+  } catch (err: unknown) {
+    const elapsedMs = Date.now() - startedAt;
+    const errName = err instanceof Error ? err.name : '';
+    const errMsg = err instanceof Error ? err.message : String(err || '');
+    const causeCode =
+      (err as { cause?: { code?: string }; code?: string })?.cause?.code ||
+      (err as { code?: string })?.code ||
+      '';
+    const upperCode = String(causeCode || '').toUpperCase();
+
+    let errorCode = 'TALLY_UNREACHABLE';
+    if (
+      errName === 'AbortError' ||
+      /timeout|aborted|ETIMEDOUT/i.test(errMsg) ||
+      upperCode === 'ETIMEDOUT'
+    ) {
+      errorCode = 'TALLY_TIMEOUT';
+    } else if (upperCode === 'ECONNREFUSED' || /ECONNREFUSED/i.test(errMsg)) {
+      errorCode = 'TALLY_CONN_REFUSED';
+    } else if (
+      /ENOTFOUND|EHOSTUNREACH|ENETUNREACH/i.test(errMsg) ||
+      /ENOTFOUND|EHOSTUNREACH|ENETUNREACH/.test(upperCode)
+    ) {
+      errorCode = 'TALLY_UNREACHABLE';
+    }
+
+    return {
+      status: 504,
+      ok: false,
+      contentType: 'application/json',
+      bodyText: JSON.stringify({ error: errMsg }),
+      elapsedMs,
+      errorCode,
+      errorMessage: errMsg,
     };
   } finally {
     clearTimeout(timer);
@@ -221,17 +236,19 @@ async function handleTallyTest(req: Request, res: Response) {
       });
     }
 
-    if (!upstream.ok) {
-      return res.json(
-        diagnoseBrowserSyncFailure({
+    if (!upstream.ok || upstream.errorCode) {
+      return res.json({
+        ...diagnoseBrowserSyncFailure({
           targetUrl: url,
           via: 'server-proxy',
-          httpStatus: upstream.status,
+          error: upstream.errorCode ? { code: upstream.errorCode, message: upstream.errorMessage } : undefined,
+          httpStatus: upstream.errorCode ? undefined : upstream.status,
           contentType: upstream.contentType,
           responsePreview: upstream.bodyText,
           timeoutMs: envConfig.timeoutMs,
-        })
-      );
+        }),
+        elapsedMs: upstream.elapsedMs,
+      });
     }
 
     if (mode === 'tally-xml-9000') {
@@ -383,16 +400,18 @@ async function handleTallySync(req: Request, res: Response) {
       });
     }
 
-    if (!upstream.ok) {
+    if (!upstream.ok || upstream.errorCode) {
       return res.json({
         ...diagnoseBrowserSyncFailure({
           targetUrl: url,
           via: 'server-proxy',
-          httpStatus: upstream.status,
+          error: upstream.errorCode ? { code: upstream.errorCode, message: upstream.errorMessage } : undefined,
+          httpStatus: upstream.errorCode ? undefined : upstream.status,
           contentType: upstream.contentType,
           responsePreview: upstream.bodyText,
           timeoutMs: envConfig.timeoutMs,
         }),
+        elapsedMs: upstream.elapsedMs,
         vouchers: [],
       });
     }
@@ -534,17 +553,19 @@ async function handleTallyPush(req: Request, res: Response) {
       });
     }
 
-    if (!upstream.ok || isHtmlPortalResponse(upstream.bodyText, upstream.contentType)) {
-      return res.json(
-        diagnoseBrowserSyncFailure({
+    if (!upstream.ok || upstream.errorCode || isHtmlPortalResponse(upstream.bodyText, upstream.contentType)) {
+      return res.json({
+        ...diagnoseBrowserSyncFailure({
           targetUrl: url,
           via: 'server-proxy',
-          httpStatus: upstream.status,
+          error: upstream.errorCode ? { code: upstream.errorCode, message: upstream.errorMessage } : undefined,
+          httpStatus: upstream.errorCode ? undefined : upstream.status,
           contentType: upstream.contentType,
           responsePreview: upstream.bodyText,
           timeoutMs: envConfig.timeoutMs,
-        })
-      );
+        }),
+        elapsedMs: upstream.elapsedMs,
+      });
     }
 
     const xmlCheck = validateTallyXmlResponse(upstream.bodyText, upstream.contentType);
@@ -649,17 +670,19 @@ async function handleTallyDataFetch(req: Request, res: Response) {
       });
     }
 
-    if (!ledgersUpstream.ok) {
+    if (!ledgersUpstream.ok || ledgersUpstream.errorCode) {
       return res.json({
         ...diagnoseBrowserSyncFailure({
           targetUrl: url,
           via: 'server-proxy',
-          httpStatus: ledgersUpstream.status,
+          error: ledgersUpstream.errorCode ? { code: ledgersUpstream.errorCode, message: ledgersUpstream.errorMessage } : undefined,
+          httpStatus: ledgersUpstream.errorCode ? undefined : ledgersUpstream.status,
           contentType: ledgersUpstream.contentType,
           responsePreview: ledgersUpstream.bodyText,
           timeoutMs: envConfig.timeoutMs,
         }),
-        latencyMs: firstLatencyMs,
+        elapsedMs: ledgersUpstream.elapsedMs,
+        latencyMs: ledgersUpstream.elapsedMs,
       });
     }
 
@@ -775,24 +798,41 @@ async function startServer() {
     };
   };
 
-  // Canonical unified TallyPrime & Cloud ERP backend proxy route
-  app.get('/api/tallyProxy', (_req, res) => {
-    res.json(buildHealthPayload());
+  // Canonical unified TallyPrime & Cloud ERP backend proxy route supporting GET, POST, and OPTIONS (CORS preflight)
+  app.options('/api/tallyProxy', (_req, res) => {
+    res.header('Access-Control-Allow-Origin', '*');
+    res.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.header('Access-Control-Allow-Headers', 'Content-Type, X-Requested-With, Authorization');
+    res.sendStatus(204);
+  });
+
+  app.get('/api/tallyProxy', async (req, res) => {
+    res.header('Access-Control-Allow-Origin', '*');
+    const action = String(req.query.action || '').trim().toLowerCase();
+    if (action === 'test') {
+      req.body = { targetUrl: req.query.targetUrl, mode: req.query.mode };
+      return handleTallyTest(req, res);
+    }
+    if (action === 'sync') {
+      req.body = { targetUrl: req.query.targetUrl, companyName: req.query.companyName, mode: req.query.mode };
+      return handleTallySync(req, res);
+    }
+    return res.json(buildHealthPayload());
   });
 
   app.post('/api/tallyProxy', requireSameOriginOrXhr, async (req, res) => {
-    const action = String((req.body as { action?: string })?.action || 'sync').toLowerCase();
+    res.header('Access-Control-Allow-Origin', '*');
+    const body = req.body;
+    if (typeof body === 'string' && body.includes('<ENVELOPE>')) {
+      req.body = { xmlPayload: body, targetUrl: req.query.targetUrl };
+      return handleTallyPush(req, res);
+    }
+    const action = String((body as { action?: string })?.action || 'sync').toLowerCase();
     if (action === 'test') return handleTallyTest(req, res);
     if (action === 'push') return handleTallyPush(req, res);
     if (action === 'data') return handleTallyDataFetch(req, res);
     if (action === 'sync') return handleTallySync(req, res);
-    return res.status(400).json({
-      ok: false,
-      code: 'HTTP_ERROR',
-      via: 'server-proxy',
-      summary: `Unsupported /api/tallyProxy action "${action}".`,
-      actionHint: 'Expected action: "test", "sync", "push", or "data".',
-    });
+    return handleTallySync(req, res);
   });
 
   // Dedicated /api/tally/* proxy routes sharing the exact same hardened handlers

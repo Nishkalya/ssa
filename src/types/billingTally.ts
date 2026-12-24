@@ -27,7 +27,11 @@ export type SyncDiagnosticCode =
   | 'HTTP_ERROR'
   | 'UNREACHABLE_TALLY_SERVER'
   | 'HOST_NOT_ALLOWED'
-  | 'PROXY_UNAVAILABLE';
+  | 'PROXY_UNAVAILABLE'
+  | 'TALLY_TIMEOUT'
+  | 'TALLY_CONN_REFUSED'
+  | 'TALLY_UNREACHABLE'
+  | 'TALLY_HTTP_ERROR';
 
 export interface CloudErpConnectionConfig {
   connected: boolean;

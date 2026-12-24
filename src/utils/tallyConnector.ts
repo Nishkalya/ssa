@@ -370,44 +370,71 @@ export function diagnoseBrowserSyncFailure(params: {
   const netCode = extractNetworkErrorCode(error);
   const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
 
-  // 1. Timeout via AbortController or socket ETIMEDOUT
+  // 1. Exact Tally Network & Timeout Error Codes
   if (
+    netCode === 'TALLY_TIMEOUT' ||
     errName === 'AbortError' ||
     netCode === 'ETIMEDOUT' ||
-    netCode === 'UND_ERR_CONNECT_TIMEOUT' ||
-    netCode === 'UND_ERR_HEADERS_TIMEOUT' ||
     /timeout|timed out|aborted/i.test(errMsg)
   ) {
     return {
       ok: false,
-      code: 'TIMEOUT',
+      code: 'TALLY_TIMEOUT',
       via,
       targetUrl: trimmedUrl,
-      summary: `Connection to ${trimmedUrl} timed out after ${timeoutSec}s (possible firewall drop or port 9000 blocked).`,
+      summary: `TallyPrime server connection timed out after ${timeoutSec}s (${netCode || 'port 9000 blocked or firewall drop'}).`,
       actionHint:
-        'Confirm TallyPrime is running on WIN-1RM12NA6Q6E with Client/Server & ODBC port 9000 enabled and inbound Windows/router firewall rules open for port 9000. Cached snapshot & TallyPrime XML/JSON export remain ready.',
+        'Confirm TallyPrime is running on WIN-1RM12NA6Q6E with Client/Server & ODBC port 9000 enabled and inbound firewall rules open. Cached vouchers & Export JSON / TallyPrime XML export remain fully available.',
     };
   }
 
-  // 2. TCP Connection Refused / Host Unreachable / Firewall Reset
   if (
+    netCode === 'TALLY_CONN_REFUSED' ||
     netCode === 'ECONNREFUSED' ||
-    netCode === 'EHOSTUNREACH' ||
-    netCode === 'ENETUNREACH' ||
-    netCode === 'ECONNRESET' ||
-    /ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|ECONNRESET/i.test(errMsg)
+    /ECONNREFUSED/i.test(errMsg)
   ) {
-    const isRefused = netCode === 'ECONNREFUSED' || /ECONNREFUSED/i.test(errMsg);
     return {
       ok: false,
-      code: 'FIREWALL_OR_REFUSED',
+      code: 'TALLY_CONN_REFUSED',
       via,
       targetUrl: trimmedUrl,
-      summary: isRefused
-        ? `Connection refused by ${trimmedUrl} (TallyPrime ODBC/XML port 9000 is not listening or rejected the socket).`
-        : `Firewall or network route blocked access to ${trimmedUrl} (${netCode || 'unreachable'}).`,
+      summary: `Connection refused by ${trimmedUrl} (TallyPrime ODBC/XML port 9000 is not listening or rejected the socket).`,
       actionHint:
-        'Open TallyPrime on WIN-1RM12NA6Q6E (F1 -> Settings -> Connectivity -> Client/Server -> Port 9000) and verify firewall/port-forwarding allows inbound TCP 9000. Cached snapshot & TallyPrime XML export remain available.',
+        'Open TallyPrime on WIN-1RM12NA6Q6E (F1 -> Settings -> Connectivity -> Client/Server -> Port 9000) and verify firewall/port-forwarding allows inbound TCP 9000. Cached vouchers & Export JSON / TallyPrime XML remain available.',
+    };
+  }
+
+  if (
+    netCode === 'TALLY_UNREACHABLE' ||
+    netCode === 'ENOTFOUND' ||
+    netCode === 'EHOSTUNREACH' ||
+    netCode === 'ENETUNREACH' ||
+    /EHOSTUNREACH|ENETUNREACH|ENOTFOUND/i.test(errMsg)
+  ) {
+    return {
+      ok: false,
+      code: 'TALLY_UNREACHABLE',
+      via,
+      targetUrl: trimmedUrl,
+      summary: `Host or network route unreachable for ${trimmedUrl} (${netCode || errMsg}).`,
+      actionHint:
+        'Verify TallyPrime server IP/hostname and network routing. Cached vouchers & Export JSON / TallyPrime XML remain available.',
+    };
+  }
+
+  if (
+    netCode === 'TALLY_HTTP_ERROR' ||
+    (typeof httpStatus === 'number' && httpStatus >= 400)
+  ) {
+    return {
+      ok: false,
+      code: 'TALLY_HTTP_ERROR',
+      via,
+      targetUrl: trimmedUrl,
+      httpStatus,
+      summary: `Endpoint ${trimmedUrl} responded with HTTP error status ${httpStatus || 'unknown'}.`,
+      actionHint:
+        'Check server authentication token or endpoint path. Cached vouchers & Export JSON / TallyPrime XML remain available.',
     };
   }
 
