@@ -4,24 +4,7 @@
   "main": "dist/worker.mjs",
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
-  "keep_vars": true,
-  "observability": { "enabled": true },
-  "vars": {
-    "REQUIRE_CONNECTOR_KEY": "true",
-    "SUPABASE_URL": "https://gyifnwmtsisyjnixwgxq.supabase.co",
-    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_GYNIkEK4MQBbv54EF67evQ_4_6O9azw"
-  },
-  "previews": {
-    "vars": {
-      "REQUIRE_CONNECTOR_KEY": "true",
-      "SUPABASE_URL": "https://gyifnwmtsisyjnixwgxq.supabase.co",
-      "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_GYNIkEK4MQBbv54EF67evQ_4_6O9azw"
-    }
-  },
   "assets": {
-    "directory": "dist",
-    "binding": "ASSETS",
-    "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "directory": "dist"
   }
 }

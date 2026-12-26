@@ -59,9 +59,6 @@ async function bundleApiFunctions() {
     target: 'es2022',
   });
 
-  // Server bundles must not be downloadable as static files from the Worker.
-  fs.writeFileSync(path.join(outRoot, '.assetsignore'), 'server.mjs\nworker.mjs\nfunctions\n');
-
   console.log(
     '[build-functions] Bundled server (dist/server.mjs), Cloudflare Worker (dist/worker.mjs) and API functions (Vercel, Netlify) into dist/'
   );
