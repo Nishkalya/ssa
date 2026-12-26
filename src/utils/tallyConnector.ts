@@ -13,11 +13,11 @@ export const SHOBHIT_ENTERPRISES_TALLY_PROFILE: CloudErpConnectionConfig = {
   providerName: 'Shobhit TallyCloud',
   endpointUrl: 'https://shobhit.tallycloud.in',
   tallyCompanyName: 'Shobhit Enterprises',
-  tallyEndpointUrl: 'http://103.49.124.155:9000',
+  tallyEndpointUrl: 'http://103.49.124.156:9472',
   serverName: 'WIN-1RM12NA6Q6E',
-  serverIp: '103.49.124.155',
-  odbcPort: 9000,
-  gatewayAddress: '103.49.124.155:20210',
+  serverIp: '103.49.124.156',
+  odbcPort: 9472,
+  gatewayAddress: '103.49.124.156:20210',
   dataPath: 'D:\\clients\\ShobhitEnterprises\\FileManager\\Data',
   routingMode: 'server-proxy',
   syncSource: 'tally-xml-9000',
@@ -382,9 +382,9 @@ export function diagnoseBrowserSyncFailure(params: {
       code: 'TALLY_TIMEOUT',
       via,
       targetUrl: trimmedUrl,
-      summary: `TallyPrime server connection timed out after ${timeoutSec}s (${netCode || 'port 9000 blocked or firewall drop'}).`,
+      summary: `TallyPrime server connection timed out after ${timeoutSec}s (${netCode || 'port 9472 blocked or firewall drop'}).`,
       actionHint:
-        'Confirm TallyPrime is running on WIN-1RM12NA6Q6E with Client/Server & ODBC port 9000 enabled and inbound firewall rules open. Cached vouchers & Export JSON / TallyPrime XML export remain fully available.',
+        'Confirm TallyPrime is running on WIN-1RM12NA6Q6E with Client/Server & ODBC port 9472 enabled and inbound firewall rules open. Cached vouchers & Export JSON / TallyPrime XML export remain fully available.',
     };
   }
 
@@ -398,9 +398,9 @@ export function diagnoseBrowserSyncFailure(params: {
       code: 'TALLY_CONN_REFUSED',
       via,
       targetUrl: trimmedUrl,
-      summary: `Connection refused by ${trimmedUrl} (TallyPrime ODBC/XML port 9000 is not listening or rejected the socket).`,
+      summary: `Connection refused by ${trimmedUrl} (TallyPrime ODBC/XML port 9472 is not listening or rejected the socket).`,
       actionHint:
-        'Open TallyPrime on WIN-1RM12NA6Q6E (F1 -> Settings -> Connectivity -> Client/Server -> Port 9000) and verify firewall/port-forwarding allows inbound TCP 9000. Cached vouchers & Export JSON / TallyPrime XML remain available.',
+        'Open TallyPrime on WIN-1RM12NA6Q6E (F1 -> Settings -> Connectivity -> Client/Server -> Port 9472) and verify firewall/port-forwarding allows inbound TCP 9472. Cached vouchers & Export JSON / TallyPrime XML remain available.',
     };
   }
 
@@ -462,7 +462,7 @@ export function diagnoseBrowserSyncFailure(params: {
       contentType,
       summary: `${trimmedUrl} returned a TallyCloud web portal page (HTML) instead of a JSON/XML voucher feed.`,
       actionHint:
-        'Use Sync Source "TallyPrime XML Server (Port 9000)" via /api/tallyProxy (http://103.49.124.155:9000), or paste a JSON snapshot / use Export JSON & TallyPrime XML.',
+        'Use Sync Source "TallyPrime XML Server (Port 9472)" via /api/tallyProxy (http://103.49.124.156:9472), or paste a JSON snapshot / use Export JSON & TallyPrime XML.',
     };
   }
 
@@ -478,8 +478,8 @@ export function diagnoseBrowserSyncFailure(params: {
       summary: `Endpoint ${trimmedUrl} responded with HTTP ${httpStatus}.`,
       actionHint:
         httpStatus === 401 || httpStatus === 403
-          ? 'The Cloud ERP endpoint requires portal authentication. Configure TALLY_API_TOKEN on the server or switch to TallyPrime XML Server (Port 9000).'
-          : 'Check the endpoint path or switch to TallyPrime XML Server (Port 9000) / TallyPrime XML export.',
+          ? 'The Cloud ERP endpoint requires portal authentication. Configure TALLY_API_TOKEN on the server or switch to TallyPrime XML Server (Port 9472).'
+          : 'Check the endpoint path or switch to TallyPrime XML Server (Port 9472) / TallyPrime XML export.',
     };
   }
 
@@ -492,7 +492,7 @@ export function diagnoseBrowserSyncFailure(params: {
       targetUrl: trimmedUrl,
       summary: `Blocked by browser Mixed-Content security: an HTTPS app cannot directly call HTTP endpoint ${trimmedUrl}.`,
       actionHint:
-        'All requests are routed through the secure backend proxy (/api/tallyProxy) to bridge HTTPS to http://103.49.124.155:9000.',
+        'All requests are routed through the secure backend proxy (/api/tallyProxy) to bridge HTTPS to http://103.49.124.156:9472.',
     };
   }
 
@@ -507,7 +507,7 @@ export function diagnoseBrowserSyncFailure(params: {
       contentType,
       summary: `${trimmedUrl} returned a non-JSON response that could not be parsed.`,
       actionHint:
-        'Use TallyPrime XML Server (Port 9000) via /api/tallyProxy for XML vouchers, or import a valid JSON feed in Configure Connector.',
+        'Use TallyPrime XML Server (Port 9472) via /api/tallyProxy for XML vouchers, or import a valid JSON feed in Configure Connector.',
     };
   }
 
@@ -531,7 +531,7 @@ export function diagnoseBrowserSyncFailure(params: {
     targetUrl: trimmedUrl,
     summary: `Proxy could not reach ${trimmedUrl} (${netCode || errMsg || 'connection failed or blocked by firewall'}).`,
     actionHint:
-      'Confirm TallyPrime is running on WIN-1RM12NA6Q6E (103.49.124.155:9000) and port 9000 is open to external connections. Cached cloud snapshot and instant TallyPrime XML / JSON export remain available.',
+      'Confirm TallyPrime is running on WIN-1RM12NA6Q6E (103.49.124.156:9472) and port 9472 is open to external connections. Cached cloud snapshot and instant TallyPrime XML / JSON export remain available.',
   };
 }
 

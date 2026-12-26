@@ -541,7 +541,22 @@ export default function App() {
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object') {
-          return { ...DEFAULT_CLOUD_ERP_CONFIG, ...parsed };
+          const merged: CloudErpConnectionConfig = { ...DEFAULT_CLOUD_ERP_CONFIG, ...parsed };
+          let migrated = false;
+          if (merged.tallyEndpointUrl?.trim() === 'http://103.49.124.155:9000') {
+            merged.tallyEndpointUrl = DEFAULT_CLOUD_ERP_CONFIG.tallyEndpointUrl;
+            merged.serverIp = DEFAULT_CLOUD_ERP_CONFIG.serverIp;
+            merged.odbcPort = DEFAULT_CLOUD_ERP_CONFIG.odbcPort;
+            migrated = true;
+          }
+          if (merged.gatewayAddress?.trim() === '103.49.124.155:20210') {
+            merged.gatewayAddress = DEFAULT_CLOUD_ERP_CONFIG.gatewayAddress;
+            migrated = true;
+          }
+          if (migrated) {
+            localStorage.setItem(CLOUD_ERP_CONFIG_STORAGE_KEY, JSON.stringify(merged));
+          }
+          return merged;
         }
       }
     } catch {

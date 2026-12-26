@@ -107,7 +107,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
         cloudConfig.tallyEndpointUrl ||
         proxyInfo?.profile?.tallyEndpointUrl ||
         SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
-        'http://103.49.124.155:9000'
+        'http://103.49.124.156:9472'
       ).trim(),
     [cloudConfig.tallyEndpointUrl, proxyInfo?.profile?.tallyEndpointUrl]
   );

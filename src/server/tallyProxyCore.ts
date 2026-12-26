@@ -545,7 +545,7 @@ async function runTallyTest(
             elapsedMs: upstream.elapsedMs,
             summary: xmlCheck.reason || `Endpoint ${url} did not return valid TallyPrime XML.`,
             actionHint:
-              'Verify TallyPrime Client/Server & ODBC Server is enabled on port 9000 (F1 -> Settings -> Connectivity -> Client/Server configuration).',
+              'Verify TallyPrime Client/Server & ODBC Server is enabled on port 9472 (F1 -> Settings -> Connectivity -> Client/Server configuration).',
           },
         };
       }
@@ -740,7 +740,7 @@ async function runTallySync(
             elapsedMs: upstream.elapsedMs,
             summary: xmlCheck.reason || `Endpoint ${url} returned invalid TallyPrime XML.`,
             actionHint:
-              'Confirm company "Shobhit Enterprises" is open in TallyPrime and XML/ODBC port 9000 is active. Cached snapshot & XML export remain ready.',
+              'Confirm company "Shobhit Enterprises" is open in TallyPrime and XML/ODBC port 9472 is active. Cached snapshot & XML export remain ready.',
             vouchers: [],
           },
         };
@@ -890,7 +890,7 @@ async function runTallyPush(
           httpStatus: upstream.status,
           elapsedMs: upstream.elapsedMs,
           summary: `${url} redirected (HTTP ${upstream.status}) instead of accepting TallyPrime XML.`,
-          actionHint: 'Verify port 9000 points to TallyPrime XML Server. XML fallback file downloaded.',
+          actionHint: 'Verify port 9472 points to TallyPrime XML Server. XML fallback file downloaded.',
         },
       };
     }
@@ -1034,7 +1034,7 @@ async function runTallyDataFetch(
           latencyMs: firstLatencyMs,
           summary: `${url} redirected (HTTP ${ledgersUpstream.status}) instead of returning TallyPrime XML.`,
           actionHint:
-            'Ensure TallyPrime XML Server port 9000 is reachable without web portal redirects.',
+            'Ensure TallyPrime XML Server port 9472 is reachable without web portal redirects.',
         },
       };
     }
@@ -1076,7 +1076,7 @@ async function runTallyDataFetch(
           latencyMs: firstLatencyMs,
           summary:
             ledgerXmlCheck.reason || `Endpoint ${url} did not return valid TallyPrime XML.`,
-          actionHint: `Verify company "${effectiveCompany}" is open in TallyPrime and XML/ODBC port 9000 is enabled.`,
+          actionHint: `Verify company "${effectiveCompany}" is open in TallyPrime and XML/ODBC port 9472 is enabled.`,
         },
       };
     }

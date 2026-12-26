@@ -14,6 +14,8 @@ export interface TargetUrlValidationResult {
 export const DEFAULT_ALLOWED_TALLY_HOSTS: readonly string[] = [
   'shobhit.tallycloud.in',
   '*.tallycloud.in',
+  '103.49.124.156',
+  '103.49.124.156:9472',
   '103.49.124.155',
 ];
 
@@ -114,12 +116,12 @@ export function resolveServerTallyConfig(
   env: Record<string, string | undefined> = {}
 ): ServerTallyEnvConfig {
   const tallyXmlServerUrl = (
-    env.TALLY_XML_SERVER_URL || 'http://103.49.124.155:9000'
+    env.TALLY_XML_SERVER_URL || 'http://103.49.124.156:9472'
   ).trim();
   const tallyCloudUrl = (env.TALLY_CLOUD_URL || 'https://shobhit.tallycloud.in').trim();
   const companyName = (env.TALLY_COMPANY_NAME || 'Shobhit Enterprises').trim();
   const serverName = (env.TALLY_SERVER_NAME || 'WIN-1RM12NA6Q6E').trim();
-  const gatewayAddress = (env.TALLY_GATEWAY_ADDRESS || '103.49.124.155:20210').trim();
+  const gatewayAddress = (env.TALLY_GATEWAY_ADDRESS || '103.49.124.156:20210').trim();
   const dataPath = (
     env.TALLY_DATA_PATH || 'D:\\clients\\ShobhitEnterprises\\FileManager\\Data'
   ).trim();

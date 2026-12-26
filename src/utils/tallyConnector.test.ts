@@ -19,7 +19,7 @@ import {
 import { resolveActiveSyncTarget, TALLY_PROXY_ENDPOINT } from './tallySyncClient';
 
 describe('TallyProxySecurity SSRF, Env Config & Allowlist Guard', () => {
-  it('allows Shobhit Enterprises TallyCloud and TallyPrime port 9000 hosts by default', () => {
+  it('allows Shobhit Enterprises TallyCloud and TallyPrime port 9472 hosts by default', () => {
     const portal = validateProxyTargetUrl(
       'https://shobhit.tallycloud.in',
       DEFAULT_ALLOWED_TALLY_HOSTS
@@ -28,11 +28,11 @@ describe('TallyProxySecurity SSRF, Env Config & Allowlist Guard', () => {
     assert.equal(portal.normalizedUrl, 'https://shobhit.tallycloud.in/');
 
     const tallyServer = validateProxyTargetUrl(
-      'http://103.49.124.155:9000',
+      'http://103.49.124.156:9472',
       DEFAULT_ALLOWED_TALLY_HOSTS
     );
     assert.equal(tallyServer.valid, true);
-    assert.equal(tallyServer.normalizedUrl, 'http://103.49.124.155:9000/');
+    assert.equal(tallyServer.normalizedUrl, 'http://103.49.124.156:9472/');
 
     const wildcardSub = validateProxyTargetUrl(
       'https://api.tallycloud.in/v1/vouchers',
@@ -61,11 +61,13 @@ describe('TallyProxySecurity SSRF, Env Config & Allowlist Guard', () => {
 
   it('resolves server-side env variables for target URLs, ALLOWED_TALLY_HOSTS, timeout, and optional API token', () => {
     const defaults = resolveServerTallyConfig({});
-    assert.equal(defaults.tallyXmlServerUrl, 'http://103.49.124.155:9000');
+    assert.equal(defaults.tallyXmlServerUrl, 'http://103.49.124.156:9472');
+    assert.equal(defaults.gatewayAddress, '103.49.124.156:20210');
     assert.equal(defaults.tallyCloudUrl, 'https://shobhit.tallycloud.in');
     assert.equal(defaults.companyName, 'Shobhit Enterprises');
     assert.equal(defaults.timeoutMs, 8000);
-    assert.ok(defaults.allowedHosts.includes('103.49.124.155'));
+    assert.ok(defaults.allowedHosts.includes('103.49.124.156'));
+    assert.ok(defaults.allowedHosts.includes('103.49.124.156:9472'));
     assert.ok(defaults.allowedHosts.includes('shobhit.tallycloud.in'));
 
     const custom = resolveServerTallyConfig({
@@ -288,7 +290,7 @@ describe('Proxy Sync Diagnostics & /api/tallyProxy Enforcement', () => {
       routingMode: 'direct-browser', // even legacy saved configs force server-proxy
     });
     assert.equal(tallyTarget.routing, 'server-proxy');
-    assert.equal(tallyTarget.targetUrl, 'http://103.49.124.155:9000');
+    assert.equal(tallyTarget.targetUrl, 'http://103.49.124.156:9472');
 
     const cloudTarget = resolveActiveSyncTarget({
       ...SHOBHIT_ENTERPRISES_TALLY_PROFILE,

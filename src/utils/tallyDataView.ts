@@ -723,7 +723,7 @@ export function createEmptyTallyDataSnapshot(params?: {
   return {
     companyName: params?.companyName || 'Shobhit Enterprises',
     serverName: params?.serverName || 'WIN-1RM12NA6Q6E',
-    serverUrl: params?.serverUrl || 'http://103.49.124.155:9000',
+    serverUrl: params?.serverUrl || 'http://103.49.124.156:9472',
     fetchedAt: '',
     latencyMs: 0,
     connectivity: 'offline',

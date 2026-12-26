@@ -107,7 +107,8 @@ test('GET /api/TallyProxy returns active Shobhit Enterprises profile without exp
   assert.deepEqual(res.body?.allowedMethods, ['GET', 'POST', 'OPTIONS']);
   const profile = res.body?.profile as Record<string, unknown>;
   assert.equal(profile.tallyCompanyName, 'Shobhit Enterprises');
-  assert.equal(profile.tallyEndpointUrl, 'http://103.49.124.155:9000');
+  assert.equal(profile.tallyEndpointUrl, 'http://103.49.124.156:9472');
+  assert.equal(profile.gatewayAddress, '103.49.124.156:20210');
   assert.equal(profile.hasApiToken, true);
   assert.equal(JSON.stringify(res.body).includes('super-secret-token'), false);
 });
@@ -165,8 +166,8 @@ test('handles POST JSON, raw XML, Buffer, malformed JSON, and invalid actions cl
   assert.deepEqual(badActionRes.body?.allowedActions, ['health', 'test', 'sync', 'push', 'data']);
 });
 
-test('enforces SSRF allowlist and supports host:port patterns like 103.49.124.155:9000', async () => {
-  const portMatch = validateProxyTargetUrl('http://103.49.124.155:9000', ['103.49.124.155:9000']);
+test('enforces SSRF allowlist and supports host:port patterns like 103.49.124.156:9472', async () => {
+  const portMatch = validateProxyTargetUrl('http://103.49.124.156:9472', ['103.49.124.156:9472']);
   assert.equal(portMatch.valid, true);
 
   const blockedMeta = await handleTallyProxyRequest({

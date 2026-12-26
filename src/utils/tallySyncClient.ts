@@ -88,7 +88,7 @@ function buildProxyUnavailableDiagnostic(
       targetUrl,
       summary: `Request to ${TALLY_PROXY_ENDPOINT} timed out waiting for ${targetUrl || 'TallyPrime'}.`,
       actionHint:
-        'Check that TallyPrime is running on port 9000 and not blocked by firewall. Cached cloud records and Export JSON / TallyPrime XML remain available.',
+        'Check that TallyPrime is running on port 9472 and not blocked by firewall. Cached cloud records and Export JSON / TallyPrime XML remain available.',
     };
   }
 
