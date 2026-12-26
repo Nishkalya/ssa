@@ -29,9 +29,14 @@ import {
   parseTallyVoucherStatsXml,
 } from '../utils/tallyDataView';
 
-const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB safety cap
+const MAX_RESPONSE_BYTES = 5 * 1024 * 1024; // 5 MB upstream safety cap
+export const MAX_REQUEST_BODY_BYTES = 2 * 1024 * 1024; // 2 MB request body cap
 
-export type TallyProxyRouteAction = 'health' | 'test' | 'sync' | 'push' | 'data';
+export const ALLOWED_PROXY_METHODS = ['GET', 'POST', 'OPTIONS'] as const;
+export const ALLOWED_PROXY_METHODS_HEADER = ALLOWED_PROXY_METHODS.join(', ');
+export const VALID_PROXY_ACTIONS = ['health', 'test', 'sync', 'push', 'data'] as const;
+
+export type TallyProxyRouteAction = (typeof VALID_PROXY_ACTIONS)[number];
 
 export interface ProxyRequestInput {
   method: string;
@@ -76,26 +81,25 @@ function getQueryParam(
 
 /**
  * Computes safe CORS response headers.
- * Only reflects an explicit Origin when it matches the request's Host / X-Forwarded-Host
- * or configured APP_URL (never emits wildcard `*` for cross-origin hosts).
+ * Only reflects an explicit Origin when it matches the request's Host / X-Forwarded-Host,
+ * configured APP_URL, or comma-separated ALLOWED_CORS_ORIGINS (never emits wildcard `*`).
  */
 export function buildSafeCorsHeaders(
   headers: Record<string, string | string[] | undefined> | undefined,
   env: Record<string, string | undefined> = {}
 ): Record<string, string> {
   const out: Record<string, string> = {
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS, PUT, DELETE',
-    'Access-Control-Allow-Headers': 'Content-Type, X-Requested-With, Authorization',
+    'Access-Control-Allow-Methods': ALLOWED_PROXY_METHODS_HEADER,
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Requested-With, Authorization',
+    'Access-Control-Max-Age': '86400',
     'Cache-Control': 'no-store',
-    Vary: 'Origin',
+    Vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers',
   };
 
   const origin = getSingleHeader(headers, 'origin').trim();
-  const host = (
-    getSingleHeader(headers, 'x-forwarded-host') || getSingleHeader(headers, 'host')
-  )
-    .trim()
-    .toLowerCase();
+  const rawHost =
+    getSingleHeader(headers, 'x-forwarded-host') || getSingleHeader(headers, 'host');
+  const host = rawHost.split(',')[0].trim().toLowerCase();
 
   if (!origin) {
     return out;
@@ -103,21 +107,32 @@ export function buildSafeCorsHeaders(
 
   try {
     const parsedOrigin = new URL(origin);
+    const normalizedOrigin = parsedOrigin.origin.toLowerCase();
     const originHost = parsedOrigin.host.toLowerCase();
+
+    const allowedOrigins = new Set<string>();
     const configuredAppUrl = (env.APP_URL || '').trim();
-    let appOrigin = '';
     if (configuredAppUrl) {
       try {
-        appOrigin = new URL(configuredAppUrl).origin.toLowerCase();
+        allowedOrigins.add(new URL(configuredAppUrl).origin.toLowerCase());
       } catch {
         // ignore malformed APP_URL
       }
     }
+    const extraOrigins = (env.ALLOWED_CORS_ORIGINS || '')
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    for (const candidate of extraOrigins) {
+      if (candidate === '*') continue; // never allow wildcard via env
+      try {
+        allowedOrigins.add(new URL(candidate).origin.toLowerCase());
+      } catch {
+        // ignore malformed entry
+      }
+    }
 
-    if (
-      (host && originHost === host) ||
-      (appOrigin && parsedOrigin.origin.toLowerCase() === appOrigin)
-    ) {
+    if ((host && originHost === host) || allowedOrigins.has(normalizedOrigin)) {
       out['Access-Control-Allow-Origin'] = parsedOrigin.origin;
     }
   } catch {
@@ -146,7 +161,12 @@ export function resolveTallyProxyAction(input: ProxyRequestInput): TallyProxyRou
   const method = String(input.method || 'GET').toUpperCase();
 
   if (method === 'GET') {
-    if (queryAction === 'test' || queryAction === 'sync' || queryAction === 'data') {
+    if (
+      queryAction === 'health' ||
+      queryAction === 'test' ||
+      queryAction === 'sync' ||
+      queryAction === 'data'
+    ) {
       return queryAction;
     }
     return 'health';
@@ -172,7 +192,15 @@ export function buildHealthPayload(cfg: ServerTallyEnvConfig): Record<string, un
     ok: true,
     proxy: 'active',
     route: '/api/tallyProxy',
-    aliases: ['/api/TallyProxy', '/api/tally/health', '/api/tally/test', '/api/tally/sync', '/api/tally/push', '/api/tally/data'],
+    allowedMethods: [...ALLOWED_PROXY_METHODS],
+    aliases: [
+      '/api/TallyProxy',
+      '/api/tally/health',
+      '/api/tally/test',
+      '/api/tally/sync',
+      '/api/tally/push',
+      '/api/tally/data',
+    ],
     timeoutMs: cfg.timeoutMs,
     allowedHosts: cfg.allowedHosts,
     defaultHosts: DEFAULT_ALLOWED_TALLY_HOSTS,
@@ -281,7 +309,24 @@ async function fetchBoundedWithTimeout(
   }
 }
 
-function normalizeBodyParams(input: ProxyRequestInput): Record<string, unknown> {
+function decodeRawBody(body: unknown): unknown {
+  if (body instanceof Uint8Array) {
+    return new TextDecoder().decode(body);
+  }
+  return body;
+}
+
+function parseProxyPayload(input: ProxyRequestInput): {
+  ok: true;
+  normalizedBody: unknown;
+  params: Record<string, unknown>;
+} | {
+  ok: false;
+  status: number;
+  code: string;
+  summary: string;
+  actionHint: string;
+} {
   const queryParams: Record<string, unknown> = {
     targetUrl: getQueryParam(input.query, 'targetUrl') || undefined,
     companyName: getQueryParam(input.query, 'companyName') || undefined,
@@ -290,29 +335,96 @@ function normalizeBodyParams(input: ProxyRequestInput): Record<string, unknown> 
     toDate: getQueryParam(input.query, 'toDate') || undefined,
   };
 
-  if (typeof input.body === 'string') {
-    const trimmed = input.body.trim();
-    if (trimmed.includes('<ENVELOPE>')) {
-      return { ...queryParams, xmlPayload: trimmed };
+  const contentType = getSingleHeader(input.headers, 'content-type').toLowerCase();
+  const decodedBody = decodeRawBody(input.body);
+
+  if (typeof decodedBody === 'string') {
+    const trimmed = decodedBody.trim();
+    if (!trimmed) {
+      return { ok: true, normalizedBody: undefined, params: queryParams };
     }
-    if (trimmed.startsWith('{')) {
+    if (trimmed.includes('<ENVELOPE>')) {
+      return { ok: true, normalizedBody: trimmed, params: { ...queryParams, xmlPayload: trimmed } };
+    }
+    if (contentType.includes('application/json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         const parsed = JSON.parse(trimmed);
-        if (parsed && typeof parsed === 'object') {
-          return { ...queryParams, ...(parsed as Record<string, unknown>) };
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return {
+            ok: true,
+            normalizedBody: parsed,
+            params: { ...queryParams, ...(parsed as Record<string, unknown>) },
+          };
         }
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_JSON',
+          summary: 'Request body must be a JSON object or a TallyPrime <ENVELOPE> XML payload.',
+          actionHint: 'Send a JSON object such as {"action":"test"} or a valid <ENVELOPE> XML string.',
+        };
       } catch {
-        // leave queryParams
+        return {
+          ok: false,
+          status: 400,
+          code: 'INVALID_JSON',
+          summary: 'Malformed JSON body sent to the Tally proxy endpoint.',
+          actionHint: 'Verify your POST payload is valid JSON (with Content-Type: application/json) or TallyPrime XML.',
+        };
       }
     }
-    return queryParams;
+    return { ok: true, normalizedBody: trimmed, params: queryParams };
   }
 
-  if (input.body && typeof input.body === 'object') {
-    return { ...queryParams, ...(input.body as Record<string, unknown>) };
+  if (decodedBody && typeof decodedBody === 'object' && !Array.isArray(decodedBody)) {
+    const obj = decodedBody as Record<string, unknown>;
+    // Handle curl/form callers that omit Content-Type: application/json (Express urlencoded parses raw JSON as a single key)
+    const keys = Object.keys(obj);
+    if (keys.length === 1 && obj[keys[0]] === '') {
+      const onlyKey = keys[0].trim();
+      if (onlyKey.includes('<ENVELOPE>')) {
+        return {
+          ok: true,
+          normalizedBody: onlyKey,
+          params: { ...queryParams, xmlPayload: onlyKey },
+        };
+      }
+      if (onlyKey.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(onlyKey);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return {
+              ok: true,
+              normalizedBody: parsed,
+              params: { ...queryParams, ...(parsed as Record<string, unknown>) },
+            };
+          }
+        } catch {
+          return {
+            ok: false,
+            status: 400,
+            code: 'INVALID_JSON',
+            summary: 'Malformed JSON body sent to the Tally proxy endpoint.',
+            actionHint: 'Include Content-Type: application/json and verify your JSON syntax.',
+          };
+        }
+      }
+    }
+
+    return { ok: true, normalizedBody: obj, params: { ...queryParams, ...obj } };
   }
 
-  return queryParams;
+  if (Array.isArray(decodedBody)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_JSON',
+      summary: 'Request body must be a JSON object, not a JSON array.',
+      actionHint: 'Wrap your request parameters in a JSON object such as {"action":"sync"}.',
+    };
+  }
+
+  return { ok: true, normalizedBody: undefined, params: queryParams };
 }
 
 async function runTallyTest(
@@ -1055,19 +1167,102 @@ export async function handleTallyProxyRequest(
 ): Promise<ProxyResponseOutput> {
   const corsHeaders = buildSafeCorsHeaders(input.headers, env);
   const method = String(input.method || 'GET').toUpperCase();
+  const pathname = String(input.pathname || '/api/tallyProxy');
 
   if (method === 'OPTIONS') {
-    return { status: 204, headers: corsHeaders, body: null };
+    return {
+      status: 204,
+      headers: {
+        ...corsHeaders,
+        Allow: ALLOWED_PROXY_METHODS_HEADER,
+      },
+      body: null,
+    };
   }
-
-  const envConfig = resolveServerTallyConfig(env);
-  const action = resolveTallyProxyAction(input);
-  const params = normalizeBodyParams(input);
 
   const jsonHeaders: Record<string, string> = {
     ...corsHeaders,
     'Content-Type': 'application/json; charset=utf-8',
   };
+
+  if (!ALLOWED_PROXY_METHODS.includes(method as (typeof ALLOWED_PROXY_METHODS)[number])) {
+    return {
+      status: 405,
+      headers: {
+        ...jsonHeaders,
+        Allow: ALLOWED_PROXY_METHODS_HEADER,
+      },
+      body: {
+        ok: false,
+        code: 'METHOD_NOT_ALLOWED',
+        via: 'server-proxy',
+        method,
+        path: pathname,
+        allowedMethods: [...ALLOWED_PROXY_METHODS],
+        summary: `HTTP ${method} is not allowed on ${pathname}. Allowed methods: ${ALLOWED_PROXY_METHODS_HEADER}.`,
+        actionHint:
+          'Use GET for health/status checks, POST with a JSON command or TallyPrime XML payload, or OPTIONS for CORS preflight.',
+      },
+    };
+  }
+
+  const parsedPayload = parseProxyPayload(input);
+  if (!parsedPayload.ok) {
+    return {
+      status: parsedPayload.status,
+      headers: jsonHeaders,
+      body: {
+        ok: false,
+        code: parsedPayload.code,
+        via: 'server-proxy',
+        method,
+        path: pathname,
+        summary: parsedPayload.summary,
+        actionHint: parsedPayload.actionHint,
+      },
+    };
+  }
+
+  // Validate explicit action parameter if provided on /api/tallyProxy (or /api/tally/:action)
+  const normalizedPath = pathname.replace(/\/+$/, '').toLowerCase();
+  const subActionMatch = normalizedPath.match(/\/api\/tally\/([^/]+)$/);
+  const explicitActionRaw =
+    subActionMatch?.[1] ||
+    String(
+      (parsedPayload.params.action as string | undefined) ||
+        getQueryParam(input.query, 'action') ||
+        ''
+    )
+      .trim()
+      .toLowerCase();
+
+  if (
+    explicitActionRaw &&
+    !VALID_PROXY_ACTIONS.includes(explicitActionRaw as TallyProxyRouteAction)
+  ) {
+    return {
+      status: 400,
+      headers: jsonHeaders,
+      body: {
+        ok: false,
+        code: 'INVALID_ACTION',
+        via: 'server-proxy',
+        method,
+        path: pathname,
+        action: explicitActionRaw,
+        allowedActions: [...VALID_PROXY_ACTIONS],
+        summary: `Unsupported Tally proxy action "${explicitActionRaw}".`,
+        actionHint: `Use one of: ${VALID_PROXY_ACTIONS.join(', ')}.`,
+      },
+    };
+  }
+
+  const envConfig = resolveServerTallyConfig(env);
+  const action = resolveTallyProxyAction({
+    ...input,
+    body: parsedPayload.normalizedBody,
+  });
+  const params = parsedPayload.params;
 
   if (action === 'health') {
     return { status: 200, headers: jsonHeaders, body: buildHealthPayload(envConfig) };
@@ -1109,17 +1304,22 @@ export async function handleWebFetchRequest(
     headers[key] = value;
   });
 
-  let body: unknown = undefined;
   const method = request.method.toUpperCase();
-  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
-    const contentType = (request.headers.get('content-type') || '').toLowerCase();
+  let body: unknown = undefined;
+
+  // Only read request body for POST; OPTIONS and unsupported methods fail fast inside handleTallyProxyRequest
+  if (method === 'POST') {
     const rawText = await request.text();
-    if (rawText.length > 2 * 1024 * 1024) {
+    if (rawText.length > MAX_REQUEST_BODY_BYTES) {
       return new Response(
         JSON.stringify({
           ok: false,
           code: 'PAYLOAD_TOO_LARGE',
+          via: 'server-proxy',
+          method,
+          path: parsedUrl.pathname,
           summary: 'Request payload exceeds the 2 MB limit.',
+          actionHint: 'Reduce payload size or split voucher XML batches into smaller chunks.',
         }),
         {
           status: 413,
@@ -1130,18 +1330,7 @@ export async function handleWebFetchRequest(
         }
       );
     }
-    if (rawText) {
-      const trimmed = rawText.trim();
-      if (contentType.includes('application/json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
-        try {
-          body = JSON.parse(trimmed);
-        } catch {
-          body = rawText;
-        }
-      } else {
-        body = rawText;
-      }
-    }
+    body = rawText;
   }
 
   const result = await handleTallyProxyRequest(

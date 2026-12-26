@@ -49,10 +49,19 @@ async function expressTallyProxyHandler(req: Request, res: Response) {
 
     return res.status(result.status).json(result.body);
   } catch {
+    const corsHeaders = buildSafeCorsHeaders(
+      req.headers as Record<string, string | string[] | undefined>,
+      process.env
+    );
+    for (const [headerName, headerValue] of Object.entries(corsHeaders)) {
+      res.setHeader(headerName, headerValue);
+    }
     return res.status(500).json({
       ok: false,
       code: 'PROXY_INTERNAL_ERROR',
       via: 'server-proxy',
+      method: req.method,
+      path: req.originalUrl,
       summary: 'An internal error occurred while processing the Tally proxy request.',
       actionHint: 'Retry the request or verify server environment settings.',
     });
@@ -64,8 +73,9 @@ async function startServer() {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  // Support both JSON command payloads and raw TallyPrime XML envelopes (<ENVELOPE>...)
+  // Support JSON command payloads, form-urlencoded payloads, and raw TallyPrime XML envelopes (<ENVELOPE>...)
   app.use(express.json({ limit: '2mb' }));
+  app.use(express.urlencoded({ extended: false, limit: '2mb' }));
   app.use(
     express.text({
       type: ['application/xml', 'text/xml', 'text/plain'],
@@ -73,26 +83,44 @@ async function startServer() {
     })
   );
 
-  // Clean JSON responses for malformed JSON or oversized payloads (never leak stack traces)
+  // Clean JSON responses with CORS headers for malformed JSON or oversized payloads (never leak stack traces)
   app.use((err: { status?: number; type?: string }, req: Request, res: Response, next: NextFunction) => {
+    const corsHeaders = buildSafeCorsHeaders(
+      req.headers as Record<string, string | string[] | undefined>,
+      process.env
+    );
     if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+      for (const [headerName, headerValue] of Object.entries(corsHeaders)) {
+        res.setHeader(headerName, headerValue);
+      }
       return res.status(413).json({
         ok: false,
         code: 'PAYLOAD_TOO_LARGE',
+        via: 'server-proxy',
+        method: req.method,
+        path: req.originalUrl,
         summary: 'Request payload exceeds the 2 MB limit.',
+        actionHint: 'Reduce payload size or split voucher XML batches into smaller chunks.',
       });
     }
     if (err && (err.type === 'entity.parse.failed' || err.status === 400)) {
+      for (const [headerName, headerValue] of Object.entries(corsHeaders)) {
+        res.setHeader(headerName, headerValue);
+      }
       return res.status(400).json({
         ok: false,
         code: 'INVALID_JSON',
+        via: 'server-proxy',
+        method: req.method,
+        path: req.originalUrl,
         summary: 'Malformed JSON body sent to API endpoint.',
+        actionHint: 'Ensure your POST body is valid JSON with Content-Type: application/json or TallyPrime XML.',
       });
     }
     return next(err);
   });
 
-  // Register unified TallyPrime & Cloud ERP backend routes (case-insensitive paths, all methods)
+  // Register unified TallyPrime & Cloud ERP backend routes (case-insensitive paths; core enforces GET/POST/OPTIONS and returns 405 + Allow for other methods)
   const tallyRoutePaths = [
     '/api/tallyProxy',
     '/api/TallyProxy',
@@ -122,6 +150,8 @@ async function startServer() {
     return res.status(404).json({
       ok: false,
       code: 'API_ROUTE_NOT_FOUND',
+      via: 'server-proxy',
+      method: req.method,
       path: req.originalUrl,
       summary: `API route ${req.originalUrl} was not found.`,
       actionHint: 'Use /api/tallyProxy, /api/TallyProxy, or /api/tally/{health|test|sync|push|data}.',
