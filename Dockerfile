@@ -6,7 +6,7 @@ COPY package*.json ./
 RUN npm install
 
 COPY . .
-RUN npm run build
+RUN npm install --legacy-peer-deps
 
 ENV NODE_ENV=production
 ENV PORT=3000
