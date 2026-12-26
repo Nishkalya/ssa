@@ -49,10 +49,10 @@ async function bundleApiFunctions() {
     target: 'node20',
   });
 
-  // 4. Bundle Cloudflare Pages Function (Worker / Web Fetch runtime — verifies zero Node-only imports)
+  // 4. Bundle Cloudflare Worker entry (dist/worker.mjs) — this is the deployed Worker main module
   await build({
-    entryPoints: [path.join(rootDir, 'functions', 'api', '[[path]].ts')],
-    outfile: path.join(functionsOut, 'cloudflare', 'api-catchall.mjs'),
+    entryPoints: [path.join(rootDir, 'worker.ts')],
+    outfile: path.join(outRoot, 'worker.mjs'),
     bundle: true,
     platform: 'browser',
     format: 'esm',
@@ -60,7 +60,7 @@ async function bundleApiFunctions() {
   });
 
   console.log(
-    '[build-functions] Bundled server (dist/server.mjs) and API functions (Vercel, Netlify, Cloudflare) into dist/functions/'
+    '[build-functions] Bundled server (dist/server.mjs), Cloudflare Worker (dist/worker.mjs) and API functions (Vercel, Netlify) into dist/'
   );
 }
 
