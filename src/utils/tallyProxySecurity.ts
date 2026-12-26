@@ -108,6 +108,43 @@ export function parseAllowedHostsEnv(rawEnv?: string): string[] {
   return Array.from(new Set([...DEFAULT_ALLOWED_TALLY_HOSTS, ...extra]));
 }
 
+export const CURRENT_SHOBHIT_XML_URL = 'http://103.49.124.156:9472';
+export const CURRENT_SHOBHIT_GATEWAY = '103.49.124.155:20210';
+
+export function isLegacyShobhitXmlUrl(rawUrl?: string | null): boolean {
+  const normalized = String(rawUrl || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\/+$/, '');
+  return (
+    normalized === 'http://103.49.124.155:9000' ||
+    normalized === 'https://103.49.124.155:9000' ||
+    normalized === '103.49.124.155:9000' ||
+    normalized === 'http://103.49.124.155:9472' ||
+    normalized === 'https://103.49.124.155:9472' ||
+    normalized === '103.49.124.155:9472' ||
+    normalized === 'http://103.49.124.155' ||
+    normalized === 'https://103.49.124.155' ||
+    normalized === '103.49.124.155'
+  );
+}
+
+export function normalizeTallyXmlServerUrl(rawUrl?: string | null): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed || isLegacyShobhitXmlUrl(trimmed)) {
+    return CURRENT_SHOBHIT_XML_URL;
+  }
+  return trimmed;
+}
+
+export function normalizeTallyGatewayAddress(rawGateway?: string | null): string {
+  const trimmed = String(rawGateway || '').trim();
+  if (!trimmed || trimmed === '103.49.124.156:20210') {
+    return CURRENT_SHOBHIT_GATEWAY;
+  }
+  return trimmed;
+}
+
 /**
  * Resolves all server-side TallyPrime & Cloud ERP proxy settings from process.env
  * so hostnames, target URLs, timeouts, and optional API tokens stay centralized on the server.
@@ -115,20 +152,21 @@ export function parseAllowedHostsEnv(rawEnv?: string): string[] {
 export function resolveServerTallyConfig(
   env: Record<string, string | undefined> = {}
 ): ServerTallyEnvConfig {
-  const tallyXmlServerUrl = (
-    env.TALLY_XML_SERVER_URL || 'http://103.49.124.156:9472'
-  ).trim();
+  const tallyXmlServerUrl = normalizeTallyXmlServerUrl(env.TALLY_XML_SERVER_URL);
   const tallyCloudUrl = (env.TALLY_CLOUD_URL || 'https://shobhit.tallycloud.in').trim();
   const companyName = (env.TALLY_COMPANY_NAME || 'Shobhit Enterprises').trim();
   const serverName = (env.TALLY_SERVER_NAME || 'WIN-1RM12NA6Q6E').trim();
-  const gatewayAddress = (env.TALLY_GATEWAY_ADDRESS || '103.49.124.156:20210').trim();
+  const gatewayAddress = normalizeTallyGatewayAddress(env.TALLY_GATEWAY_ADDRESS);
   const dataPath = (
     env.TALLY_DATA_PATH || 'D:\\clients\\ShobhitEnterprises\\FileManager\\Data'
   ).trim();
 
   const parsedTimeout = Number(env.TALLY_PROXY_TIMEOUT_MS);
   const timeoutMs =
-    Number.isFinite(parsedTimeout) && parsedTimeout >= 2000 && parsedTimeout <= 30000
+    Number.isFinite(parsedTimeout) &&
+    parsedTimeout >= 2000 &&
+    parsedTimeout <= 30000 &&
+    parsedTimeout !== 9472
       ? Math.round(parsedTimeout)
       : 8000;
 
@@ -138,8 +176,17 @@ export function resolveServerTallyConfig(
     .filter(Boolean);
 
   // If ALLOWED_TALLY_HOSTS is explicitly set in env, honor it + configured env target hosts;
-  // otherwise fall back to DEFAULT_ALLOWED_TALLY_HOSTS.
-  const baseHosts = envHosts.length > 0 ? envHosts : [...DEFAULT_ALLOWED_TALLY_HOSTS];
+  // when legacy Shobhit hosts are present, also include 103.49.124.156 & 103.49.124.156:9472.
+  const hasShobhitHost = envHosts.some(
+    (h) => h === '103.49.124.155' || h === 'shobhit.tallycloud.in' || h === '103.49.124.156'
+  );
+  const baseHosts =
+    envHosts.length > 0
+      ? hasShobhitHost
+        ? [...envHosts, '103.49.124.156', '103.49.124.156:9472']
+        : envHosts
+      : [...DEFAULT_ALLOWED_TALLY_HOSTS];
+
   const xmlHost = extractHostnameSafe(tallyXmlServerUrl);
   const cloudHost = extractHostnameSafe(tallyCloudUrl);
 

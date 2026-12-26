@@ -17,13 +17,69 @@ export const SHOBHIT_ENTERPRISES_TALLY_PROFILE: CloudErpConnectionConfig = {
   serverName: 'WIN-1RM12NA6Q6E',
   serverIp: '103.49.124.156',
   odbcPort: 9472,
-  gatewayAddress: '103.49.124.156:20210',
+  gatewayAddress: '103.49.124.155:20210',
   dataPath: 'D:\\clients\\ShobhitEnterprises\\FileManager\\Data',
   routingMode: 'server-proxy',
   syncSource: 'tally-xml-9000',
   lastError: null,
   lastDiagnosticCode: null,
 };
+
+export function isLegacyShobhitEndpoint(rawUrl?: string | null): boolean {
+  const normalized = String(rawUrl || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\/+$/, '');
+  return (
+    normalized === 'http://103.49.124.155:9000' ||
+    normalized === 'https://103.49.124.155:9000' ||
+    normalized === '103.49.124.155:9000' ||
+    normalized === 'http://103.49.124.155:9472' ||
+    normalized === 'https://103.49.124.155:9472' ||
+    normalized === '103.49.124.155:9472' ||
+    normalized === 'http://103.49.124.155' ||
+    normalized === 'https://103.49.124.155' ||
+    normalized === '103.49.124.155'
+  );
+}
+
+export function migrateLegacyShobhitConfig(
+  raw: Partial<CloudErpConnectionConfig> | null | undefined
+): { config: CloudErpConnectionConfig; migrated: boolean } {
+  const merged: CloudErpConnectionConfig = {
+    ...SHOBHIT_ENTERPRISES_TALLY_PROFILE,
+    ...(raw || {}),
+  };
+  let migrated = false;
+
+  if (!merged.tallyEndpointUrl?.trim() || isLegacyShobhitEndpoint(merged.tallyEndpointUrl)) {
+    if (merged.tallyEndpointUrl !== SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl) {
+      migrated = true;
+    }
+    merged.tallyEndpointUrl = SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl;
+    merged.serverIp = SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverIp;
+    merged.odbcPort = SHOBHIT_ENTERPRISES_TALLY_PROFILE.odbcPort;
+  }
+
+  if (merged.serverIp?.trim() === '103.49.124.155') {
+    merged.serverIp = SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverIp;
+    migrated = true;
+  }
+
+  if (merged.odbcPort === 9000) {
+    merged.odbcPort = SHOBHIT_ENTERPRISES_TALLY_PROFILE.odbcPort;
+    migrated = true;
+  }
+
+  if (!merged.gatewayAddress?.trim() || merged.gatewayAddress.trim() === '103.49.124.156:20210') {
+    if (merged.gatewayAddress !== SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress) {
+      migrated = true;
+    }
+    merged.gatewayAddress = SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress;
+  }
+
+  return { config: merged, migrated };
+}
 
 function round2(n: number): number {
   return Math.round((Number(n) || 0) * 100) / 100;
@@ -50,7 +106,7 @@ function decodeXmlEntities(raw: string): string {
 
 /**
  * Builds a TallyPrime XML Export request to fetch Purchase, Sales, and Debit Note vouchers
- * directly from TallyPrime Client/Server & ODBC port 9000.
+ * directly from TallyPrime Client/Server & ODBC port 9472.
  */
 export function buildTallyVoucherExportRequestXml(companyName: string): string {
   const safeCompany = escapeXml(companyName.trim() || 'Shobhit Enterprises');
@@ -82,7 +138,7 @@ export function buildTallyVoucherExportRequestXml(companyName: string): string {
 }
 
 /**
- * Builds a lightweight TallyPrime XML ping request (List of Companies) to verify port 9000 health.
+ * Builds a lightweight TallyPrime XML ping request (List of Companies) to verify port 9472 health.
  */
 export function buildTallyPingRequestXml(): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -228,7 +284,7 @@ export function isHtmlPortalResponse(bodyText: string, contentType = ''): boolea
 }
 
 /**
- * Crisp validator for TallyPrime XML responses (port 9000).
+ * Crisp validator for TallyPrime XML responses (port 9472).
  * Rejects empty bodies, HTML portal pages, non-XML text, and surfaces <LINEERROR>.
  */
 export function validateTallyXmlResponse(
@@ -370,7 +426,7 @@ export function diagnoseBrowserSyncFailure(params: {
   const netCode = extractNetworkErrorCode(error);
   const timeoutSec = Math.max(1, Math.round(timeoutMs / 1000));
 
-  // 1. Exact Tally Network & Timeout Error Codes
+  // 1. Exact Tally Network, Empty-Reply, & Timeout Error Codes
   if (
     netCode === 'TALLY_TIMEOUT' ||
     errName === 'AbortError' ||
@@ -382,9 +438,27 @@ export function diagnoseBrowserSyncFailure(params: {
       code: 'TALLY_TIMEOUT',
       via,
       targetUrl: trimmedUrl,
-      summary: `TallyPrime server connection timed out after ${timeoutSec}s (${netCode || 'port 9472 blocked or firewall drop'}).`,
+      summary: `TallyPrime server connection timed out after ${timeoutSec}s (${netCode || 'port 9472 did not return XML'}).`,
       actionHint:
-        'Confirm TallyPrime is running on WIN-1RM12NA6Q6E with Client/Server & ODBC port 9472 enabled and inbound firewall rules open. Cached vouchers & Export JSON / TallyPrime XML export remain fully available.',
+        'Confirm TallyPrime on WIN-1RM12NA6Q6E (103.49.124.156:9472) is on the Gateway of Tally with Shobhit Enterprises open (exit any About/modal popup), Client/Server acts as Both + Enable ODBC: Yes on Port 9472, and inbound TCP 9472 is open. Cached vouchers & Export JSON / TallyPrime XML remain fully available.',
+    };
+  }
+
+  if (
+    netCode === 'TALLY_EMPTY_RESPONSE' ||
+    netCode === 'ECONNRESET' ||
+    netCode === 'UND_ERR_SOCKET' ||
+    /ECONNRESET|socket hang up|other side closed|empty response|0 bytes/i.test(errMsg)
+  ) {
+    return {
+      ok: false,
+      code: 'TALLY_EMPTY_RESPONSE',
+      via,
+      targetUrl: trimmedUrl,
+      httpStatus,
+      summary: `TCP connected to ${trimmedUrl}, but TallyPrime returned an empty (0-byte) or closed HTTP/XML response.`,
+      actionHint:
+        'On WIN-1RM12NA6Q6E, exit any modal popup/About screen in TallyPrime Silver so it sits on Gateway of Tally with "Shobhit Enterprises" loaded, confirm Client/Server acts as Both + Enable ODBC: Yes (Port 9472), and restart TallyPrime if stuck. Cached vouchers & Export JSON / TallyPrime XML remain ready.',
     };
   }
 
@@ -418,7 +492,7 @@ export function diagnoseBrowserSyncFailure(params: {
       targetUrl: trimmedUrl,
       summary: `Host or network route unreachable for ${trimmedUrl} (${netCode || errMsg}).`,
       actionHint:
-        'Verify TallyPrime server IP/hostname and network routing. Cached vouchers & Export JSON / TallyPrime XML remain available.',
+        'Verify TallyPrime server IP/hostname (103.49.124.156:9472) and network routing. Cached vouchers & Export JSON / TallyPrime XML remain available.',
     };
   }
 
@@ -426,15 +500,20 @@ export function diagnoseBrowserSyncFailure(params: {
     netCode === 'TALLY_HTTP_ERROR' ||
     (typeof httpStatus === 'number' && httpStatus >= 400)
   ) {
+    const hasNumericStatus = typeof httpStatus === 'number' && httpStatus > 0;
+    const statusLabel = hasNumericStatus ? `HTTP ${httpStatus}` : 'a non-standard HTTP error';
+    const hint =
+      httpStatus === 401 || httpStatus === 403
+        ? 'The endpoint requires authentication. Configure TALLY_API_TOKEN on the server or switch Sync Source to TallyPrime XML Server (Port 9472). Cached vouchers & Export JSON / TallyPrime XML remain available.'
+        : 'Verify the endpoint URL is http://103.49.124.156:9472 (TallyPrime XML/ODBC) or check server authentication token. Cached vouchers & Export JSON / TallyPrime XML remain available.';
     return {
       ok: false,
       code: 'TALLY_HTTP_ERROR',
       via,
       targetUrl: trimmedUrl,
-      httpStatus,
-      summary: `Endpoint ${trimmedUrl} responded with HTTP error status ${httpStatus || 'unknown'}.`,
-      actionHint:
-        'Check server authentication token or endpoint path. Cached vouchers & Export JSON / TallyPrime XML remain available.',
+      httpStatus: hasNumericStatus ? httpStatus : undefined,
+      summary: `Endpoint ${trimmedUrl} responded with ${statusLabel}${errMsg && !hasNumericStatus ? ` (${errMsg})` : ''}.`,
+      actionHint: hint,
     };
   }
 

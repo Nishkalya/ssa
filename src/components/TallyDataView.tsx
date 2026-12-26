@@ -37,7 +37,10 @@ import {
   TALLY_DATA_SNAPSHOT_STORAGE_KEY,
   TALLY_DATA_SYNC_FREQ_STORAGE_KEY,
 } from '../utils/tallyDataView';
-import { SHOBHIT_ENTERPRISES_TALLY_PROFILE } from '../utils/tallyConnector';
+import {
+  isLegacyShobhitEndpoint,
+  SHOBHIT_ENTERPRISES_TALLY_PROFILE,
+} from '../utils/tallyConnector';
 import {
   fetchServerProxyInfo,
   fetchTallyFinancialData,
@@ -101,16 +104,31 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
   const [activeTab, setActiveTab] = useState<TallyDataTab>('ledgers');
   const [proxyInfo, setProxyInfo] = useState<ServerProxyInfo | null>(null);
 
-  const activeServerUrl = useMemo(
-    () =>
-      (
-        cloudConfig.tallyEndpointUrl ||
-        proxyInfo?.profile?.tallyEndpointUrl ||
-        SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
-        'http://103.49.124.156:9472'
-      ).trim(),
-    [cloudConfig.tallyEndpointUrl, proxyInfo?.profile?.tallyEndpointUrl]
-  );
+  const activeServerUrl = useMemo(() => {
+    const raw = (
+      cloudConfig.tallyEndpointUrl ||
+      proxyInfo?.profile?.tallyEndpointUrl ||
+      SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
+      'http://103.49.124.156:9472'
+    ).trim();
+    if (!raw || isLegacyShobhitEndpoint(raw)) {
+      return 'http://103.49.124.156:9472';
+    }
+    return raw;
+  }, [cloudConfig.tallyEndpointUrl, proxyInfo?.profile?.tallyEndpointUrl]);
+
+  const activeGatewayAddress = useMemo(() => {
+    const raw = (
+      cloudConfig.gatewayAddress ||
+      proxyInfo?.profile?.gatewayAddress ||
+      SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress ||
+      '103.49.124.155:20210'
+    ).trim();
+    if (!raw || raw === '103.49.124.156:20210') {
+      return '103.49.124.155:20210';
+    }
+    return raw;
+  }, [cloudConfig.gatewayAddress, proxyInfo?.profile?.gatewayAddress]);
 
   const activeCompanyName = useMemo(
     () =>
@@ -140,10 +158,27 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
       if (saved) {
         const parsed = JSON.parse(saved) as Partial<TallyDataSnapshot>;
         if (parsed && Array.isArray(parsed.ledgers)) {
-          return {
+          const merged: TallyDataSnapshot = {
             ...createEmptyTallyDataSnapshot(),
             ...parsed,
           };
+          let migrated = false;
+          if (!merged.serverUrl || isLegacyShobhitEndpoint(merged.serverUrl)) {
+            merged.serverUrl = 'http://103.49.124.156:9472';
+            migrated = true;
+          }
+          if (!merged.fetchedAt && merged.latencyMs > 0) {
+            merged.latencyMs = 0;
+            migrated = true;
+          }
+          if (migrated) {
+            try {
+              localStorage.setItem(TALLY_DATA_SNAPSHOT_STORAGE_KEY, JSON.stringify(merged));
+            } catch {
+              // ignore storage quota errors
+            }
+          }
+          return merged;
         }
       }
     } catch {
@@ -235,6 +270,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
           // Preserve cached snapshot while updating connectivity status
           setSnapshot((prev) => ({
             ...prev,
+            serverUrl: activeServerUrl,
             connectivity: 'offline',
             latencyMs: result.diagnostic.latencyMs ?? prev.latencyMs,
           }));
@@ -420,6 +456,8 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
               <span className="font-mono">{activeServerName}</span>
               <span>·</span>
               <span className="font-mono">{activeServerUrl}</span>
+              <span>·</span>
+              <span className="font-mono">GW {activeGatewayAddress}</span>
             </div>
           </div>
         </div>

@@ -42,7 +42,10 @@ import {
   normalizeCloudErpPayload,
   reconcileLocalWithCloudErp,
 } from '../utils/billingTally';
-import { SHOBHIT_ENTERPRISES_TALLY_PROFILE } from '../utils/tallyConnector';
+import {
+  migrateLegacyShobhitConfig,
+  SHOBHIT_ENTERPRISES_TALLY_PROFILE,
+} from '../utils/tallyConnector';
 import {
   fetchServerProxyInfo,
   pushXmlToTallyServer,
@@ -204,6 +207,26 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (showConnectorModal) return;
+    setProviderInput(cloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName);
+    setEndpointInput(cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl);
+    setCompanyInput(
+      cloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
+    );
+    setTallyEndpointInput(
+      cloudConfig.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
+    );
+    setServerNameInput(
+      cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
+    );
+    setGatewayInput(
+      cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
+    );
+    setDataPathInput(cloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || '');
+    setSyncSourceInput(cloudConfig.syncSource || 'tally-xml-9000');
+  }, [cloudConfig, showConnectorModal]);
+
   // Tally XML / JSON Preview Modal state
   const [previewPayload, setPreviewPayload] = useState<{
     title: string;
@@ -271,20 +294,27 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     [allRows]
   );
 
+  const effectiveCloudConfig = useMemo(
+    () => migrateLegacyShobhitConfig(cloudConfig).config,
+    [cloudConfig]
+  );
+
   const buildDraftConfigFromInputs = (): CloudErpConnectionConfig => {
     const trimmedTallyUrl =
       tallyEndpointInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || '';
-    let parsedIp = cloudConfig.serverIp || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverIp;
-    let parsedPort = cloudConfig.odbcPort || SHOBHIT_ENTERPRISES_TALLY_PROFILE.odbcPort || 9000;
+    let parsedIp =
+      effectiveCloudConfig.serverIp || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverIp;
+    let parsedPort =
+      effectiveCloudConfig.odbcPort || SHOBHIT_ENTERPRISES_TALLY_PROFILE.odbcPort || 9472;
     try {
       const u = new URL(trimmedTallyUrl);
       parsedIp = u.hostname || parsedIp;
-      parsedPort = u.port ? Number(u.port) || 9000 : u.protocol === 'https:' ? 443 : 80;
+      parsedPort = u.port ? Number(u.port) || 9472 : u.protocol === 'https:' ? 443 : 80;
     } catch {
       // keep existing metadata
     }
-    return {
-      ...cloudConfig,
+    const rawDraft: CloudErpConnectionConfig = {
+      ...effectiveCloudConfig,
       connected: true,
       providerName: providerInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName,
       endpointUrl: endpointInput.trim(),
@@ -299,9 +329,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       routingMode: 'server-proxy',
       syncSource: syncSourceInput,
     };
+    const { config: normalized } = migrateLegacyShobhitConfig(rawDraft);
+    return normalized;
   };
 
-  // Refresh Local + Pull TallyPrime Port 9000 or Cloud ERP Endpoint via Server Proxy / Direct Browser
+  // Refresh Local + Pull TallyPrime Port 9472 or Cloud ERP Endpoint via Server Proxy
   const handleSyncCloudErp = async () => {
     if (isSyncingCloud || isSyncingRef.current) return;
     isSyncingRef.current = true;
@@ -419,6 +451,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     setConnectorError(null);
     try {
       const draft = buildDraftConfigFromInputs();
+      if (draft.tallyEndpointUrl && draft.tallyEndpointUrl !== tallyEndpointInput.trim()) {
+        setTallyEndpointInput(draft.tallyEndpointUrl);
+      }
+      if (draft.gatewayAddress && draft.gatewayAddress !== gatewayInput.trim()) {
+        setGatewayInput(draft.gatewayAddress);
+      }
       const diag = await testTallyConnection(draft);
       setModalTestResult(diag);
     } finally {
@@ -927,7 +965,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                 </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-mono text-slate-700">
                   {(cloudConfig.syncSource || 'tally-xml-9000') === 'tally-xml-9000'
-                    ? 'Tally XML :9000'
+                    ? 'Tally XML :9472'
                     : 'Cloud JSON API'}
                 </span>
                 {cloudConfig.connected && (
@@ -940,21 +978,24 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 mt-1">
                 <span className="inline-flex items-center gap-1 font-mono text-slate-700">
                   <Server className="w-3 h-3 text-slate-400" />
-                  {cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName}
+                  {effectiveCloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName}
                 </span>
                 <span className="font-mono">
-                  {cloudConfig.tallyEndpointUrl ||
+                  {effectiveCloudConfig.tallyEndpointUrl ||
                     SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl}
                 </span>
                 <span className="font-mono text-slate-500">
-                  GW {cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress}
+                  GW{' '}
+                  {effectiveCloudConfig.gatewayAddress ||
+                    SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress}
                 </span>
                 <span className="truncate max-w-[260px]">
-                  {cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl}
+                  {effectiveCloudConfig.endpointUrl ||
+                    SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl}
                 </span>
-                {cloudConfig.lastSyncedAt && (
+                {effectiveCloudConfig.lastSyncedAt && (
                   <span className="text-slate-400">
-                    · Synced {formatAttributionTimestamp(cloudConfig.lastSyncedAt)}
+                    · Synced {formatAttributionTimestamp(effectiveCloudConfig.lastSyncedAt)}
                   </span>
                 )}
               </div>
@@ -1491,7 +1532,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                     Shobhit Enterprises · TallyCloud Server Profile
                   </div>
                   <div className="text-[11px] font-mono text-emerald-900/80 truncate mt-0.5">
-                    WIN-1RM12NA6Q6E · 103.49.124.155:9000 · shobhit.tallycloud.in
+                    WIN-1RM12NA6Q6E · 103.49.124.156:9472 · GW 103.49.124.155:20210 · shobhit.tallycloud.in
                   </div>
                 </div>
                 <button
@@ -1541,7 +1582,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Tally XML :9000
+                      Tally XML :9472
                     </button>
                     <button
                       type="button"
@@ -1599,14 +1640,14 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                     htmlFor="connector-tally-url-input"
                     className="block text-[11px] font-semibold text-slate-700 mb-1"
                   >
-                    TallyPrime XML / ODBC URL (Port 9000)
+                    TallyPrime XML / ODBC URL (Port 9472)
                   </label>
                   <input
                     id="connector-tally-url-input"
                     type="text"
                     value={tallyEndpointInput}
                     onChange={(e) => setTallyEndpointInput(e.target.value)}
-                    placeholder="http://103.49.124.155:9000"
+                    placeholder="http://103.49.124.156:9472"
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
                   />
                 </div>

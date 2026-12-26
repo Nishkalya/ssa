@@ -108,7 +108,7 @@ test('GET /api/TallyProxy returns active Shobhit Enterprises profile without exp
   const profile = res.body?.profile as Record<string, unknown>;
   assert.equal(profile.tallyCompanyName, 'Shobhit Enterprises');
   assert.equal(profile.tallyEndpointUrl, 'http://103.49.124.156:9472');
-  assert.equal(profile.gatewayAddress, '103.49.124.156:20210');
+  assert.equal(profile.gatewayAddress, '103.49.124.155:20210');
   assert.equal(profile.hasApiToken, true);
   assert.equal(JSON.stringify(res.body).includes('super-secret-token'), false);
 });
@@ -237,4 +237,108 @@ test('handles upstream timeout with TALLY_TIMEOUT error code instead of generic 
   assert.equal(res.body?.ok, false);
   assert.equal(res.body?.code, 'TALLY_TIMEOUT');
   assert.equal(typeof res.body?.elapsedMs, 'number');
+});
+
+test('preserves numeric HTTP status in TALLY_HTTP_ERROR instead of returning status unknown', async () => {
+  const errFetch = async () =>
+    new Response('Bad Gateway', {
+      status: 502,
+      statusText: 'Bad Gateway',
+      headers: { 'content-type': 'text/plain' },
+    });
+
+  const res = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tallyProxy',
+      body: { action: 'test', mode: 'tally-xml-9000', targetUrl: 'http://103.49.124.156:9472' },
+    },
+    {},
+    errFetch
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body?.ok, false);
+  assert.equal(res.body?.code, 'TALLY_HTTP_ERROR');
+  assert.equal(res.body?.httpStatus, 502);
+  assert.match(String(res.body?.summary || ''), /HTTP 502/);
+  assert.doesNotMatch(String(res.body?.summary || ''), /status unknown/i);
+});
+
+test('classifies 0-byte HTTP 200 and ECONNRESET socket closes as TALLY_EMPTY_RESPONSE', async () => {
+  const emptyFetch = async () =>
+    new Response('', {
+      status: 200,
+      headers: { 'content-type': 'application/xml' },
+    });
+
+  const emptyRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tally/data',
+      body: { targetUrl: 'http://103.49.124.156:9472', companyName: 'Shobhit Enterprises' },
+    },
+    {},
+    emptyFetch
+  );
+  assert.equal(emptyRes.status, 200);
+  assert.equal(emptyRes.body?.ok, false);
+  assert.equal(emptyRes.body?.code, 'TALLY_EMPTY_RESPONSE');
+  assert.match(String(emptyRes.body?.summary || ''), /0-byte|empty/i);
+
+  const resetFetch = async () => {
+    const err = Object.assign(new TypeError('fetch failed'), {
+      cause: { code: 'ECONNRESET' },
+    });
+    throw err;
+  };
+  const resetRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tallyProxy',
+      body: { action: 'test', mode: 'tally-xml-9000', targetUrl: 'http://103.49.124.156:9472' },
+    },
+    {},
+    resetFetch
+  );
+  assert.equal(resetRes.status, 200);
+  assert.equal(resetRes.body?.code, 'TALLY_EMPTY_RESPONSE');
+});
+
+test('auto-upgrades legacy 103.49.124.155:9472 targetUrl to 103.49.124.156:9472 and circuit-breaks stalled secondary /api/tally/data queries', async () => {
+  let seenUrls: string[] = [];
+  let callCount = 0;
+  const mockFetch = async (url: string) => {
+    seenUrls.push(url);
+    callCount += 1;
+    if (callCount === 1) {
+      return new Response(
+        '<ENVELOPE><BODY><DATA><COLLECTION><LEDGER NAME="ICICI Bank"><PARENT>Bank Accounts</PARENT><CLOSINGBALANCE>-5000</CLOSINGBALANCE></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>',
+        { status: 200, headers: { 'content-type': 'application/xml' } }
+      );
+    }
+    const abortErr = new Error('The operation was aborted.');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  };
+
+  const res = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tally/data',
+      body: { targetUrl: 'http://103.49.124.155:9472/', companyName: 'Shobhit Enterprises' },
+    },
+    {},
+    mockFetch
+  );
+
+  assert.equal(res.status, 200);
+  assert.equal(res.body?.ok, true);
+  assert.equal(res.body?.targetUrl, 'http://103.49.124.156:9472/');
+  // Circuit breaker stops after first secondary timeout (1 ledgers + 1 bills = 2 calls, not 5)
+  assert.equal(callCount, 2);
+  assert.ok(seenUrls.every((u) => u === 'http://103.49.124.156:9472/'));
+  const snapshot = res.body?.snapshot as Record<string, unknown>;
+  assert.equal(snapshot.connectivity, 'degraded');
+  assert.equal(Array.isArray(snapshot.ledgers) ? snapshot.ledgers.length : 0, 1);
 });

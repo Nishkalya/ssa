@@ -11,6 +11,7 @@ import {
   buildTallyVoucherExportRequestXml,
   diagnoseBrowserSyncFailure,
   isHtmlPortalResponse,
+  migrateLegacyShobhitConfig,
   parseTallyImportResponse,
   parseTallyXmlVouchers,
   validateCloudJsonResponse,
@@ -62,7 +63,7 @@ describe('TallyProxySecurity SSRF, Env Config & Allowlist Guard', () => {
   it('resolves server-side env variables for target URLs, ALLOWED_TALLY_HOSTS, timeout, and optional API token', () => {
     const defaults = resolveServerTallyConfig({});
     assert.equal(defaults.tallyXmlServerUrl, 'http://103.49.124.156:9472');
-    assert.equal(defaults.gatewayAddress, '103.49.124.156:20210');
+    assert.equal(defaults.gatewayAddress, '103.49.124.155:20210');
     assert.equal(defaults.tallyCloudUrl, 'https://shobhit.tallycloud.in');
     assert.equal(defaults.companyName, 'Shobhit Enterprises');
     assert.equal(defaults.timeoutMs, 8000);
@@ -93,6 +94,65 @@ describe('TallyProxySecurity SSRF, Env Config & Allowlist Guard', () => {
     assert.ok(merged.includes('103.49.124.155'));
     assert.ok(merged.includes('erp.example.com'));
     assert.ok(merged.includes('203.0.113.20'));
+  });
+
+  it('auto-upgrades stale Shobhit AI Studio env vars (103.49.124.155:9000, timeout=9472, inverted gateway) to 103.49.124.156:9472', () => {
+    const upgraded = resolveServerTallyConfig({
+      TALLY_XML_SERVER_URL: 'http://103.49.124.155:9000/',
+      ALLOWED_TALLY_HOSTS: 'shobhit.tallycloud.in,103.49.124.155',
+      TALLY_GATEWAY_ADDRESS: '103.49.124.156:20210',
+      TALLY_PROXY_TIMEOUT_MS: '9472',
+    });
+    assert.equal(upgraded.tallyXmlServerUrl, 'http://103.49.124.156:9472');
+    assert.equal(upgraded.gatewayAddress, '103.49.124.155:20210');
+    assert.equal(upgraded.timeoutMs, 8000);
+    assert.ok(upgraded.allowedHosts.includes('103.49.124.156'));
+    assert.ok(upgraded.allowedHosts.includes('103.49.124.156:9472'));
+    assert.equal(
+      validateProxyTargetUrl('http://103.49.124.156:9472', upgraded.allowedHosts).valid,
+      true
+    );
+  });
+
+  it('migrates cached frontend Shobhit configs with trailing slashes, bare legacy host, port 9000, or inverted gateway', () => {
+    const trailing = migrateLegacyShobhitConfig({
+      tallyEndpointUrl: 'http://103.49.124.155:9000/',
+      serverIp: '103.49.124.155',
+      odbcPort: 9000,
+      gatewayAddress: '103.49.124.156:20210',
+    });
+    assert.equal(trailing.migrated, true);
+    assert.equal(trailing.config.tallyEndpointUrl, 'http://103.49.124.156:9472');
+    assert.equal(trailing.config.serverIp, '103.49.124.156');
+    assert.equal(trailing.config.odbcPort, 9472);
+    assert.equal(trailing.config.gatewayAddress, '103.49.124.155:20210');
+
+    const bare = migrateLegacyShobhitConfig({
+      tallyEndpointUrl: '103.49.124.155:9000',
+    });
+    assert.equal(bare.migrated, true);
+    assert.equal(bare.config.tallyEndpointUrl, 'http://103.49.124.156:9472');
+
+    const wrongIpPort9472 = migrateLegacyShobhitConfig({
+      tallyEndpointUrl: 'http://103.49.124.155:9472/',
+    });
+    assert.equal(wrongIpPort9472.migrated, true);
+    assert.equal(wrongIpPort9472.config.tallyEndpointUrl, 'http://103.49.124.156:9472');
+    assert.equal(
+      resolveActiveSyncTarget({
+        ...SHOBHIT_ENTERPRISES_TALLY_PROFILE,
+        tallyEndpointUrl: 'http://103.49.124.155:9472/',
+      }).targetUrl,
+      'http://103.49.124.156:9472'
+    );
+
+    const clean = migrateLegacyShobhitConfig({
+      tallyEndpointUrl: 'http://103.49.124.156:9472',
+      serverIp: '103.49.124.156',
+      odbcPort: 9472,
+      gatewayAddress: '103.49.124.155:20210',
+    });
+    assert.equal(clean.migrated, false);
   });
 });
 

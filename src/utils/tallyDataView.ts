@@ -102,7 +102,7 @@ function buildDateStaticVars(fromDate?: string, toDate?: string): string {
 }
 
 // ============================================================================
-// TALLYPRIME XML COLLECTION EXPORT REQUEST BUILDERS (Port 9000)
+// TALLYPRIME XML COLLECTION EXPORT REQUEST BUILDERS (Port 9472)
 // ============================================================================
 
 export function buildTallyLedgersRequestXml(

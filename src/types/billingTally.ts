@@ -31,6 +31,7 @@ export type SyncDiagnosticCode =
   | 'TALLY_TIMEOUT'
   | 'TALLY_CONN_REFUSED'
   | 'TALLY_UNREACHABLE'
+  | 'TALLY_EMPTY_RESPONSE'
   | 'TALLY_HTTP_ERROR';
 
 export interface CloudErpConnectionConfig {

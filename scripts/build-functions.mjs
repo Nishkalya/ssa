@@ -59,8 +59,18 @@ async function bundleApiFunctions() {
     target: 'es2022',
   });
 
+  // 5. Prevent Cloudflare Workers static assets upload from exposing server/worker/function bundles publicly
+  const assetsIgnoreContent = [
+    '# Excluded from Cloudflare Workers static asset uploads',
+    'worker.mjs',
+    'server.mjs',
+    'functions/',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(outRoot, '.assetsignore'), assetsIgnoreContent, 'utf8');
+
   console.log(
-    '[build-functions] Bundled server (dist/server.mjs), Cloudflare Worker (dist/worker.mjs) and API functions (Vercel, Netlify) into dist/'
+    '[build-functions] Bundled server (dist/server.mjs), Cloudflare Worker (dist/worker.mjs) and API functions (Vercel, Netlify) into dist/ (with dist/.assetsignore)'
   );
 }
 

@@ -275,6 +275,7 @@ import {
   DEFAULT_CLOUD_ERP_CONFIG,
   TALLY_PUNCH_STORAGE_KEY,
 } from './utils/billingTally';
+import { migrateLegacyShobhitConfig } from './utils/tallyConnector';
 import { CompanyDetailFormInput, CompanyDetailProfile } from './types/companyDetails';
 import {
   COMPANY_DETAILS_STORAGE_KEY,
@@ -535,28 +536,22 @@ export default function App() {
     [companyProfiles]
   );
 
+  const normalizeCloudErpConfig = useCallback(
+    (raw: Partial<CloudErpConnectionConfig>) => migrateLegacyShobhitConfig(raw),
+    []
+  );
+
   const [cloudErpConfig, setCloudErpConfig] = useState<CloudErpConnectionConfig>(() => {
     try {
       const saved = localStorage.getItem(CLOUD_ERP_CONFIG_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed && typeof parsed === 'object') {
-          const merged: CloudErpConnectionConfig = { ...DEFAULT_CLOUD_ERP_CONFIG, ...parsed };
-          let migrated = false;
-          if (merged.tallyEndpointUrl?.trim() === 'http://103.49.124.155:9000') {
-            merged.tallyEndpointUrl = DEFAULT_CLOUD_ERP_CONFIG.tallyEndpointUrl;
-            merged.serverIp = DEFAULT_CLOUD_ERP_CONFIG.serverIp;
-            merged.odbcPort = DEFAULT_CLOUD_ERP_CONFIG.odbcPort;
-            migrated = true;
-          }
-          if (merged.gatewayAddress?.trim() === '103.49.124.155:20210') {
-            merged.gatewayAddress = DEFAULT_CLOUD_ERP_CONFIG.gatewayAddress;
-            migrated = true;
-          }
+          const { config, migrated } = migrateLegacyShobhitConfig(parsed);
           if (migrated) {
-            localStorage.setItem(CLOUD_ERP_CONFIG_STORAGE_KEY, JSON.stringify(merged));
+            localStorage.setItem(CLOUD_ERP_CONFIG_STORAGE_KEY, JSON.stringify(config));
           }
-          return merged;
+          return config;
         }
       }
     } catch {
@@ -564,6 +559,32 @@ export default function App() {
     }
     return DEFAULT_CLOUD_ERP_CONFIG;
   });
+
+  // Hydrate Tally/Cloud ERP connector config from Supabase ssa_erp_store on mount
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+    let active = true;
+    void fetchErpStoreFromSupabase<CloudErpConnectionConfig>(CLOUD_ERP_CONFIG_STORAGE_KEY)
+      .then((remote) => {
+        if (!active || !remote || typeof remote !== 'object') return;
+        const { config, migrated } = normalizeCloudErpConfig(remote);
+        setCloudErpConfig(config);
+        try {
+          localStorage.setItem(CLOUD_ERP_CONFIG_STORAGE_KEY, JSON.stringify(config));
+        } catch {
+          // ignore storage quota errors
+        }
+        if (migrated) {
+          void syncErpStoreToSupabase(CLOUD_ERP_CONFIG_STORAGE_KEY, config);
+        }
+      })
+      .catch(() => {
+        // non-blocking
+      });
+    return () => {
+      active = false;
+    };
+  }, [normalizeCloudErpConfig]);
 
   // Permanent, Append-Only Immutable Audit Trail state (NEVER overwritten or erased)
   const [permanentAuditLogs, setPermanentAuditLogs] = useState<PermanentLifecycleAuditRecord[]>(() => {
@@ -1552,13 +1573,17 @@ export default function App() {
     );
   };
 
-  // Billing & Punch to Tally handlers
+  // Billing & Punch to Tally handlers (persisted locally + synced to Supabase ssa_erp_store)
   const handleUpdateCloudConfig = (next: CloudErpConnectionConfig) => {
-    setCloudErpConfig(next);
+    const { config: normalized } = normalizeCloudErpConfig(next);
+    setCloudErpConfig(normalized);
     try {
-      localStorage.setItem(CLOUD_ERP_CONFIG_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(CLOUD_ERP_CONFIG_STORAGE_KEY, JSON.stringify(normalized));
     } catch {
       // ignore storage quota errors
+    }
+    if (isSupabaseConfigured) {
+      void syncErpStoreToSupabase(CLOUD_ERP_CONFIG_STORAGE_KEY, normalized);
     }
   };
 

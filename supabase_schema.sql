@@ -387,4 +387,41 @@ CREATE POLICY "Allow public read/write on task_notifications"
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO anon, authenticated;
 
+-- Sync Shobhit Enterprises TallyPrime Server (103.49.124.156:9472) & Gateway (103.49.124.155:20210) profile in Supabase
+INSERT INTO public.ssa_erp_store (store_key, payload, updated_at)
+VALUES (
+  'ssa_cloud_erp_config',
+  '{
+    "connected": false,
+    "providerName": "Shobhit TallyCloud",
+    "endpointUrl": "https://shobhit.tallycloud.in",
+    "tallyCompanyName": "Shobhit Enterprises",
+    "tallyEndpointUrl": "http://103.49.124.156:9472",
+    "serverName": "WIN-1RM12NA6Q6E",
+    "serverIp": "103.49.124.156",
+    "odbcPort": 9472,
+    "gatewayAddress": "103.49.124.155:20210",
+    "dataPath": "D:\\clients\\ShobhitEnterprises\\FileManager\\Data",
+    "routingMode": "server-proxy",
+    "syncSource": "tally-xml-9000",
+    "lastError": null,
+    "lastDiagnosticCode": null
+  }'::jsonb,
+  NOW()
+)
+ON CONFLICT (store_key) DO UPDATE
+SET
+  payload = public.ssa_erp_store.payload || jsonb_build_object(
+    'tallyEndpointUrl', 'http://103.49.124.156:9472',
+    'serverIp', '103.49.124.156',
+    'odbcPort', 9472,
+    'gatewayAddress', '103.49.124.155:20210',
+    'serverName', 'WIN-1RM12NA6Q6E',
+    'endpointUrl', 'https://shobhit.tallycloud.in',
+    'tallyCompanyName', 'Shobhit Enterprises',
+    'routingMode', 'server-proxy'
+  ),
+  updated_at = NOW();
+
+
 

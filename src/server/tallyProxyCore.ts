@@ -1,5 +1,6 @@
 import {
   DEFAULT_ALLOWED_TALLY_HOSTS,
+  isLegacyShobhitXmlUrl,
   resolveServerTallyConfig,
   ServerTallyEnvConfig,
   validateProxyTargetUrl,
@@ -259,15 +260,25 @@ async function fetchBoundedWithTimeout(
 
     const text = await resp.text();
     const ok = resp.ok;
-    const errorCode = ok ? undefined : resp.status >= 400 ? 'TALLY_HTTP_ERROR' : undefined;
+    const isEmptySuccessBody = ok && text.trim().length === 0;
+    const errorCode = isEmptySuccessBody
+      ? 'TALLY_EMPTY_RESPONSE'
+      : !ok
+      ? 'TALLY_HTTP_ERROR'
+      : undefined;
 
     return {
       status: resp.status,
-      ok,
+      ok: ok && !isEmptySuccessBody,
       contentType,
       bodyText: text.slice(0, MAX_RESPONSE_BYTES),
       elapsedMs,
       errorCode,
+      errorMessage: isEmptySuccessBody
+        ? 'Empty response (0 bytes received)'
+        : !ok
+        ? resp.statusText || `HTTP ${resp.status}`
+        : undefined,
     };
   } catch (err: unknown) {
     const elapsedMs = Date.now() - startedAt;
@@ -288,6 +299,12 @@ async function fetchBoundedWithTimeout(
       errorCode = 'TALLY_TIMEOUT';
     } else if (upperCode === 'ECONNREFUSED' || /ECONNREFUSED/i.test(errMsg)) {
       errorCode = 'TALLY_CONN_REFUSED';
+    } else if (
+      upperCode === 'ECONNRESET' ||
+      upperCode === 'UND_ERR_SOCKET' ||
+      /ECONNRESET|socket hang up|other side closed|empty reply/i.test(errMsg)
+    ) {
+      errorCode = 'TALLY_EMPTY_RESPONSE';
     } else if (
       /ENOTFOUND|EHOSTUNREACH|ENETUNREACH/i.test(errMsg) ||
       /ENOTFOUND|EHOSTUNREACH|ENETUNREACH/.test(upperCode)
@@ -476,6 +493,7 @@ async function runTallyTest(
               headers: {
                 'Content-Type': 'application/xml; charset=utf-8',
                 Accept: 'application/xml, text/xml, */*',
+                Connection: 'close',
               },
               body: buildTallyPingRequestXml(),
             },
@@ -505,12 +523,16 @@ async function runTallyTest(
           elapsedMs: upstream.elapsedMs,
           summary: `${url} redirected (HTTP ${upstream.status}) to a web login page rather than returning an API response.`,
           actionHint:
-            'Use Sync Source "TallyPrime XML Server (Port 9000)" via /api/tallyProxy, or paste/export JSON & TallyPrime XML.',
+            'Use Sync Source "TallyPrime XML Server (Port 9472)" via /api/tallyProxy, or paste/export JSON & TallyPrime XML.',
         },
       };
     }
 
     if (!upstream.ok || upstream.errorCode) {
+      const hasHttpStatus =
+        !upstream.errorCode ||
+        upstream.errorCode === 'TALLY_HTTP_ERROR' ||
+        (upstream.errorCode === 'TALLY_EMPTY_RESPONSE' && upstream.status >= 200 && upstream.status < 500);
       return {
         status: 200,
         body: {
@@ -520,7 +542,7 @@ async function runTallyTest(
             error: upstream.errorCode
               ? { code: upstream.errorCode, message: upstream.errorMessage }
               : undefined,
-            httpStatus: upstream.errorCode ? undefined : upstream.status,
+            httpStatus: hasHttpStatus ? upstream.status : undefined,
             contentType: upstream.contentType,
             responsePreview: upstream.bodyText,
             timeoutMs: envConfig.timeoutMs,
@@ -582,7 +604,7 @@ async function runTallyTest(
               ? `${url} returned a TallyCloud web portal page (HTML) instead of a JSON voucher feed.`
               : jsonCheck.reason || `${url} returned invalid JSON.`,
           actionHint:
-            'Switch Sync Source to "TallyPrime XML Server (Port 9000)" via /api/tallyProxy, or paste a JSON snapshot / use Export JSON & TallyPrime XML.',
+            'Switch Sync Source to "TallyPrime XML Server (Port 9472)" via /api/tallyProxy, or paste a JSON snapshot / use Export JSON & TallyPrime XML.',
         },
       };
     }
@@ -669,6 +691,7 @@ async function runTallySync(
               headers: {
                 'Content-Type': 'application/xml; charset=utf-8',
                 Accept: 'application/xml, text/xml, */*',
+                Connection: 'close',
               },
               body: buildTallyVoucherExportRequestXml(effectiveCompany),
             },
@@ -698,13 +721,17 @@ async function runTallySync(
           elapsedMs: upstream.elapsedMs,
           summary: `${url} redirected (HTTP ${upstream.status}) to a TallyCloud web portal page instead of returning voucher data.`,
           actionHint:
-            'Switch Sync Source to "TallyPrime XML Server (Port 9000)" via /api/tallyProxy or paste a JSON snapshot in Configure Connector.',
+            'Switch Sync Source to "TallyPrime XML Server (Port 9472)" via /api/tallyProxy or paste a JSON snapshot in Configure Connector.',
           vouchers: [],
         },
       };
     }
 
     if (!upstream.ok || upstream.errorCode) {
+      const hasHttpStatus =
+        !upstream.errorCode ||
+        upstream.errorCode === 'TALLY_HTTP_ERROR' ||
+        (upstream.errorCode === 'TALLY_EMPTY_RESPONSE' && upstream.status >= 200 && upstream.status < 500);
       return {
         status: 200,
         body: {
@@ -714,7 +741,7 @@ async function runTallySync(
             error: upstream.errorCode
               ? { code: upstream.errorCode, message: upstream.errorMessage }
               : undefined,
-            httpStatus: upstream.errorCode ? undefined : upstream.status,
+            httpStatus: hasHttpStatus ? upstream.status : undefined,
             contentType: upstream.contentType,
             responsePreview: upstream.bodyText,
             timeoutMs: envConfig.timeoutMs,
@@ -782,7 +809,7 @@ async function runTallySync(
               ? `${url} returned a TallyCloud web portal page (HTML) instead of a JSON voucher feed.`
               : jsonCheck.reason || `${url} returned invalid JSON.`,
           actionHint:
-            'Switch Sync Source to "TallyPrime XML Server (Port 9000)" via /api/tallyProxy or import a valid JSON feed in Configure Connector.',
+            'Switch Sync Source to "TallyPrime XML Server (Port 9472)" via /api/tallyProxy or import a valid JSON feed in Configure Connector.',
           vouchers: [],
         },
       };
@@ -872,6 +899,7 @@ async function runTallyPush(
         headers: {
           'Content-Type': 'application/xml; charset=utf-8',
           Accept: 'application/xml, text/xml, */*',
+          Connection: 'close',
         },
         body: xmlPayload,
       },
@@ -900,6 +928,10 @@ async function runTallyPush(
       upstream.errorCode ||
       isHtmlPortalResponse(upstream.bodyText, upstream.contentType)
     ) {
+      const hasHttpStatus =
+        !upstream.errorCode ||
+        upstream.errorCode === 'TALLY_HTTP_ERROR' ||
+        (upstream.errorCode === 'TALLY_EMPTY_RESPONSE' && upstream.status >= 200 && upstream.status < 500);
       return {
         status: 200,
         body: {
@@ -909,7 +941,7 @@ async function runTallyPush(
             error: upstream.errorCode
               ? { code: upstream.errorCode, message: upstream.errorMessage }
               : undefined,
-            httpStatus: upstream.errorCode ? undefined : upstream.status,
+            httpStatus: hasHttpStatus ? upstream.status : undefined,
             contentType: upstream.contentType,
             responsePreview: upstream.bodyText,
             timeoutMs: envConfig.timeoutMs,
@@ -1001,7 +1033,7 @@ async function runTallyDataFetch(
   const url = validation.normalizedUrl;
   const startedAt = Date.now();
 
-  const postTallyXml = (xmlBody: string) =>
+  const postTallyXml = (xmlBody: string, timeoutOverrideMs = envConfig.timeoutMs) =>
     fetchBoundedWithTimeout(
       url,
       {
@@ -1009,10 +1041,11 @@ async function runTallyDataFetch(
         headers: {
           'Content-Type': 'application/xml; charset=utf-8',
           Accept: 'application/xml, text/xml, */*',
+          Connection: 'close',
         },
         body: xmlBody,
       },
-      envConfig.timeoutMs,
+      timeoutOverrideMs,
       fetchImpl
     );
 
@@ -1040,6 +1073,12 @@ async function runTallyDataFetch(
     }
 
     if (!ledgersUpstream.ok || ledgersUpstream.errorCode) {
+      const hasHttpStatus =
+        !ledgersUpstream.errorCode ||
+        ledgersUpstream.errorCode === 'TALLY_HTTP_ERROR' ||
+        (ledgersUpstream.errorCode === 'TALLY_EMPTY_RESPONSE' &&
+          ledgersUpstream.status >= 200 &&
+          ledgersUpstream.status < 500);
       return {
         status: 200,
         body: {
@@ -1049,7 +1088,7 @@ async function runTallyDataFetch(
             error: ledgersUpstream.errorCode
               ? { code: ledgersUpstream.errorCode, message: ledgersUpstream.errorMessage }
               : undefined,
-            httpStatus: ledgersUpstream.errorCode ? undefined : ledgersUpstream.status,
+            httpStatus: hasHttpStatus ? ledgersUpstream.status : undefined,
             contentType: ledgersUpstream.contentType,
             responsePreview: ledgersUpstream.bodyText,
             timeoutMs: envConfig.timeoutMs,
@@ -1081,34 +1120,53 @@ async function runTallyDataFetch(
       };
     }
 
-    const [billsSettled, stockSettled, costSettled, vouchersSettled] = await Promise.allSettled([
-      postTallyXml(buildTallyOutstandingBillsRequestXml(effectiveCompany, fromDate, toDate)),
-      postTallyXml(buildTallyStockSummaryRequestXml(effectiveCompany, fromDate, toDate)),
-      postTallyXml(buildTallyCostCentersRequestXml(effectiveCompany, fromDate, toDate)),
-      postTallyXml(buildTallyVoucherStatsRequestXml(effectiveCompany, fromDate, toDate)),
-    ]);
+    // Run secondary XML exports sequentially with a bounded per-query timeout and circuit breaker
+    // so single-user TallyPrime Silver (port 9472) never stalls on concurrent sockets.
+    const secondaryTimeoutMs = Math.min(envConfig.timeoutMs, 4500);
+    const isTransportFailure = (code?: string) =>
+      code === 'TALLY_TIMEOUT' ||
+      code === 'TALLY_CONN_REFUSED' ||
+      code === 'TALLY_UNREACHABLE' ||
+      code === 'TALLY_EMPTY_RESPONSE';
+
+    let circuitOpen = false;
+    const runSecondary = async (xmlBody: string) => {
+      if (circuitOpen) {
+        return { ok: false, bodyText: '', errorCode: 'TALLY_TIMEOUT' };
+      }
+      const res = await postTallyXml(xmlBody, secondaryTimeoutMs);
+      if (!res.ok && isTransportFailure(res.errorCode)) {
+        circuitOpen = true;
+      }
+      return res;
+    };
+
+    const billsResult = await runSecondary(
+      buildTallyOutstandingBillsRequestXml(effectiveCompany, fromDate, toDate)
+    );
+    const stockResult = await runSecondary(
+      buildTallyStockSummaryRequestXml(effectiveCompany, fromDate, toDate)
+    );
+    const costResult = await runSecondary(
+      buildTallyCostCentersRequestXml(effectiveCompany, fromDate, toDate)
+    );
+    const vouchersResult = await runSecondary(
+      buildTallyVoucherStatsRequestXml(effectiveCompany, fromDate, toDate)
+    );
 
     const ledgers = parseTallyLedgersXml(ledgersUpstream.bodyText);
-    const outstandingBills =
-      billsSettled.status === 'fulfilled' && billsSettled.value.ok
-        ? parseTallyOutstandingBillsXml(billsSettled.value.bodyText)
-        : [];
-    const stockSummary =
-      stockSettled.status === 'fulfilled' && stockSettled.value.ok
-        ? parseTallyStockSummaryXml(stockSettled.value.bodyText)
-        : [];
-    const costCenters =
-      costSettled.status === 'fulfilled' && costSettled.value.ok
-        ? parseTallyCostCentersXml(costSettled.value.bodyText)
-        : [];
-    const voucherStats =
-      vouchersSettled.status === 'fulfilled' && vouchersSettled.value.ok
-        ? parseTallyVoucherStatsXml(vouchersSettled.value.bodyText)
-        : { ...EMPTY_VOUCHER_BREAKDOWN };
+    const outstandingBills = billsResult.ok
+      ? parseTallyOutstandingBillsXml(billsResult.bodyText)
+      : [];
+    const stockSummary = stockResult.ok ? parseTallyStockSummaryXml(stockResult.bodyText) : [];
+    const costCenters = costResult.ok ? parseTallyCostCentersXml(costResult.bodyText) : [];
+    const voucherStats = vouchersResult.ok
+      ? parseTallyVoucherStatsXml(vouchersResult.bodyText)
+      : { ...EMPTY_VOUCHER_BREAKDOWN };
 
     const totalLatencyMs = Date.now() - startedAt;
-    const anyPartialError = [billsSettled, stockSettled, costSettled, vouchersSettled].some(
-      (r) => r.status === 'rejected' || !r.value.ok
+    const anyPartialError = [billsResult, stockResult, costResult, vouchersResult].some(
+      (r) => !r.ok
     );
 
     const snapshot = {
@@ -1262,7 +1320,10 @@ export async function handleTallyProxyRequest(
     ...input,
     body: parsedPayload.normalizedBody,
   });
-  const params = parsedPayload.params;
+  const params = { ...parsedPayload.params };
+  if (typeof params.targetUrl === 'string' && isLegacyShobhitXmlUrl(params.targetUrl)) {
+    params.targetUrl = envConfig.tallyXmlServerUrl;
+  }
 
   if (action === 'health') {
     return { status: 200, headers: jsonHeaders, body: buildHealthPayload(envConfig) };

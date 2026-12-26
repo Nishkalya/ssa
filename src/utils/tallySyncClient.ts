@@ -7,6 +7,7 @@ import {
 import {
   fetchWithTimeout,
   isHtmlPortalResponse,
+  isLegacyShobhitEndpoint,
   SHOBHIT_ENTERPRISES_TALLY_PROFILE,
 } from './tallyConnector';
 
@@ -40,10 +41,15 @@ export function resolveActiveSyncTarget(config: CloudErpConnectionConfig): {
   const companyName =
     (config.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName).trim();
 
-  const targetUrl =
+  const rawTargetUrl =
     mode === 'tally-xml-9000'
       ? (config.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || '').trim()
       : (config.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl || '').trim();
+
+  const targetUrl =
+    mode === 'tally-xml-9000' && isLegacyShobhitEndpoint(rawTargetUrl)
+      ? SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || 'http://103.49.124.156:9472'
+      : rawTargetUrl;
 
   return { targetUrl, mode, routing: 'server-proxy', companyName };
 }
@@ -127,7 +133,7 @@ export async function fetchServerProxyInfo(): Promise<ServerProxyInfo | null> {
 }
 
 /**
- * Tests connectivity to TallyPrime XML (port 9000) or Cloud ERP strictly through /api/tallyProxy.
+ * Tests connectivity to TallyPrime XML (port 9472) or Cloud ERP strictly through /api/tallyProxy.
  * Never makes direct browser HTTP fetch calls (eliminates HTTPS Mixed Content & CORS errors).
  */
 export async function testTallyConnection(
@@ -164,7 +170,7 @@ export async function testTallyConnection(
 }
 
 /**
- * Pulls vouchers from TallyPrime XML Server (port 9000) or Cloud ERP strictly through /api/tallyProxy.
+ * Pulls vouchers from TallyPrime XML Server (port 9472) or Cloud ERP strictly through /api/tallyProxy.
  * Preserves existing cached snapshot whenever an error occurs.
  */
 export async function syncCloudOrTallyVouchers(
@@ -221,17 +227,20 @@ export async function syncCloudOrTallyVouchers(
 
 /**
  * Pushes TallyPrime XML vouchers strictly through /api/tallyProxy.
- * Never performs direct browser HTTP fetch calls to port 9000.
+ * Never performs direct browser HTTP fetch calls to port 9472.
  */
 export async function pushXmlToTallyServer(
   config: CloudErpConnectionConfig,
   xmlPayload: string
 ): Promise<TallyConnectionDiagnostic> {
-  const targetUrl = (
+  const rawTargetUrl = (
     config.tallyEndpointUrl ||
     SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
     ''
   ).trim();
+  const targetUrl = isLegacyShobhitEndpoint(rawTargetUrl)
+    ? SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || 'http://103.49.124.156:9472'
+    : rawTargetUrl;
 
   try {
     const resp = await fetchWithTimeout(
@@ -265,7 +274,7 @@ export const TALLY_DATA_PROXY_ENDPOINT = '/api/tally/data';
 
 /**
  * Fetches Ledgers, Outstanding Bills, Stock Summary, Cost Centers, and Voucher counts
- * from TallyPrime port 9000 strictly through the backend proxy (/api/tally/data).
+ * from TallyPrime port 9472 strictly through the backend proxy (/api/tally/data).
  */
 export async function fetchTallyFinancialData(params: {
   targetUrl?: string;
@@ -273,11 +282,14 @@ export async function fetchTallyFinancialData(params: {
   fromDate?: string;
   toDate?: string;
 }): Promise<import('../types/tallyDataView').TallyDataFetchResponse> {
-  const targetUrl = (
+  const rawTargetUrl = (
     params.targetUrl ||
     SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
     ''
   ).trim();
+  const targetUrl = isLegacyShobhitEndpoint(rawTargetUrl)
+    ? SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || 'http://103.49.124.156:9472'
+    : rawTargetUrl;
 
   try {
     const resp = await fetchWithTimeout(
@@ -295,7 +307,7 @@ export async function fetchTallyFinancialData(params: {
           toDate: params.toDate || undefined,
         }),
       },
-      14000
+      22000
     );
 
     const parsed = await parseProxyJsonResponse<
