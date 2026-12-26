@@ -1303,6 +1303,9 @@ export async function handleWebFetchRequest(
   request.headers.forEach((value, key) => {
     headers[key] = value;
   });
+  if (!headers.host && !headers['x-forwarded-host'] && parsedUrl.host) {
+    headers.host = parsedUrl.host;
+  }
 
   const method = request.method.toUpperCase();
   let body: unknown = undefined;
