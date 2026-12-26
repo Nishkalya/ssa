@@ -6,6 +6,8 @@ import {
   buildSafeCorsHeaders,
   handleTallyProxyRequest,
 } from './src/server/tallyProxyCore';
+import { handleConnectorRequest } from './src/server/connectorApi';
+import { checkConnectorKey, CONNECTOR_KEY_HEADER } from './src/server/connectorGate';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -133,7 +135,35 @@ async function startServer() {
     '/api/tally/:action',
   ];
 
-  app.all(tallyRoutePaths, expressTallyProxyHandler);
+  const gateEnv = () => ({
+    ...process.env,
+    SUPABASE_URL: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL,
+    SUPABASE_PUBLISHABLE_KEY:
+      process.env.SUPABASE_PUBLISHABLE_KEY || process.env.VITE_SUPABASE_ANON_KEY,
+    REQUIRE_CONNECTOR_KEY: process.env.REQUIRE_CONNECTOR_KEY ||
+      (process.env.NODE_ENV === 'production' ? 'true' : 'false'),
+  });
+
+  const requireKey = async (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'OPTIONS') return next();
+    const refusal = await checkConnectorKey(gateEnv(), String(req.headers[CONNECTOR_KEY_HEADER] || ''));
+    if (refusal) return res.status(refusal.status).json(refusal.body);
+    return next();
+  };
+
+  app.all('/api/connector', requireKey, async (req: Request, res: Response) => {
+    const response = await handleConnectorRequest(
+      new globalThis.Request('http://localhost/api/connector', {
+        method: req.method,
+        headers: { [CONNECTOR_KEY_HEADER]: String(req.headers[CONNECTOR_KEY_HEADER] || '') },
+        body: req.method === 'POST' ? JSON.stringify(req.body || {}) : undefined,
+      }),
+      gateEnv()
+    );
+    res.status(response.status).type('application/json').send(await response.text());
+  });
+
+  app.all(tallyRoutePaths, requireKey, expressTallyProxyHandler);
 
   // Catch-all for any unmatched /api/* route so it never falls through to static HTML or returns HTTP 405
   app.use('/api', (req: Request, res: Response) => {
