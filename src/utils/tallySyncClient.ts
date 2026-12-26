@@ -12,30 +12,6 @@ import {
 
 export const TALLY_PROXY_ENDPOINT = '/api/tallyProxy';
 
-const KEY_STORAGE = 'ssa_connector_key';
-
-/** The key is kept only for this browser tab. */
-export function getConnectorKey(): string {
-  try {
-    return sessionStorage.getItem(KEY_STORAGE) || '';
-  } catch {
-    return '';
-  }
-}
-
-export function setConnectorKey(key: string): void {
-  try {
-    sessionStorage.setItem(KEY_STORAGE, key);
-  } catch {
-    // storage blocked: the key has to be entered again
-  }
-}
-
-export function connectorHeaders(): Record<string, string> {
-  const key = getConnectorKey();
-  return key ? { 'X-Connector-Key': key } : {};
-}
-
 export interface ServerProxyInfo {
   ok: boolean;
   proxy: string;
@@ -135,7 +111,7 @@ export async function fetchServerProxyInfo(): Promise<ServerProxyInfo | null> {
       TALLY_PROXY_ENDPOINT,
       {
         method: 'GET',
-        headers: { Accept: 'application/json', ...connectorHeaders() },
+        headers: { Accept: 'application/json' },
       },
       5000
     );
@@ -167,7 +143,6 @@ export async function testTallyConnection(
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          ...connectorHeaders(),
         },
         body: JSON.stringify({
           action: 'test',
@@ -208,7 +183,6 @@ export async function syncCloudOrTallyVouchers(
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          ...connectorHeaders(),
         },
         body: JSON.stringify({
           action: 'sync',
@@ -267,7 +241,6 @@ export async function pushXmlToTallyServer(
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          ...connectorHeaders(),
         },
         body: JSON.stringify({
           action: 'push',
@@ -314,7 +287,6 @@ export async function fetchTallyFinancialData(params: {
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
-          ...connectorHeaders(),
         },
         body: JSON.stringify({
           targetUrl: targetUrl || undefined,
