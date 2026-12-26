@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: ssa-tally-proxy
+    runtime: node
+    plan: starter
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
+    healthCheckPath: /api/tallyProxy
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 20
