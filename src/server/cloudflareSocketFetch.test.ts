@@ -123,3 +123,26 @@ test('fetchViaCloudflareSocket and createCloudflareAwareFetch route port 9472 ov
   assert.equal(fallbackCalledWith, 'https://shobhit.tallycloud.in');
   assert.equal(httpsResp.status, 200);
 });
+
+test('createCloudflareAwareFetch with requireTcpSocket refuses silent fetch() fallback on port 9472', async () => {
+  let fallbackCalled = false;
+  const strictFetch = createCloudflareAwareFetch(
+    null,
+    async () => {
+      fallbackCalled = true;
+      return new Response('should not run', { status: 200 });
+    },
+    { requireTcpSocket: true }
+  );
+
+  await assert.rejects(
+    () => strictFetch('http://103.49.124.156:9472/', { method: 'GET' }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.equal((err as Error & { code?: string }).code, 'TALLY_UNREACHABLE');
+      assert.match(err.message, /cloudflare:sockets/i);
+      return true;
+    }
+  );
+  assert.equal(fallbackCalled, false);
+});

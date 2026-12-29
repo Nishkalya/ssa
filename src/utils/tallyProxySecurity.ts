@@ -82,11 +82,14 @@ function matchesAllowlistPattern(hostname: string, hostWithPort: string, pattern
 export interface ServerTallyEnvConfig {
   tallyXmlServerUrl: string;
   tallyCloudUrl: string;
+  browserPortalUrl: string;
   companyName: string;
   serverName: string;
   gatewayAddress: string;
   dataPath: string;
   allowedHosts: string[];
+  strictXmlTarget: boolean;
+  requireTcpSocket: boolean;
   timeoutMs: number;
   apiToken?: string;
 }
@@ -159,13 +162,26 @@ export function resolveServerTallyConfig(
   env: Record<string, string | undefined> = {}
 ): ServerTallyEnvConfig {
   const tallyXmlServerUrl = normalizeTallyXmlServerUrl(env.TALLY_XML_SERVER_URL);
-  const tallyCloudUrl = (env.TALLY_CLOUD_URL || 'https://shobhit.tallycloud.in').trim();
+  const browserPortalUrl = (
+    env.TALLY_PORTAL_URL ||
+    env.TALLY_CLOUD_URL ||
+    'https://shobhit.tallycloud.in'
+  ).trim();
+  const tallyCloudUrl = (env.TALLY_CLOUD_URL || browserPortalUrl).trim();
   const companyName = (env.TALLY_COMPANY_NAME || 'Shobhit Enterprises').trim();
   const serverName = (env.TALLY_SERVER_NAME || 'WIN-1RM12NA6Q6E').trim();
   const gatewayAddress = normalizeTallyGatewayAddress(env.TALLY_GATEWAY_ADDRESS);
   const dataPath = (
     env.TALLY_DATA_PATH || 'D:\\clients\\ShobhitEnterprises\\FileManager\\Data'
   ).trim();
+  const strictXmlTarget =
+    String(env.TALLY_STRICT_XML_TARGET || '')
+      .trim()
+      .toLowerCase() === 'true';
+  const requireTcpSocket =
+    String(env.TALLY_REQUIRE_TCP_SOCKET || '')
+      .trim()
+      .toLowerCase() === 'true';
 
   const parsedTimeout = Number(env.TALLY_PROXY_TIMEOUT_MS);
   const timeoutMs =
@@ -181,35 +197,56 @@ export function resolveServerTallyConfig(
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
-  // If ALLOWED_TALLY_HOSTS is explicitly set in env, honor it + configured env target hosts;
-  // when legacy Shobhit hosts are present, also include 103.49.124.156 & 103.49.124.156:9472.
-  const hasShobhitHost = envHosts.some(
-    (h) => h === '103.49.124.155' || h === 'shobhit.tallycloud.in' || h === '103.49.124.156'
-  );
-  const baseHosts =
-    envHosts.length > 0
-      ? hasShobhitHost
-        ? [...envHosts, '103.49.124.156', '103.49.124.156:9472']
-        : envHosts
-      : [...DEFAULT_ALLOWED_TALLY_HOSTS];
+  let xmlHostPort: string | null = null;
+  try {
+    xmlHostPort = new URL(tallyXmlServerUrl).host.toLowerCase();
+  } catch {
+    xmlHostPort = null;
+  }
 
-  const xmlHost = extractHostnameSafe(tallyXmlServerUrl);
-  const cloudHost = extractHostnameSafe(tallyCloudUrl);
+  let allowedHosts: string[];
+  if (strictXmlTarget) {
+    // Strict Worker mode: only allow the configured XML host:port (103.49.124.156:9472) and explicit non-portal hosts
+    const nonPortalEnvHosts = envHosts.filter(
+      (h) => h !== 'shobhit.tallycloud.in' && !h.endsWith('.tallycloud.in')
+    );
+    allowedHosts = Array.from(
+      new Set([...(xmlHostPort ? [xmlHostPort] : ['103.49.124.156:9472']), ...nonPortalEnvHosts])
+    );
+  } else {
+    // If ALLOWED_TALLY_HOSTS is explicitly set in env, honor it + configured env target hosts;
+    // when legacy Shobhit hosts are present, also include 103.49.124.156 & 103.49.124.156:9472.
+    const hasShobhitHost = envHosts.some(
+      (h) => h === '103.49.124.155' || h === 'shobhit.tallycloud.in' || h === '103.49.124.156'
+    );
+    const baseHosts =
+      envHosts.length > 0
+        ? hasShobhitHost
+          ? [...envHosts, '103.49.124.156', '103.49.124.156:9472']
+          : envHosts
+        : [...DEFAULT_ALLOWED_TALLY_HOSTS];
 
-  const allowedHosts = Array.from(
-    new Set([...baseHosts, ...(xmlHost ? [xmlHost] : []), ...(cloudHost ? [cloudHost] : [])])
-  );
+    const xmlHost = extractHostnameSafe(tallyXmlServerUrl);
+    const cloudHost = extractHostnameSafe(tallyCloudUrl);
+
+    allowedHosts = Array.from(
+      new Set([...baseHosts, ...(xmlHost ? [xmlHost] : []), ...(cloudHost ? [cloudHost] : [])])
+    );
+  }
 
   const apiToken = env.TALLY_API_TOKEN?.trim() || undefined;
 
   return {
     tallyXmlServerUrl,
     tallyCloudUrl,
+    browserPortalUrl,
     companyName,
     serverName,
     gatewayAddress,
     dataPath,
     allowedHosts,
+    strictXmlTarget,
+    requireTcpSocket,
     timeoutMs,
     apiToken,
   };

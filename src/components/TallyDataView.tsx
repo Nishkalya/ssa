@@ -354,6 +354,22 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
                 : `Synced ${nextSnapshot.ledgers.length} ledgers, ${nextSnapshot.outstandingBills.length} bills, and ${nextSnapshot.stockSummary.length} stock items from TallyPrime.`
             );
           }
+        } else if (
+          result.diagnostic.code === 'TALLY_MODAL_BLOCKED' ||
+          result.diagnostic.code === 'TALLY_COMPANY_NOT_LOADED'
+        ) {
+          setLiveStatus('degraded');
+          setLiveLatencyMs(
+            result.diagnostic.latencyMs ?? result.diagnostic.elapsedMs ?? null
+          );
+          setSnapshot((prev) => ({
+            ...prev,
+            serverUrl: activeServerUrl,
+            connectivity: 'degraded',
+          }));
+          if (!silent) {
+            onNotify?.('warning', result.diagnostic.summary);
+          }
         } else {
           // Preserve cached snapshot while accurately updating live connectivity status
           setLiveStatus('offline');

@@ -52,15 +52,36 @@ export default {
     request: Request,
     env: CloudflareWorkerEnv = {},
     _ctx?: unknown,
-    customFetchImpl?: ProxyFetchImpl
+    customFetchImpl?: ProxyFetchImpl,
+    customSocketConnect?: CloudflareSocketConnectFn
   ): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '').toLowerCase();
 
     if (path === '/api' || path.startsWith('/api/')) {
       const stringEnv = extractStringEnv(env);
-      const connectFn = customFetchImpl ? null : await resolveCloudflareSocketConnect();
-      const effectiveFetch = customFetchImpl || createCloudflareAwareFetch(connectFn, fetch);
+      if (!stringEnv.TALLY_XML_SERVER_URL) {
+        stringEnv.TALLY_XML_SERVER_URL = 'http://103.49.124.156:9472';
+      }
+      if (!stringEnv.TALLY_PORTAL_URL) {
+        stringEnv.TALLY_PORTAL_URL = stringEnv.TALLY_CLOUD_URL || 'https://shobhit.tallycloud.in';
+      }
+      if (!stringEnv.TALLY_STRICT_XML_TARGET) {
+        stringEnv.TALLY_STRICT_XML_TARGET = 'true';
+      }
+      if (!stringEnv.TALLY_REQUIRE_TCP_SOCKET) {
+        stringEnv.TALLY_REQUIRE_TCP_SOCKET = 'true';
+      }
+
+      const requireTcpSocket =
+        stringEnv.TALLY_REQUIRE_TCP_SOCKET.trim().toLowerCase() !== 'false';
+      const connectFn =
+        customSocketConnect ||
+        (customFetchImpl ? null : await resolveCloudflareSocketConnect());
+      const effectiveFetch =
+        customFetchImpl ||
+        createCloudflareAwareFetch(connectFn, fetch, { requireTcpSocket });
+
       if (connectFn) {
         stringEnv.__TALLY_PROXY_TRANSPORT = 'cloudflare-sockets';
       }

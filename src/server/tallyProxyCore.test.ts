@@ -306,12 +306,27 @@ test('classifies 0-byte HTTP 200 and ECONNRESET socket closes as TALLY_EMPTY_RES
 });
 
 test('auto-upgrades legacy 103.49.124.155:9472 targetUrl to 103.49.124.156:9472 and circuit-breaks stalled secondary /api/tally/data queries', async () => {
-  let seenUrls: string[] = [];
+  const seenUrls: string[] = [];
   let callCount = 0;
-  const mockFetch = async (url: string) => {
+  const mockFetch = async (url: string, init?: RequestInit) => {
     seenUrls.push(url);
     callCount += 1;
-    if (callCount === 1) {
+    const method = (init?.method || 'GET').toUpperCase();
+    const body = typeof init?.body === 'string' ? init.body : '';
+
+    if (method === 'GET') {
+      return new Response('<RESPONSE>TallyPrime Server is Running</RESPONSE>', {
+        status: 200,
+        headers: { 'content-type': 'text/xml' },
+      });
+    }
+    if (body.includes('List of Companies')) {
+      return new Response(
+        '<ENVELOPE><BODY><DATA><COLLECTION><COMPANY NAME="Shobhit Enterprises"><NAME>Shobhit Enterprises</NAME></COMPANY></COLLECTION></DATA></BODY></ENVELOPE>',
+        { status: 200, headers: { 'content-type': 'application/xml' } }
+      );
+    }
+    if (body.includes('ERPTallyLedgers')) {
       return new Response(
         '<ENVELOPE><BODY><DATA><COLLECTION><LEDGER NAME="ICICI Bank"><PARENT>Bank Accounts</PARENT><CLOSINGBALANCE>-5000</CLOSINGBALANCE></LEDGER></COLLECTION></DATA></BODY></ENVELOPE>',
         { status: 200, headers: { 'content-type': 'application/xml' } }
@@ -335,8 +350,10 @@ test('auto-upgrades legacy 103.49.124.155:9472 targetUrl to 103.49.124.156:9472 
   assert.equal(res.status, 200);
   assert.equal(res.body?.ok, true);
   assert.equal(res.body?.targetUrl, 'http://103.49.124.156:9472/');
-  // Circuit breaker stops after first secondary timeout (1 ledgers + 1 bills = 2 calls, not 5)
-  assert.equal(callCount, 2);
+  assert.equal(res.body?.companyVerified, true);
+  assert.deepEqual(res.body?.loadedCompanies, ['Shobhit Enterprises']);
+  // Pre-flight (GET + List of Companies) + Ledgers + 1 tripped secondary = 4 calls (not 7)
+  assert.equal(callCount, 4);
   assert.ok(seenUrls.every((u) => u === 'http://103.49.124.156:9472/'));
   const snapshot = res.body?.snapshot as Record<string, unknown>;
   assert.equal(snapshot.connectivity, 'degraded');
@@ -430,4 +447,103 @@ test('2-stage health probe distinguishes TALLY_MODAL_BLOCKED, TALLY_COMPANY_NOT_
   assert.equal(okRes.body?.listenerAlive, true);
   assert.equal(okRes.body?.activeCompanyMatched, true);
   assert.deepEqual(okRes.body?.loadedCompanies, ['Shobhit Enterprises']);
+});
+
+test('aborts /api/tally/data and /api/tally/sync before syncing when Tally Company is not loaded', async () => {
+  const seenPayloads: string[] = [];
+  const companyClosedFetch = async (_url: string, init?: RequestInit) => {
+    const method = (init?.method || 'GET').toUpperCase();
+    const body = typeof init?.body === 'string' ? init.body : '';
+    seenPayloads.push(`${method}:${body.slice(0, 120)}`);
+    if (method === 'GET') {
+      return new Response('<RESPONSE>TallyPrime Server is Running</RESPONSE>', {
+        status: 200,
+        headers: { 'content-type': 'text/xml' },
+      });
+    }
+    return new Response('<ENVELOPE><BODY><DATA><COLLECTION></COLLECTION></DATA></BODY></ENVELOPE>', {
+      status: 200,
+      headers: { 'content-type': 'application/xml' },
+    });
+  };
+
+  const dataRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tally/data',
+      body: { targetUrl: 'http://103.49.124.156:9472', companyName: 'Shobhit Enterprises' },
+    },
+    {},
+    companyClosedFetch
+  );
+  assert.equal(dataRes.status, 200);
+  assert.equal(dataRes.body?.ok, false);
+  assert.equal(dataRes.body?.code, 'TALLY_COMPANY_NOT_LOADED');
+  assert.equal(dataRes.body?.listenerAlive, true);
+  assert.equal(dataRes.body?.companyVerified, false);
+  assert.equal(seenPayloads.some((p) => p.includes('ERPTallyLedgers')), false);
+
+  seenPayloads.length = 0;
+  const syncRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tally/sync',
+      body: { mode: 'tally-xml-9000', targetUrl: 'http://103.49.124.156:9472', companyName: 'Shobhit Enterprises' },
+    },
+    {},
+    companyClosedFetch
+  );
+  assert.equal(syncRes.status, 200);
+  assert.equal(syncRes.body?.ok, false);
+  assert.equal(syncRes.body?.code, 'TALLY_COMPANY_NOT_LOADED');
+  assert.equal(syncRes.body?.companyVerified, false);
+  assert.equal(seenPayloads.some((p) => p.includes('ERPReconciliationVouchers')), false);
+});
+
+test('strictly isolates shobhit.tallycloud.in as a manual browser portal and enforces strict XML target routing', async () => {
+  let upstreamCalls = 0;
+  const guardFetch = async () => {
+    upstreamCalls += 1;
+    return new Response('<RESPONSE>unexpected</RESPONSE>', { status: 200 });
+  };
+
+  for (const pathname of ['/api/tally/test', '/api/tally/sync', '/api/tally/data', '/api/tally/push']) {
+    const portalRes = await handleTallyProxyRequest(
+      {
+        method: 'POST',
+        pathname,
+        body: {
+          mode: 'tally-xml-9000',
+          targetUrl: 'https://shobhit.tallycloud.in',
+          companyName: 'Shobhit Enterprises',
+          xmlPayload: '<ENVELOPE><HEADER></HEADER></ENVELOPE>',
+        },
+      },
+      { TALLY_STRICT_XML_TARGET: 'true' },
+      guardFetch
+    );
+    assert.equal(portalRes.status, 200);
+    assert.equal(portalRes.body?.ok, false);
+    assert.equal(portalRes.body?.code, 'HTML_PORTAL_RESPONSE');
+    assert.equal(portalRes.body?.browserPortalUrl, 'https://shobhit.tallycloud.in');
+    assert.equal(portalRes.body?.xmlTargetUrl, 'http://103.49.124.156:9472');
+  }
+
+  // Strict XML target rejects alternate host:port even if listed in ALLOWED_TALLY_HOSTS
+  const wrongHostRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tally/data',
+      body: { targetUrl: 'http://203.0.113.50:9472', companyName: 'Shobhit Enterprises' },
+    },
+    {
+      TALLY_XML_SERVER_URL: 'http://103.49.124.156:9472',
+      ALLOWED_TALLY_HOSTS: '103.49.124.156:9472,203.0.113.50:9472',
+      TALLY_STRICT_XML_TARGET: 'true',
+    },
+    guardFetch
+  );
+  assert.equal(wrongHostRes.status, 400);
+  assert.equal(wrongHostRes.body?.code, 'HOST_NOT_ALLOWED');
+  assert.equal(upstreamCalls, 0);
 });

@@ -406,14 +406,26 @@ export async function fetchViaCloudflareSocket(
 /**
  * Wraps a fallback `fetch` implementation so any plain HTTP non-standard port (e.g. `:9472`)
  * automatically uses Cloudflare's native `cloudflare:sockets` TCP API instead of Cloudflare `fetch()`.
+ * When `requireTcpSocket` is true, non-standard HTTP ports fail explicitly if `cloudflare:sockets`
+ * is unavailable rather than silently letting Cloudflare `fetch()` strip port 9472.
  */
 export function createCloudflareAwareFetch(
   connectFn: CloudflareSocketConnectFn | null,
-  fallbackFetch: (input: string, init?: RequestInit) => Promise<Response> = fetch
+  fallbackFetch: (input: string, init?: RequestInit) => Promise<Response> = fetch,
+  options?: { requireTcpSocket?: boolean }
 ): (input: string, init?: RequestInit) => Promise<Response> {
   return async (input: string, init?: RequestInit): Promise<Response> => {
-    if (connectFn && shouldUseRawTcpSocket(input)) {
-      return fetchViaCloudflareSocket(input, init, connectFn);
+    if (shouldUseRawTcpSocket(input)) {
+      if (connectFn) {
+        return fetchViaCloudflareSocket(input, init, connectFn);
+      }
+      if (options?.requireTcpSocket) {
+        const err = new Error(
+          `Cloudflare TCP socket (cloudflare:sockets) is required to connect to ${input} on a non-standard port.`
+        ) as Error & { code?: string };
+        err.code = 'TALLY_UNREACHABLE';
+        throw err;
+      }
     }
     return fallbackFetch(input, init);
   };
