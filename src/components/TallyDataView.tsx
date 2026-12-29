@@ -4,18 +4,19 @@ import {
   AlertTriangle,
   BookOpen,
   Boxes,
-  Clock,
   Download,
   ExternalLink,
-  FileSpreadsheet,
   FolderTree,
+  Landmark,
   ReceiptText,
   RefreshCw,
   RotateCcw,
+  Scale,
+  ScrollText,
   Search,
   Server,
-  ShieldCheck,
   SlidersHorizontal,
+  Warehouse,
   Wifi,
   WifiOff,
   X,
@@ -25,18 +26,27 @@ import {
   TallyDataFilterCriteria,
   TallyDataSnapshot,
   TallyDataTab,
+  TallyLedgerItem,
   TallySyncFrequency,
   TallyVoucherTypeFilter,
 } from '../types/tallyDataView';
 import {
   createEmptyTallyDataSnapshot,
+  deriveGodownStockRows,
+  deriveGstReportRows,
+  deriveTrialBalanceRows,
   exportTallyTabToCsv,
   filterTallyCostCenters,
+  filterTallyDayBookVouchers,
+  filterTallyGodownStock,
+  filterTallyGstReports,
   filterTallyLedgers,
   filterTallyOutstandingBills,
   filterTallyStockSummary,
+  filterTallyTrialBalance,
   resolveSystemConnectivityDisplay,
   SYNC_FREQUENCY_MS,
+  TALLY_DATA_MODULES,
   TALLY_DATA_SNAPSHOT_STORAGE_KEY,
   TALLY_DATA_SYNC_FREQ_STORAGE_KEY,
 } from '../utils/tallyDataView';
@@ -53,6 +63,11 @@ import {
   TALLY_DATA_PROXY_ENDPOINT,
   testTallyConnection,
 } from '../utils/tallySyncClient';
+import {
+  formatInr,
+  LedgerStatementDrawer,
+  TallyDataTableContent,
+} from './TallyDataTables';
 
 interface TallyDataViewProps {
   cloudConfig: CloudErpConnectionConfig;
@@ -71,31 +86,29 @@ const VOUCHER_TYPE_OPTIONS: { value: TallyVoucherTypeFilter; label: string }[] =
   { value: 'Journal', label: 'Journal' },
 ];
 
-const SYNC_FREQ_OPTIONS: { value: TallySyncFrequency; label: string; shortLabel: string }[] = [
-  { value: 'manual', label: 'Manual Sync', shortLabel: 'Manual' },
-  { value: '30s', label: 'Auto · 30s', shortLabel: 'Every 30s' },
-  { value: '60s', label: 'Auto · 1 min', shortLabel: 'Every 1m' },
-  { value: '300s', label: 'Auto · 5 min', shortLabel: 'Every 5m' },
+const SYNC_FREQ_OPTIONS: { value: TallySyncFrequency; label: string }[] = [
+  { value: 'manual', label: 'Manual Sync' },
+  { value: '30s', label: 'Auto · 30s' },
+  { value: '60s', label: 'Auto · 1 min' },
+  { value: '300s', label: 'Auto · 5 min' },
 ];
 
-function formatInr(amount: number): string {
-  const num = Number.isFinite(amount) ? amount : 0;
-  return `₹${num.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
+const MODULE_ICONS: Record<TallyDataTab, React.FC<{ className?: string }>> = {
+  ledgers: BookOpen,
+  'outstanding-bills': ReceiptText,
+  'stock-summary': Boxes,
+  'cost-centers': FolderTree,
+  'day-book': ScrollText,
+  'trial-balance': Scale,
+  'godown-stock': Warehouse,
+  'gst-reports': Landmark,
+};
 
-function formatQty(qty: number): string {
-  const num = Number.isFinite(qty) ? qty : 0;
-  return num.toLocaleString('en-IN', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
-}
+type BillScopeFilter = 'ALL' | 'Receivable' | 'Payable' | 'Overdue';
+type GstCategoryFilter = 'ALL' | 'Tax Ledger' | 'GSTIN Party';
 
 function formatSyncTime(iso: string): string {
-  if (!iso) return 'Never synced';
+  if (!iso) return 'Not synced yet';
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return iso;
   return dt.toLocaleString('en-IN', {
@@ -103,7 +116,6 @@ function formatSyncTime(iso: string): string {
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
-    second: '2-digit',
   });
 }
 
@@ -114,6 +126,13 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<TallyDataTab>('ledgers');
   const [proxyInfo, setProxyInfo] = useState<ServerProxyInfo | null>(null);
+  const [billScope, setBillScope] = useState<BillScopeFilter>('ALL');
+  const [selectedGodown, setSelectedGodown] = useState<string>('ALL');
+  const [gstCategory, setGstCategory] = useState<GstCategoryFilter>('ALL');
+  const [focusedRowIndex, setFocusedRowIndex] = useState<number>(-1);
+  const [selectedLedger, setSelectedLedger] = useState<TallyLedgerItem | null>(null);
+
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const effectiveCloudConfig = useMemo(
     () => migrateLegacyShobhitConfig(cloudConfig).config,
@@ -188,6 +207,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           const merged: TallyDataSnapshot = {
             ...createEmptyTallyDataSnapshot(),
             ...parsed,
+            vouchers: Array.isArray(parsed.vouchers) ? parsed.vouchers : [],
           };
           let migrated = false;
           if (!merged.serverUrl || isLegacyShobhitEndpoint(merged.serverUrl)) {
@@ -276,15 +296,11 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
         ) {
           setLiveStatus('degraded');
           setLiveLatencyMs(typeof diag.elapsedMs === 'number' ? diag.elapsedMs : null);
-          if (!silent) {
-            onNotify?.('warning', diag.summary);
-          }
+          if (!silent) onNotify?.('warning', diag.summary);
         } else {
           setLiveStatus('offline');
           setLiveLatencyMs(typeof diag.elapsedMs === 'number' ? diag.elapsedMs : null);
-          if (!silent) {
-            onNotify?.('warning', diag.summary);
-          }
+          if (!silent) onNotify?.('warning', diag.summary);
         }
       } finally {
         isCheckingRef.current = false;
@@ -294,7 +310,6 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     [activeCompanyName, activeServerUrl, effectiveCloudConfig, onNotify]
   );
 
-  // Load non-secret proxy config metadata & verify live System Connectivity on mount
   useEffect(() => {
     let mounted = true;
     void fetchServerProxyInfo().then((info) => {
@@ -337,6 +352,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             companyName: result.snapshot.companyName || activeCompanyName,
             serverName: result.snapshot.serverName || activeServerName,
             serverUrl: result.snapshot.serverUrl || activeServerUrl,
+            vouchers: Array.isArray(result.snapshot.vouchers) ? result.snapshot.vouchers : [],
           };
           setSnapshot(nextSnapshot);
           setLiveStatus(nextSnapshot.connectivity === 'degraded' ? 'degraded' : 'online');
@@ -351,7 +367,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
               nextSnapshot.connectivity === 'degraded' ? 'warning' : 'success',
               nextSnapshot.connectivity === 'degraded' && nextSnapshot.partialWarnings?.length
                 ? `Synced ${nextSnapshot.ledgers.length} ledgers (partial: ${nextSnapshot.partialWarnings[0]}).`
-                : `Synced ${nextSnapshot.ledgers.length} ledgers, ${nextSnapshot.outstandingBills.length} bills, and ${nextSnapshot.stockSummary.length} stock items from TallyPrime.`
+                : `Synced ${nextSnapshot.ledgers.length} ledgers, ${nextSnapshot.outstandingBills.length} bills, ${nextSnapshot.stockSummary.length} stock items, and ${nextSnapshot.vouchers?.length || 0} vouchers from TallyPrime.`
             );
           }
         } else if (
@@ -367,11 +383,8 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             serverUrl: activeServerUrl,
             connectivity: 'degraded',
           }));
-          if (!silent) {
-            onNotify?.('warning', result.diagnostic.summary);
-          }
+          if (!silent) onNotify?.('warning', result.diagnostic.summary);
         } else {
-          // Preserve cached snapshot while accurately updating live connectivity status
           setLiveStatus('offline');
           setLiveLatencyMs(
             result.diagnostic.latencyMs ?? result.diagnostic.elapsedMs ?? null
@@ -381,9 +394,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             serverUrl: activeServerUrl,
             connectivity: 'offline',
           }));
-          if (!silent) {
-            onNotify?.('warning', result.diagnostic.summary);
-          }
+          if (!silent) onNotify?.('warning', result.diagnostic.summary);
         }
       } finally {
         isSyncingRef.current = false;
@@ -393,7 +404,6 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     [activeCompanyName, activeServerName, activeServerUrl, filters.fromDate, filters.toDate, onNotify]
   );
 
-  // Scheduled auto-sync timer
   useEffect(() => {
     const intervalMs = SYNC_FREQUENCY_MS[syncFrequency];
     if (!intervalMs) return;
@@ -403,15 +413,38 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     return () => window.clearInterval(timer);
   }, [syncFrequency, handleSyncNow]);
 
-  // Filtered datasets across all 4 tabs
+  // Derived & filtered datasets across all 8 Tally data modules
+  const allTrialBalance = useMemo(
+    () => deriveTrialBalanceRows(snapshot.ledgers),
+    [snapshot.ledgers]
+  );
+  const allGodownStock = useMemo(
+    () => deriveGodownStockRows(snapshot.stockSummary),
+    [snapshot.stockSummary]
+  );
+  const allGstReports = useMemo(
+    () => deriveGstReportRows(snapshot.ledgers),
+    [snapshot.ledgers]
+  );
+  const allDayBook = useMemo(() => snapshot.vouchers || [], [snapshot.vouchers]);
+
+  const godownOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const row of allGodownStock) set.add(row.godownName);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [allGodownStock]);
+
   const filteredLedgers = useMemo(
     () => filterTallyLedgers(snapshot.ledgers, filters),
     [snapshot.ledgers, filters]
   );
-  const filteredBills = useMemo(
-    () => filterTallyOutstandingBills(snapshot.outstandingBills, filters),
-    [snapshot.outstandingBills, filters]
-  );
+  const filteredBills = useMemo(() => {
+    const base = filterTallyOutstandingBills(snapshot.outstandingBills, filters);
+    if (billScope === 'Receivable') return base.filter((b) => b.billType === 'Receivable');
+    if (billScope === 'Payable') return base.filter((b) => b.billType === 'Payable');
+    if (billScope === 'Overdue') return base.filter((b) => b.status === 'Overdue');
+    return base;
+  }, [snapshot.outstandingBills, filters, billScope]);
   const filteredStock = useMemo(
     () => filterTallyStockSummary(snapshot.stockSummary, filters),
     [snapshot.stockSummary, filters]
@@ -420,24 +453,166 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     () => filterTallyCostCenters(snapshot.costCenters, filters),
     [snapshot.costCenters, filters]
   );
+  const filteredDayBook = useMemo(
+    () => filterTallyDayBookVouchers(allDayBook, filters),
+    [allDayBook, filters]
+  );
+  const filteredTrialBalance = useMemo(
+    () => filterTallyTrialBalance(allTrialBalance, filters),
+    [allTrialBalance, filters]
+  );
+  const filteredGodownStock = useMemo(
+    () => filterTallyGodownStock(allGodownStock, filters, selectedGodown),
+    [allGodownStock, filters, selectedGodown]
+  );
+  const filteredGstReports = useMemo(() => {
+    const base = filterTallyGstReports(allGstReports, filters);
+    if (gstCategory === 'ALL') return base;
+    return base.filter((r) => r.category === gstCategory);
+  }, [allGstReports, filters, gstCategory]);
+
+  const moduleCounts: Record<TallyDataTab, number> = useMemo(
+    () => ({
+      ledgers: filteredLedgers.length,
+      'outstanding-bills': filteredBills.length,
+      'stock-summary': filteredStock.length,
+      'cost-centers': filteredCostCenters.length,
+      'day-book': filteredDayBook.length,
+      'trial-balance': filteredTrialBalance.length,
+      'godown-stock': filteredGodownStock.length,
+      'gst-reports': filteredGstReports.length,
+    }),
+    [
+      filteredLedgers.length,
+      filteredBills.length,
+      filteredStock.length,
+      filteredCostCenters.length,
+      filteredDayBook.length,
+      filteredTrialBalance.length,
+      filteredGodownStock.length,
+      filteredGstReports.length,
+    ]
+  );
+
+  const activeModule = useMemo(
+    () => TALLY_DATA_MODULES.find((m) => m.id === activeTab) || TALLY_DATA_MODULES[0],
+    [activeTab]
+  );
+
+  const activeRowCount = moduleCounts[activeTab];
 
   const hasActiveFilters = Boolean(
     filters.searchQuery.trim() ||
       filters.fromDate ||
       filters.toDate ||
-      filters.voucherType !== 'ALL'
+      filters.voucherType !== 'ALL' ||
+      billScope !== 'ALL' ||
+      selectedGodown !== 'ALL' ||
+      gstCategory !== 'ALL'
   );
 
-  const handleResetFilters = () => {
+  const handleResetFilters = useCallback(() => {
     setFilters({
       searchQuery: '',
       fromDate: '',
       toDate: '',
       voucherType: 'ALL',
     });
-  };
+    setBillScope('ALL');
+    setSelectedGodown('ALL');
+    setGstCategory('ALL');
+    setFocusedRowIndex(-1);
+  }, []);
 
-  // Summary metrics
+  const handleSelectModule = useCallback((tabId: TallyDataTab) => {
+    setActiveTab(tabId);
+    setFocusedRowIndex(-1);
+  }, []);
+
+  // Keyboard navigation: 1-8 module switch, / search, Alt+R sync, ↑↓ row focus, Enter statement, Esc clear/close
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if (e.altKey && (e.key === 'r' || e.key === 'R')) {
+        e.preventDefault();
+        void handleSyncNow(false);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (selectedLedger) {
+          e.preventDefault();
+          setSelectedLedger(null);
+          return;
+        }
+        if (filters.searchQuery) {
+          e.preventDefault();
+          setFilters((prev) => ({ ...prev, searchQuery: '' }));
+          return;
+        }
+        if (isEditable && target) {
+          target.blur();
+        }
+        return;
+      }
+
+      if (isEditable || e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      const matchedModule = TALLY_DATA_MODULES.find((m) => m.shortcutKey === e.key);
+      if (matchedModule) {
+        e.preventDefault();
+        handleSelectModule(matchedModule.id);
+        return;
+      }
+
+      if (e.key === 'ArrowDown' && activeRowCount > 0) {
+        e.preventDefault();
+        setFocusedRowIndex((prev) => (prev < activeRowCount - 1 ? prev + 1 : 0));
+        return;
+      }
+
+      if (e.key === 'ArrowUp' && activeRowCount > 0) {
+        e.preventDefault();
+        setFocusedRowIndex((prev) => (prev > 0 ? prev - 1 : activeRowCount - 1));
+        return;
+      }
+
+      if (e.key === 'Enter' && activeTab === 'ledgers' && focusedRowIndex >= 0) {
+        const chosen = filteredLedgers[focusedRowIndex];
+        if (chosen) {
+          e.preventDefault();
+          setSelectedLedger(chosen);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeRowCount,
+    activeTab,
+    filteredLedgers,
+    filters.searchQuery,
+    focusedRowIndex,
+    handleSelectModule,
+    handleSyncNow,
+    selectedLedger,
+  ]);
+
   const financialTotals = useMemo(() => {
     let receivableTotal = 0;
     let payableTotal = 0;
@@ -462,6 +637,10 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
       outstandingBills: filteredBills,
       stockSummary: filteredStock,
       costCenters: filteredCostCenters,
+      dayBookVouchers: filteredDayBook,
+      trialBalance: filteredTrialBalance,
+      godownStock: filteredGodownStock,
+      gstReports: filteredGstReports,
     });
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -472,7 +651,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    onNotify?.('info', `Exported ${activeTab.replace('-', ' ')} CSV.`);
+    onNotify?.('info', `Exported ${activeModule.label} CSV.`);
   };
 
   const timeoutCapSec = proxyInfo ? Math.round(proxyInfo.timeoutMs / 1000) : 8;
@@ -490,96 +669,76 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     [isSyncing, isCheckingLink, liveStatus, liveLatencyMs, syncDiagnostic?.code, timeoutCapSec]
   );
 
-  const connectivityBadge = useMemo(() => {
+  const statusTone = useMemo(() => {
     switch (connectivityDisplay.state) {
-      case 'syncing':
-      case 'checking':
-        return {
-          label: connectivityDisplay.label,
-          cls: 'bg-amber-50 text-amber-800 border-amber-200',
-          dot: 'bg-amber-500 animate-pulse',
-        };
       case 'online':
         return {
-          label: connectivityDisplay.label,
-          cls: 'bg-emerald-50 text-[#115e38] border-emerald-200',
+          text: 'text-[#115e38]',
+          bg: 'bg-emerald-50 border-emerald-200',
           dot: 'bg-emerald-600',
         };
+      case 'syncing':
+      case 'checking':
       case 'degraded':
         return {
-          label: connectivityDisplay.label,
-          cls: 'bg-amber-50 text-amber-800 border-amber-200',
+          text: 'text-amber-800',
+          bg: 'bg-amber-50 border-amber-200',
           dot: 'bg-amber-500',
         };
       case 'offline':
         return {
-          label: connectivityDisplay.label,
-          cls: 'bg-rose-50 text-rose-700 border-rose-200',
+          text: 'text-rose-700',
+          bg: 'bg-rose-50 border-rose-200',
           dot: 'bg-rose-600',
         };
       default:
         return {
-          label: connectivityDisplay.label,
-          cls: 'bg-slate-100 text-slate-700 border-slate-200',
+          text: 'text-slate-700',
+          bg: 'bg-slate-100 border-slate-200',
           dot: 'bg-slate-400',
         };
     }
-  }, [connectivityDisplay]);
-
-  const activeFreqLabel =
-    SYNC_FREQ_OPTIONS.find((f) => f.value === syncFrequency)?.shortLabel || 'Manual';
-
-  const tabs: {
-    id: TallyDataTab;
-    label: string;
-    count: number;
-    icon: React.FC<{ className?: string }>;
-  }[] = [
-    { id: 'ledgers', label: 'Ledgers', count: filteredLedgers.length, icon: BookOpen },
-    {
-      id: 'outstanding-bills',
-      label: 'Outstanding Bills',
-      count: filteredBills.length,
-      icon: ReceiptText,
-    },
-    { id: 'stock-summary', label: 'Stock Summary', count: filteredStock.length, icon: Boxes },
-    {
-      id: 'cost-centers',
-      label: 'Cost Centers',
-      count: filteredCostCenters.length,
-      icon: FolderTree,
-    },
-  ];
-
-  const activeRowCount =
-    activeTab === 'ledgers'
-      ? filteredLedgers.length
-      : activeTab === 'outstanding-bills'
-      ? filteredBills.length
-      : activeTab === 'stock-summary'
-      ? filteredStock.length
-      : filteredCostCenters.length;
+  }, [connectivityDisplay.state]);
 
   return (
     <div className="space-y-4 w-full min-w-0" data-testid="tally-data-view">
-      {/* Header Row */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Compact Command Header */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-3 min-w-0">
           <div className="w-9 h-9 rounded-lg bg-[#115e38] text-white flex items-center justify-center shrink-0">
             <Server className="w-4 h-4" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight truncate">
-              Tally Data View
-            </h1>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
-              <span className="font-semibold text-slate-700">{activeCompanyName}</span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                Tally Data View
+              </h1>
+              <span
+                className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${statusTone.bg} ${statusTone.text}`}
+                data-testid="connectivity-status-badge"
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${statusTone.dot}`} />
+                <span>{connectivityDisplay.label}</span>
+                <span
+                  data-testid="connectivity-latency"
+                  className="font-mono tabular-nums opacity-80"
+                >
+                  · {connectivityDisplay.latencyLabel}
+                </span>
+              </span>
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+              <span className="font-semibold text-slate-800">{activeCompanyName}</span>
               <span>·</span>
-              <span className="font-mono">{activeServerName}</span>
+              <span className="font-mono text-[11px]">{activeServerName}</span>
               <span>·</span>
-              <span className="font-mono">{activeServerUrl}</span>
+              <span className="font-mono text-[11px]">
+                {activeServerUrl.replace(/^https?:\/\//, '')}
+              </span>
               <span>·</span>
-              <span className="font-mono">GW {activeGatewayAddress}</span>
+              <span className="text-[11px]" data-testid="last-sync-timestamp">
+                Synced {formatSyncTime(snapshot.fetchedAt)}
+              </span>
             </div>
           </div>
         </div>
@@ -601,6 +760,18 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
 
           <button
             type="button"
+            data-testid="tally-check-link-btn"
+            onClick={() => void handleCheckConnectivity(false)}
+            disabled={isCheckingLink || isSyncing}
+            className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            title="Check TallyPrime XML port 9472 & company loaded state"
+          >
+            <Activity className={`w-3.5 h-3.5 text-[#115e38] ${isCheckingLink ? 'animate-pulse' : ''}`} />
+            <span>{isCheckingLink ? 'Checking' : 'Check Link'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportCsv}
             disabled={activeRowCount === 0}
             className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
@@ -614,209 +785,113 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             data-testid="tally-sync-now-btn"
             onClick={() => void handleSyncNow(false)}
             disabled={isSyncing}
-            className="h-9 inline-flex items-center gap-1.5 px-3.5 bg-[#115e38] hover:bg-[#0d4d2e] disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+            className="h-9 inline-flex items-center gap-1.5 px-4 bg-[#115e38] hover:bg-[#0d4d2e] disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+            title="Sync all TallyPrime modules now (Alt+R)"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'Syncing...' : 'Sync Tally Data'}</span>
+            <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
           </button>
         </div>
       </div>
 
-      {/* 4-Card Connectivity, Sync Frequency, Vouchers & Financial Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        {/* Card 1: System Connectivity */}
-        <div
-          className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2"
-          data-testid="kpi-connectivity"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              System Connectivity
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] font-semibold ${connectivityBadge.cls}`}
-              data-testid="connectivity-status-badge"
-            >
-              <span className={`w-1.5 h-1.5 rounded-full ${connectivityBadge.dot}`} />
-              {connectivityBadge.label}
-            </span>
-          </div>
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900 font-mono">
+      {/* Unified 1-Row Operational Summary Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+        <div className="px-4 py-3 flex items-center justify-between gap-2" data-testid="kpi-connectivity">
+          <div className="min-w-0">
+            <div className="text-[11px] font-medium text-slate-500">Tally XML & Gateway</div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-xs font-bold font-mono text-slate-900 truncate">
               {connectivityDisplay.isReachable ? (
-                <Wifi className="w-4 h-4 text-[#115e38] shrink-0" />
+                <Wifi className="w-3.5 h-3.5 text-[#115e38] shrink-0" />
               ) : (
-                <WifiOff
-                  className={`w-4 h-4 shrink-0 ${
-                    connectivityDisplay.state === 'offline' ? 'text-rose-500' : 'text-slate-400'
-                  }`}
-                />
+                <WifiOff className="w-3.5 h-3.5 text-rose-500 shrink-0" />
               )}
-              <span className="break-all" title={activeServerUrl}>
-                {activeServerUrl.replace(/^https?:\/\//, '')}
-              </span>
+              <span className="truncate">{activeServerUrl.replace(/^https?:\/\//, '')}</span>
             </div>
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className="text-[11px] font-mono text-slate-500 whitespace-nowrap"
-                title={`Host ${activeServerName} · Gateway ${activeGatewayAddress}`}
-              >
-                GW {activeGatewayAddress}
-              </span>
-              <span
-                data-testid="connectivity-latency"
-                className={`text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
-                  connectivityDisplay.state === 'online'
-                    ? 'text-[#115e38]'
-                    : connectivityDisplay.state === 'offline'
-                    ? 'text-rose-700'
-                    : 'text-slate-600'
-                }`}
-              >
-                {connectivityDisplay.latencyLabel}
-              </span>
+            <div
+              className="mt-0.5 text-[11px] font-mono text-slate-500 truncate"
+              title={`Gateway ${activeGatewayAddress} via ${TALLY_DATA_PROXY_ENDPOINT}`}
+            >
+              GW {activeGatewayAddress}
             </div>
           </div>
-          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 border-t border-slate-100 pt-2">
-            <span className="inline-flex items-center gap-1 text-[#115e38] font-medium truncate">
-              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{TALLY_DATA_PROXY_ENDPOINT}</span>
-            </span>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="font-mono text-[10px] text-slate-400">{timeoutCapSec}s cap</span>
-              <button
-                type="button"
-                data-testid="tally-check-link-btn"
-                onClick={() => void handleCheckConnectivity(false)}
-                disabled={isCheckingLink || isSyncing}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 disabled:opacity-50 cursor-pointer"
-                title="Ping TallyPrime XML Server (Port 9472)"
-              >
-                <Activity className={`w-3 h-3 text-[#115e38] ${isCheckingLink ? 'animate-pulse' : ''}`} />
-                <span>{isCheckingLink ? 'Checking' : 'Check'}</span>
-              </button>
-            </div>
-          </div>
+          <a
+            href={activePortalUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-50 shrink-0"
+            title="Open TallyCloud browser portal in a new tab"
+          >
+            <span>Portal</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
         </div>
 
-        {/* Card 2: Sync Frequency & Timestamp */}
-        <div
-          className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2"
-          data-testid="kpi-sync-frequency"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Sync Frequency
-            </span>
-            <Clock className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-lg font-bold text-slate-900 tracking-tight">
-              {activeFreqLabel}
-            </span>
-            <span className="text-[11px] font-medium text-slate-500 truncate">
-              {activeServerName}
-            </span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-2">
-            <span>Last Sync</span>
-            <span className="font-mono text-slate-700" data-testid="last-sync-timestamp">
-              {formatSyncTime(snapshot.fetchedAt)}
-            </span>
-          </div>
-        </div>
-
-        {/* Card 3: Total Voucher Counts */}
-        <div
-          className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2"
-          data-testid="kpi-total-vouchers"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Total Vouchers
-            </span>
-            <Activity className="w-4 h-4 text-[#115e38]" />
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
+        <div className="px-4 py-3" data-testid="kpi-total-vouchers">
+          <div className="text-[11px] font-medium text-slate-500">Vouchers & Ledgers</div>
+          <div className="mt-0.5 flex items-baseline gap-2">
             <span
-              className="text-2xl font-bold text-slate-900 font-mono tabular-nums leading-none"
+              className="text-base font-bold font-mono tabular-nums text-slate-900"
               data-testid="total-vouchers-count"
             >
               {snapshot.voucherStats.totalVouchers.toLocaleString('en-IN')}
             </span>
             <span className="text-[11px] font-mono text-slate-500">
-              {snapshot.ledgers.length} ledgers
+              vouchers · {snapshot.ledgers.length} ledgers
             </span>
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 border-t border-slate-100 pt-2 tabular-nums">
-            <span>S:{snapshot.voucherStats.sales}</span>
-            <span>P:{snapshot.voucherStats.purchase}</span>
-            <span>Rc:{snapshot.voucherStats.receipt}</span>
-            <span>Py:{snapshot.voucherStats.payment}</span>
-            <span>J:{snapshot.voucherStats.journal}</span>
+          <div className="mt-0.5 text-[11px] font-mono text-slate-500 tabular-nums">
+            S:{snapshot.voucherStats.sales} · P:{snapshot.voucherStats.purchase} · Rc:
+            {snapshot.voucherStats.receipt} · Py:{snapshot.voucherStats.payment}
           </div>
         </div>
 
-        {/* Card 4: Live Financial Totals */}
-        <div
-          className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-col justify-between gap-2"
-          data-testid="kpi-financial-totals"
-        >
+        <div className="px-4 py-3" data-testid="kpi-outstanding-summary">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              Closing Stock & Bills
-            </span>
-            <FileSpreadsheet className="w-4 h-4 text-slate-400" />
-          </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-lg font-bold text-slate-900 font-mono tabular-nums">
-              {formatInr(financialTotals.stockValuation)}
-            </span>
+            <span className="text-[11px] font-medium text-slate-500">Receivables & Payables</span>
             {financialTotals.overdueCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold">
-                {financialTotals.overdueCount} Overdue
+              <span className="text-[11px] font-semibold font-mono text-rose-700">
+                {financialTotals.overdueCount} overdue
               </span>
             )}
           </div>
-          <div className="flex items-center justify-between text-[11px] border-t border-slate-100 pt-2 font-mono tabular-nums">
-            <span className="text-emerald-700">
-              Rec: {formatInr(financialTotals.receivableTotal)}
-            </span>
-            <span className="text-rose-700">
-              Pay: {formatInr(financialTotals.payableTotal)}
-            </span>
+          <div className="mt-0.5 text-sm font-bold font-mono tabular-nums text-[#115e38]">
+            Rec {formatInr(financialTotals.receivableTotal)}
+          </div>
+          <div className="mt-0.5 text-[11px] font-mono tabular-nums text-rose-700">
+            Pay {formatInr(financialTotals.payableTotal)}
+          </div>
+        </div>
+
+        <div className="px-4 py-3" data-testid="kpi-financial-totals">
+          <div className="text-[11px] font-medium text-slate-500">Closing Stock Valuation</div>
+          <div className="mt-0.5 text-base font-bold font-mono tabular-nums text-slate-900">
+            {formatInr(financialTotals.stockValuation)}
+          </div>
+          <div className="mt-0.5 text-[11px] font-mono text-slate-500 tabular-nums">
+            {snapshot.stockSummary.length} stock items · {snapshot.costCenters.length} cost centres
           </div>
         </div>
       </div>
 
-      {/* Actionable Diagnostic Banner (on error/timeout/firewall/offline or partial degraded sync) */}
+      {/* Compact Actionable Diagnostic Alert */}
       {syncDiagnostic && !syncDiagnostic.ok && (
         <div
           role="alert"
           data-testid="tally-data-diagnostic"
-          className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+          className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950"
         >
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div className="min-w-0 space-y-1">
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-bold text-amber-900">{syncDiagnostic.summary}</span>
-                <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 font-mono text-[10px] font-semibold text-amber-900">
-                  {syncDiagnostic.code}
+                <span className="font-semibold text-amber-950">{syncDiagnostic.summary}</span>
+                <span className="font-mono text-[10px] font-semibold text-amber-800">
+                  [{syncDiagnostic.code}]
                 </span>
-                {typeof syncDiagnostic.listenerAlive === 'boolean' && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded border font-mono text-[10px] font-semibold ${
-                      syncDiagnostic.listenerAlive
-                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                        : 'bg-rose-50 border-rose-200 text-rose-800'
-                    }`}
-                  >
-                    Port 9472: {syncDiagnostic.listenerAlive ? 'Running' : 'Unreachable'}
-                  </span>
-                )}
               </div>
-              <p className="text-[11px] text-amber-800 leading-snug">{syncDiagnostic.actionHint}</p>
+              <p className="mt-0.5 text-[11px] text-amber-800 leading-snug">
+                {syncDiagnostic.actionHint}
+              </p>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -841,27 +916,18 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             )}
             <button
               type="button"
-              onClick={() => void handleCheckConnectivity(false)}
-              disabled={isCheckingLink || isSyncing}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
-            >
-              <Activity className="w-3 h-3" />
-              <span>Check Link</span>
-            </button>
-            <button
-              type="button"
               onClick={() => void handleSyncNow(false)}
               disabled={isSyncing}
               className="inline-flex items-center gap-1 rounded-lg bg-[#115e38] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d4d2e] disabled:opacity-50 cursor-pointer"
             >
               <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>Retry Sync</span>
+              <span>Retry</span>
             </button>
             <button
               type="button"
               onClick={() => setSyncDiagnostic(null)}
               aria-label="Dismiss diagnostic"
-              className="rounded-lg p-1.5 text-amber-700 hover:bg-amber-100 cursor-pointer"
+              className="rounded-lg p-1 text-amber-700 hover:bg-amber-100 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -876,14 +942,14 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           <div
             role="status"
             data-testid="tally-data-degraded-banner"
-            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-950"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2 text-xs text-amber-950"
           >
-            <div className="flex items-start gap-2 min-w-0">
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-              <div className="text-[11px] leading-snug">
-                <span className="font-bold">Partial TallyPrime sync:</span>{' '}
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="text-[11px] truncate">
+                <strong className="font-semibold">Partial sync:</strong>{' '}
                 {snapshot.partialWarnings.join(' · ')}
-              </div>
+              </span>
             </div>
             <button
               type="button"
@@ -897,56 +963,166 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           </div>
         )}
 
-      {/* Main Data Panel: Tabs + Search/Date/Voucher Filter Bar + High-Density Table */}
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-        {/* Category Tabs */}
-        <div className="border-b border-slate-200 px-3 pt-2.5 flex items-center gap-1 overflow-x-auto">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
+      {/* Prominent Quick-Action Tally Data Modules Grid (1-8 Keyboard Shortcuts) */}
+      <nav aria-label="Tally Data Modules" data-testid="tally-modules-grid">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {TALLY_DATA_MODULES.map((mod) => {
+            const Icon = MODULE_ICONS[mod.id];
+            const isActive = activeTab === mod.id;
+            const count = moduleCounts[mod.id];
             return (
               <button
-                key={tab.id}
+                key={mod.id}
                 type="button"
-                data-testid={`tally-tab-${tab.id}`}
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-3 py-2 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                data-testid={`tally-tab-${mod.id}`}
+                aria-pressed={isActive}
+                onClick={() => handleSelectModule(mod.id)}
+                className={`group text-left rounded-xl border px-3 py-2.5 transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                   isActive
-                    ? 'border-[#115e38] text-[#115e38]'
-                    : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                    ? 'bg-emerald-50/80 border-[#115e38] text-[#115e38]'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50/70'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span>{tab.label}</span>
-                <span
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums ${
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
+                      isActive
+                        ? 'bg-[#115e38] text-white'
+                        : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200/70'
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold truncate">{mod.label}</div>
+                    <div
+                      className={`text-[10px] font-mono tabular-nums ${
+                        isActive ? 'text-[#115e38]/80' : 'text-slate-400'
+                      }`}
+                    >
+                      {count.toLocaleString('en-IN')} {count === 1 ? 'record' : 'records'}
+                    </div>
+                  </div>
+                </div>
+                <kbd
+                  className={`hidden sm:inline-flex items-center justify-center w-5 h-5 rounded border text-[10px] font-mono shrink-0 ${
                     isActive
-                      ? 'bg-emerald-50 text-[#115e38]'
-                      : 'bg-slate-100 text-slate-600'
+                      ? 'border-emerald-300 bg-white text-[#115e38]'
+                      : 'border-slate-200 bg-slate-50 text-slate-400'
                   }`}
                 >
-                  {tab.count}
-                </span>
+                  {mod.shortcutKey}
+                </kbd>
               </button>
             );
           })}
         </div>
+      </nav>
 
-        {/* Search, Date Range & Voucher Type Filters */}
-        <div className="p-3 bg-slate-50/70 border-b border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-          <div className="relative lg:col-span-4">
+      {/* Main Data Workspace */}
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {/* Active Module Context Header */}
+        <div className="px-4 py-2.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h2 className="text-sm font-bold text-slate-900">{activeModule.label}</h2>
+            <p className="text-[11px] text-slate-500">{activeModule.description}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 shrink-0">
+            <span className="font-mono tabular-nums font-semibold text-slate-700">
+              {activeRowCount.toLocaleString('en-IN')} shown
+            </span>
+            <span className="hidden md:inline text-slate-300">|</span>
+            <span className="hidden md:inline font-mono text-[10px] text-slate-400">
+              1-8 switch · / search · ↑↓ navigate · Alt+R sync
+            </span>
+          </div>
+        </div>
+
+        {/* Streamlined Search & Contextual Filter Row */}
+        <div className="p-3 bg-slate-50/70 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
+              ref={searchInputRef}
               type="text"
               data-testid="tally-filter-search"
+              aria-label={`Search ${activeModule.label}`}
               value={filters.searchQuery}
               onChange={(e) => setFilters((prev) => ({ ...prev, searchQuery: e.target.value }))}
-              placeholder={`Search ${activeTab.replace('-', ' ')}...`}
-              className="w-full h-9 pl-8 pr-3 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38]"
+              placeholder={`Search ${activeModule.label.toLowerCase()}... (press /)`}
+              className="w-full h-9 pl-8 pr-8 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38]"
             />
+            {filters.searchQuery && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setFilters((prev) => ({ ...prev, searchQuery: '' }))}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
           </div>
 
-          <div className="lg:col-span-3">
+          {/* Context-aware secondary filter */}
+          {activeTab === 'outstanding-bills' ? (
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shrink-0"
+              role="group"
+              aria-label="Bill status filter"
+            >
+              {(['ALL', 'Receivable', 'Payable', 'Overdue'] as BillScopeFilter[]).map((scope) => (
+                <button
+                  key={scope}
+                  type="button"
+                  onClick={() => setBillScope(scope)}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    billScope === scope
+                      ? 'bg-[#115e38] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {scope === 'ALL' ? 'All' : scope}
+                </button>
+              ))}
+            </div>
+          ) : activeTab === 'godown-stock' ? (
+            <select
+              aria-label="Filter by godown"
+              data-testid="tally-filter-godown"
+              value={selectedGodown}
+              onChange={(e) => setSelectedGodown(e.target.value)}
+              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] cursor-pointer"
+            >
+              <option value="ALL">All Godowns ({godownOptions.length})</option>
+              {godownOptions.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          ) : activeTab === 'gst-reports' ? (
+            <div
+              className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shrink-0"
+              role="group"
+              aria-label="GST category filter"
+            >
+              {(['ALL', 'Tax Ledger', 'GSTIN Party'] as GstCategoryFilter[]).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setGstCategory(cat)}
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                    gstCategory === cat
+                      ? 'bg-[#115e38] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {cat === 'ALL' ? 'All' : cat === 'Tax Ledger' ? 'Tax Ledgers' : 'GSTIN Parties'}
+                </button>
+              ))}
+            </div>
+          ) : activeTab !== 'trial-balance' ? (
             <select
               aria-label="Filter by voucher type"
               data-testid="tally-filter-voucher-type"
@@ -957,7 +1133,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
                   voucherType: e.target.value as TallyVoucherTypeFilter,
                 }))
               }
-              className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] cursor-pointer"
+              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] cursor-pointer"
             >
               {VOUCHER_TYPE_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -965,279 +1141,71 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
                 </option>
               ))}
             </select>
-          </div>
+          ) : null}
 
-          <div className="grid grid-cols-2 gap-2 sm:col-span-2 lg:col-span-4">
+          <div className="flex items-center gap-2 shrink-0">
             <input
               type="date"
               aria-label="From date"
               data-testid="tally-filter-from-date"
               value={filters.fromDate}
               onChange={(e) => setFilters((prev) => ({ ...prev, fromDate: e.target.value }))}
-              className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38]"
+              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38]"
             />
+            <span className="text-xs text-slate-400">to</span>
             <input
               type="date"
               aria-label="To date"
               data-testid="tally-filter-to-date"
               value={filters.toDate}
               onChange={(e) => setFilters((prev) => ({ ...prev, toDate: e.target.value }))}
-              className="w-full h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38]"
+              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38]"
             />
-          </div>
-
-          <div className="lg:col-span-1 flex justify-end">
             <button
               type="button"
               onClick={handleResetFilters}
               disabled={!hasActiveFilters}
-              className="h-9 w-full lg:w-auto inline-flex items-center justify-center gap-1 px-2.5 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 rounded-lg text-xs font-medium cursor-pointer disabled:cursor-not-allowed"
-              title="Reset filters"
+              className="h-9 inline-flex items-center gap-1 px-2.5 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 rounded-lg text-xs font-medium cursor-pointer disabled:cursor-not-allowed"
+              title="Reset all filters"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span className="lg:hidden">Reset</span>
+              <span className="hidden sm:inline">Reset</span>
             </button>
           </div>
         </div>
 
-        {/* Table Content */}
-        {activeRowCount === 0 ? (
-          <div className="py-12 px-4 text-center" data-testid="tally-empty-state">
-            <div className="w-10 h-10 rounded-lg bg-slate-100 text-slate-400 flex items-center justify-center mx-auto mb-3">
-              <Server className="w-5 h-5" />
-            </div>
-            <p className="text-sm font-semibold text-slate-800">
-              {hasActiveFilters
-                ? 'No matching Tally records for active filters'
-                : connectivityDisplay.state === 'online'
-                ? `Connected to ${activeCompanyName} (${activeServerUrl.replace(/^https?:\/\//, '')}) — ready to sync`
-                : 'No TallyPrime records synced yet'}
-            </p>
-            <div className="mt-3 flex items-center justify-center gap-2">
-              {hasActiveFilters ? (
-                <button
-                  type="button"
-                  onClick={handleResetFilters}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Clear Filters
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleSyncNow(false)}
-                  disabled={isSyncing}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#115e38] hover:bg-[#0d4d2e] text-white rounded-lg text-xs font-semibold cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                  Sync Tally Data
-                </button>
-              )}
-            </div>
-          </div>
-        ) : activeTab === 'ledgers' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse" data-testid="table-ledgers">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="py-2.5 px-3">Ledger Name</th>
-                  <th className="py-2.5 px-3">Parent Group</th>
-                  <th className="py-2.5 px-3">GSTIN</th>
-                  <th className="py-2.5 px-3 text-right">Opening</th>
-                  <th className="py-2.5 px-3 text-right">Total Debit</th>
-                  <th className="py-2.5 px-3 text-right">Total Credit</th>
-                  <th className="py-2.5 px-3 text-right">Closing Balance</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredLedgers.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">{item.name}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{item.parentGroup}</td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">
-                      {item.gstin || '—'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                      {formatInr(item.openingBalance)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                      {formatInr(item.debitTotal)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                      {formatInr(item.creditTotal)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
-                      <span className="text-slate-900">{formatInr(item.closingBalance)}</span>
-                      <span
-                        className={`ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                          item.balanceType === 'Dr'
-                            ? 'bg-emerald-50 text-[#115e38]'
-                            : 'bg-rose-50 text-rose-700'
-                        }`}
-                      >
-                        {item.balanceType}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : activeTab === 'outstanding-bills' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse" data-testid="table-outstanding-bills">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="py-2.5 px-3">Bill Ref</th>
-                  <th className="py-2.5 px-3">Party Name</th>
-                  <th className="py-2.5 px-3">Voucher Type</th>
-                  <th className="py-2.5 px-3">Bill Date</th>
-                  <th className="py-2.5 px-3">Due Date</th>
-                  <th className="py-2.5 px-3">Status</th>
-                  <th className="py-2.5 px-3 text-right">Opening</th>
-                  <th className="py-2.5 px-3 text-right">Pending Amount</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredBills.map((bill) => (
-                  <tr key={bill.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 font-mono font-semibold text-slate-900">
-                      {bill.billRef}
-                    </td>
-                    <td className="py-2.5 px-3 font-medium text-slate-800">{bill.partyName}</td>
-                    <td className="py-2.5 px-3">
-                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">
-                        {bill.voucherType}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-600 tabular-nums">
-                      {bill.billDate}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-slate-600 tabular-nums">
-                      {bill.dueDate}
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold ${
-                          bill.status === 'Overdue'
-                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                            : 'bg-emerald-50 text-[#115e38] border border-emerald-200'
-                        }`}
-                      >
-                        {bill.status === 'Overdue' ? `Overdue · ${bill.overdueDays}d` : 'Current'}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                      {formatInr(bill.openingAmount)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold">
-                      <span
-                        className={
-                          bill.billType === 'Receivable' ? 'text-[#115e38]' : 'text-rose-700'
-                        }
-                      >
-                        {formatInr(bill.pendingAmount)}
-                      </span>
-                      <span className="ml-1.5 text-[10px] text-slate-500 uppercase">
-                        {bill.billType === 'Receivable' ? 'Rec' : 'Pay'}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : activeTab === 'stock-summary' ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse" data-testid="table-stock-summary">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="py-2.5 px-3">Stock Item</th>
-                  <th className="py-2.5 px-3">Group</th>
-                  <th className="py-2.5 px-3">Unit</th>
-                  <th className="py-2.5 px-3 text-right">Opening</th>
-                  <th className="py-2.5 px-3 text-right">Inward</th>
-                  <th className="py-2.5 px-3 text-right">Outward</th>
-                  <th className="py-2.5 px-3 text-right">Closing Qty</th>
-                  <th className="py-2.5 px-3 text-right">Rate</th>
-                  <th className="py-2.5 px-3 text-right">Closing Value</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredStock.map((item) => (
-                  <tr key={item.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">{item.itemName}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{item.itemGroup}</td>
-                    <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500 uppercase">
-                      {item.unit}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                      {formatQty(item.openingQty)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#115e38]">
-                      +{formatQty(item.inwardQty)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-rose-700">
-                      -{formatQty(item.outwardQty)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {formatQty(item.closingQty)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600">
-                      {formatInr(item.closingRate)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
-                      {formatInr(item.closingValue)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse" data-testid="table-cost-centers">
-              <thead>
-                <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="py-2.5 px-3">Cost Center</th>
-                  <th className="py-2.5 px-3">Category</th>
-                  <th className="py-2.5 px-3">Parent Center</th>
-                  <th className="py-2.5 px-3 text-right">Vouchers</th>
-                  <th className="py-2.5 px-3 text-right">Revenue</th>
-                  <th className="py-2.5 px-3 text-right">Expense</th>
-                  <th className="py-2.5 px-3 text-right">Net Margin</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 text-xs">
-                {filteredCostCenters.map((cc) => (
-                  <tr key={cc.id} className="hover:bg-slate-50/80 transition-colors">
-                    <td className="py-2.5 px-3 font-semibold text-slate-900">{cc.name}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{cc.category}</td>
-                    <td className="py-2.5 px-3 text-slate-600">{cc.parentCenter}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
-                      {cc.voucherCount}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[#115e38]">
-                      {formatInr(cc.allocatedRevenue)}
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-rose-700">
-                      {formatInr(cc.allocatedExpense)}
-                    </td>
-                    <td
-                      className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold ${
-                        cc.netMargin >= 0 ? 'text-[#115e38]' : 'text-rose-700'
-                      }`}
-                    >
-                      {formatInr(cc.netMargin)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {/* High-Contrast Tabular Content / Loading Skeleton / Empty State */}
+        <TallyDataTableContent
+          activeTab={activeTab}
+          activeModuleLabel={activeModule.label}
+          isSyncing={isSyncing}
+          hasActiveFilters={hasActiveFilters}
+          isOnline={connectivityDisplay.state === 'online'}
+          activeCompanyName={activeCompanyName}
+          activeServerUrl={activeServerUrl}
+          focusedRowIndex={focusedRowIndex}
+          onFocusRow={setFocusedRowIndex}
+          onSelectLedger={setSelectedLedger}
+          onResetFilters={handleResetFilters}
+          onSyncNow={() => void handleSyncNow(false)}
+          ledgers={filteredLedgers}
+          bills={filteredBills}
+          stock={filteredStock}
+          costCenters={filteredCostCenters}
+          dayBook={filteredDayBook}
+          trialBalance={filteredTrialBalance}
+          godownStock={filteredGodownStock}
+          gstReports={filteredGstReports}
+        />
       </div>
+
+      {/* Ledger Statement Inspection Drawer */}
+      <LedgerStatementDrawer
+        ledger={selectedLedger}
+        vouchers={allDayBook}
+        bills={snapshot.outstandingBills}
+        onClose={() => setSelectedLedger(null)}
+      />
     </div>
   );
 };

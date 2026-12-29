@@ -37,10 +37,13 @@ import {
 import {
   fetchErpStoreFromSupabase,
   syncErpStoreToSupabase,
+  uploadAndPersistReceivingPhoto,
 } from '../lib/supabase';
 import type { GrnCascadeSummary } from '../utils/poCascadeEngine';
 import { downloadVendorBillPdf } from '../utils/erpPdfGenerator';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
+import { PendingReceivingPhoto } from '../utils/receivingPhotos';
+import { ReceivingPhotoCapture, ReceivingPhotoLightboxModal } from './ReceivingPhotoCapture';
 
 export interface GRNLineItem {
   id: string;
@@ -87,6 +90,10 @@ export interface GRNRecord {
   linkedSoNumber?: string;
   receivingDate: string;
   challanNo: string;
+  deliveryPersonName?: string;
+  deliveryPersonDetails?: string;
+  receivingPhoto?: PendingReceivingPhoto | null;
+  receivingPhotoUrl?: string;
   remarks: string;
   linkedPoIds: string[];
   linkedPoNumbers: string[];
@@ -343,6 +350,13 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   const [targetDeliveryAddress, setTargetDeliveryAddress] = useState('');
   const [receivingDate, setReceivingDate] = useState('12/09/2026');
   const [challanNo, setChallanNo] = useState('');
+  const [deliveryPersonName, setDeliveryPersonName] = useState('');
+  const [deliveryPersonDetails, setDeliveryPersonDetails] = useState('');
+  const [receivingPhoto, setReceivingPhoto] = useState<PendingReceivingPhoto | null>(null);
+  const [lightboxState, setLightboxState] = useState<{ url: string | null; meta?: any }>({
+    url: null,
+    meta: undefined,
+  });
   const [remarks, setRemarks] = useState('');
 
   // PO search & selection in Create GRN
@@ -525,6 +539,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
     setTargetDeliveryAddress('');
     setReceivingDate('12/09/2026');
     setChallanNo('');
+    setDeliveryPersonName('');
+    setDeliveryPersonDetails('');
+    setReceivingPhoto(null);
     setRemarks('');
     setSelectedPoIds([]);
     setStackedItems([]);
@@ -722,7 +739,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   };
 
   // Step 1: Save GRN into 'Pending Approval' for verification
-  const handleConfirmSaveReceiving = () => {
+  const handleConfirmSaveReceiving = async () => {
     if (submittingGrnRef.current || isSubmittingGrn) return;
     if (stackedItems.length === 0) return;
 
@@ -757,9 +774,28 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
       );
 
       const matchedCustomer = partyList.find((p) => p.name === targetCustomerName);
+      const tempGrnId = `grn-${Date.now()}`;
+      const resolvedRcvNumber = rcvNumber.trim() || `RCV-${String(grnList.length + 1).padStart(3, '0')}`;
+
+      let persistedPhotoUrl: string | undefined;
+      if (receivingPhoto) {
+        try {
+          const uploadRes = await uploadAndPersistReceivingPhoto({
+            receivingId: tempGrnId,
+            rcvNumber: resolvedRcvNumber,
+            pendingPhoto: receivingPhoto,
+            uploadedBy: currentUser.name,
+            uploadedByRole: currentUser.role,
+          });
+          persistedPhotoUrl = uploadRes.record.photoUrl;
+        } catch {
+          persistedPhotoUrl = receivingPhoto.previewDataUrl;
+        }
+      }
+
       const newGrn: GRNRecord = {
-        id: `grn-${Date.now()}`,
-        rcvNumber: rcvNumber.trim() || `RCV-${String(grnList.length + 1).padStart(3, '0')}`,
+        id: tempGrnId,
+        rcvNumber: resolvedRcvNumber,
         mode: receivingMode,
         vendorName:
           validation.resolvedVendorName || selectedVendor.trim() || 'Direct Vendor',
@@ -772,6 +808,10 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
             : undefined,
         receivingDate,
         challanNo: challanNo.trim(),
+        deliveryPersonName: deliveryPersonName.trim() || undefined,
+        deliveryPersonDetails: deliveryPersonDetails.trim() || undefined,
+        receivingPhoto: receivingPhoto || undefined,
+        receivingPhotoUrl: persistedPhotoUrl,
         remarks: remarks.trim(),
         linkedPoIds,
         linkedPoNumbers,
@@ -1204,6 +1244,51 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               />
             </div>
           </div>
+
+          {/* Delivery Person Name & Details */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                Delivery Person Name (Optional)
+              </label>
+              <input
+                type="text"
+                value={deliveryPersonName}
+                onChange={(e) => setDeliveryPersonName(e.target.value)}
+                placeholder="e.g. Ramesh Kumar"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-700 mb-1.5">
+                Delivery Person Phone / Details (Optional)
+              </label>
+              <input
+                type="text"
+                value={deliveryPersonDetails}
+                onChange={(e) => setDeliveryPersonDetails(e.target.value)}
+                placeholder="e.g. 9829012345 / Driver license no"
+                className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+              />
+            </div>
+          </div>
+
+          {/* Mandatory Receiving Photo Capture / Upload (Warehouse Receiving) */}
+          {receivingMode === 'Warehouse' && (
+            <div className="pt-2">
+              <ReceivingPhotoCapture
+                photo={receivingPhoto}
+                onChange={setReceivingPhoto}
+                onOpenFullPreview={(url, meta) => setLightboxState({ url, meta })}
+                rcvNumber={rcvNumber}
+                challanNo={challanNo}
+                deliveryPersonName={deliveryPersonName}
+                uploadedBy={currentUser.name}
+                disabled={isSubmittingGrn}
+              />
+            </div>
+          )}
 
           {/* Direct Shipment Target Customer / Delivery Address */}
           {receivingMode === 'Direct Shipment' && (
@@ -2517,6 +2602,13 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
           </div>
         );
       })()}
+
+      {/* Full-Page Receiving Photo Lightbox Modal */}
+      <ReceivingPhotoLightboxModal
+        photoUrl={lightboxState.url}
+        meta={lightboxState.meta}
+        onClose={() => setLightboxState({ url: null, meta: undefined })}
+      />
 
       {/* Toast */}
       {toastMsg && (

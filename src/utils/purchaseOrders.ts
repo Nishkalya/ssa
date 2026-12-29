@@ -186,6 +186,43 @@ export function isPOClosedOrReceived(po: PurchaseOrder): boolean {
 }
 
 /**
+ * Returns true once a Purchase Order has been approved (i.e., no longer Draft or Pending Approval).
+ */
+export function isPOApproved(po: Pick<PurchaseOrder, 'status'> | null | undefined): boolean {
+  if (!po) return false;
+  return po.status !== 'Pending Approval' && po.status !== 'Draft';
+}
+
+export interface POActionVisibility {
+  canPrint: boolean;
+  canDownloadPdf: boolean;
+  canViewDebitCreditLedger: boolean;
+  canConvertToBill: boolean;
+  canApprove: boolean;
+  canDelete: boolean;
+}
+
+/**
+ * Determines which PO actions are visible for a given Purchase Order.
+ * Print, PDF, Vendor Debit-Credit Ledger, and Convert to Bill stay completely hidden
+ * until the PO is approved, while Delete stays accessible throughout whenever permitted.
+ */
+export function getPOActionVisibility(
+  po: Pick<PurchaseOrder, 'status'>,
+  options: { canDeletePO?: boolean; hasReceivingRoute?: boolean } = {}
+): POActionVisibility {
+  const approved = isPOApproved(po);
+  return {
+    canPrint: approved,
+    canDownloadPdf: approved,
+    canViewDebitCreditLedger: approved,
+    canConvertToBill: approved && Boolean(options.hasReceivingRoute) && po.status !== 'Closed',
+    canApprove: !approved,
+    canDelete: Boolean(options.canDeletePO),
+  };
+}
+
+/**
  * Collects all PO IDs and PO Numbers that are already linked to any non-cancelled GRN.
  * Enforces strict one-time receiving per PO.
  */

@@ -21,6 +21,16 @@ import {
   isSafeSupabaseUpsertPayload,
   isTaskChildStoreKey,
 } from '../utils/supabaseSyncSafety';
+import {
+  MAX_RECEIVING_PHOTO_BYTES,
+  PendingReceivingPhoto,
+  RECEIVING_PHOTOS_BUCKET,
+  RECEIVING_PHOTOS_STORE_KEY,
+  RECEIVING_PHOTOS_TABLE,
+  ReceivingPhotoRecord,
+  buildReceivingPhotoRecord,
+  buildReceivingPhotoStoragePath,
+} from '../utils/receivingPhotos';
 
 export const SUPABASE_SCHEMA_SQL = schemaSqlRaw;
 
@@ -92,6 +102,9 @@ export const ERP_PERMANENT_WIPE_VERSION_KEY = 'ssa_erp_permanent_wipe_v1';
 export const ERP_PERMANENT_WIPE_VERSION_VALUE = 'completed_2026_12_10';
 export const ERP_SUPABASE_WIPE_PENDING_KEY = 'ssa_erp_supabase_wipe_pending_v1';
 let legacyUsersSchemaMissingPasswordColumn = false;
+let legacyGrnSchemaMissingDeliveryPhotoColumns = false;
+let receivingPhotosTableMissing = false;
+let receivingPhotosInfraPromise: Promise<{ tableReady: boolean; bucketReady: boolean }> | null = null;
 let pendingParentTaskSync: Promise<void> = Promise.resolve();
 
 function toLegacyErpUserRows(rows: unknown[]): Record<string, any>[] {
@@ -107,6 +120,30 @@ function toLegacyErpUserRows(rows: unknown[]): Record<string, any>[] {
     }
     return { ...rest, permissions: perms };
   });
+}
+
+function toLegacyGrnRows(rows: unknown[]): Record<string, any>[] {
+  return rows.map((row) => {
+    const r = row as Record<string, any>;
+    const {
+      delivery_person_name: _dpn,
+      delivery_person_details: _dpd,
+      receiving_photo_url: _rpu,
+      receiving_photo_uploaded_at: _rpa,
+      receiving_photo_uploaded_by: _rpb,
+      ...rest
+    } = r;
+    return rest;
+  });
+}
+
+function isMissingColumnError(error: { message?: string; code?: string } | null): boolean {
+  if (!error) return false;
+  return (
+    error.code === 'PGRST204' ||
+    error.code === '42703' ||
+    /schema cache|column/i.test(error.message || '')
+  );
 }
 
 /**
@@ -441,7 +478,12 @@ export async function fetchErpStoreFromSupabase<T>(storeKey: string): Promise<T 
 
   // If the relational table query failed and the snapshot is empty, treat as a transient fetch error
   // so we NEVER overwrite existing local state with an empty array.
+  // Exception: ssa_receiving_photos falls back cleanly to ssa_erp_store without triggering manual table errors.
   if (!relationalRes.ok && storeArray.length === 0) {
+    if (primaryDescriptor.tableName === RECEIVING_PHOTOS_TABLE) {
+      receivingPhotosTableMissing = true;
+      return [] as unknown as T;
+    }
     reportSupabaseError(
       `Failed to fetch ${primaryDescriptor.tableName}`,
       relationalRes.error || 'Table query failed'
@@ -520,13 +562,21 @@ export async function syncErpStoreToSupabase<T>(
       const chunkSize = 100;
       for (const mapped of mappedTables) {
         if (mapped.rows.length === 0) continue;
+        if (mapped.tableName === RECEIVING_PHOTOS_TABLE && receivingPhotosTableMissing) {
+          continue;
+        }
         try {
           for (let i = 0; i < mapped.rows.length; i += chunkSize) {
             const chunk = mapped.rows.slice(i, i + chunkSize);
-            const payloadChunk =
-              mapped.tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn
-                ? toLegacyErpUserRows(chunk)
-                : chunk;
+            let payloadChunk: unknown[] = chunk;
+            if (mapped.tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn) {
+              payloadChunk = toLegacyErpUserRows(chunk);
+            } else if (
+              mapped.tableName === 'ssa_grn_records' &&
+              legacyGrnSchemaMissingDeliveryPhotoColumns
+            ) {
+              payloadChunk = toLegacyGrnRows(chunk);
+            }
             let { error, status } = await client
               .from(mapped.tableName)
               .upsert(payloadChunk, { onConflict: 'id' });
@@ -537,9 +587,7 @@ export async function syncErpStoreToSupabase<T>(
               mapped.tableName === 'ssa_erp_users' &&
               !legacyUsersSchemaMissingPasswordColumn &&
               error &&
-              (error.code === 'PGRST204' ||
-                error.code === '42703' ||
-                /password_hash|schema cache|column/i.test(error.message || ''))
+              isMissingColumnError(error)
             ) {
               legacyUsersSchemaMissingPasswordColumn = true;
               const retryRes = await client
@@ -547,6 +595,34 @@ export async function syncErpStoreToSupabase<T>(
                 .upsert(toLegacyErpUserRows(chunk), { onConflict: 'id' });
               error = retryRes.error;
               status = retryRes.status;
+            }
+
+            // Backward compatibility: if connected DB has not yet added delivery/photo columns to ssa_grn_records,
+            // retry with legacy columns while preserving full fields inside ssa_erp_store snapshot.
+            if (
+              mapped.tableName === 'ssa_grn_records' &&
+              !legacyGrnSchemaMissingDeliveryPhotoColumns &&
+              error &&
+              isMissingColumnError(error)
+            ) {
+              legacyGrnSchemaMissingDeliveryPhotoColumns = true;
+              const retryRes = await client
+                .from(mapped.tableName)
+                .upsert(toLegacyGrnRows(chunk), { onConflict: 'id' });
+              error = retryRes.error;
+              status = retryRes.status;
+            }
+
+            // Graceful fallback for ssa_receiving_photos if relational table hasn't been created yet
+            if (
+              mapped.tableName === RECEIVING_PHOTOS_TABLE &&
+              (error || (typeof status === 'number' && status >= 400)) &&
+              isMissingTableResponse(error, status)
+            ) {
+              receivingPhotosTableMissing = true;
+              error = null;
+              status = 200;
+              break;
             }
 
             // If a task child table hits an RLS policy error right after a task write,
@@ -648,6 +724,36 @@ export async function deleteRecordsFromSupabase<T>(
   const errors: string[] = [];
 
   // 1. Delete ONLY those exact IDs from mapped relational tables (children first, then parents)
+  if (storeKey === 'ssa_grn_records') {
+    // Also clean up linked receiving photo records when deleting a GRN
+    try {
+      if (!receivingPhotosTableMissing) {
+        await client.from(RECEIVING_PHOTOS_TABLE).delete().in('receiving_id', validIds);
+      }
+      const rawPhotos = localStorage.getItem(RECEIVING_PHOTOS_STORE_KEY);
+      if (rawPhotos) {
+        const parsedPhotos = JSON.parse(rawPhotos);
+        if (Array.isArray(parsedPhotos)) {
+          const delSet = new Set(validIds);
+          const remainingPhotos = parsedPhotos.filter(
+            (p: any) => !delSet.has(String(p?.receivingId || p?.receiving_id || ''))
+          );
+          localStorage.setItem(RECEIVING_PHOTOS_STORE_KEY, JSON.stringify(remainingPhotos));
+          await client.from('ssa_erp_store').upsert(
+            {
+              store_key: RECEIVING_PHOTOS_STORE_KEY,
+              payload: remainingPhotos,
+              updated_at: nowIso,
+            },
+            { onConflict: 'store_key' }
+          );
+        }
+      }
+    } catch {
+      // non-fatal photo cleanup
+    }
+  }
+
   const descriptors = getSchemaMappingsByStoreKey(storeKey);
   if (descriptors.length > 0) {
     const chunkSize = 100;
@@ -788,10 +894,15 @@ export async function syncAllLocalDataToSupabase(): Promise<MigrationRunSummary>
         const chunkSize = 100;
         for (let i = 0; i < rows.length; i += chunkSize) {
           const chunk = rows.slice(i, i + chunkSize);
-          const payloadChunk =
-            tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn
-              ? toLegacyErpUserRows(chunk)
-              : chunk;
+          let payloadChunk: unknown[] = chunk;
+          if (tableName === 'ssa_erp_users' && legacyUsersSchemaMissingPasswordColumn) {
+            payloadChunk = toLegacyErpUserRows(chunk);
+          } else if (
+            tableName === 'ssa_grn_records' &&
+            legacyGrnSchemaMissingDeliveryPhotoColumns
+          ) {
+            payloadChunk = toLegacyGrnRows(chunk);
+          }
           let { error, status } = await liveClient
             .from(tableName)
             .upsert(payloadChunk, { onConflict: 'id' });
@@ -800,14 +911,26 @@ export async function syncAllLocalDataToSupabase(): Promise<MigrationRunSummary>
             tableName === 'ssa_erp_users' &&
             !legacyUsersSchemaMissingPasswordColumn &&
             error &&
-            (error.code === 'PGRST204' ||
-              error.code === '42703' ||
-              /password_hash|schema cache|column/i.test(error.message || ''))
+            isMissingColumnError(error)
           ) {
             legacyUsersSchemaMissingPasswordColumn = true;
             const retryRes = await liveClient
               .from(tableName)
               .upsert(toLegacyErpUserRows(chunk), { onConflict: 'id' });
+            error = retryRes.error;
+            status = retryRes.status;
+          }
+
+          if (
+            tableName === 'ssa_grn_records' &&
+            !legacyGrnSchemaMissingDeliveryPhotoColumns &&
+            error &&
+            isMissingColumnError(error)
+          ) {
+            legacyGrnSchemaMissingDeliveryPhotoColumns = true;
+            const retryRes = await liveClient
+              .from(tableName)
+              .upsert(toLegacyGrnRows(chunk), { onConflict: 'id' });
             error = retryRes.error;
             status = retryRes.status;
           }
@@ -829,4 +952,241 @@ export async function syncAllLocalDataToSupabase(): Promise<MigrationRunSummary>
   const summary = await executeMigrationPlan(plan, executor, nowIso);
   appendMigrationLog(summary.logEntry);
   return summary;
+}
+
+/**
+ * Automatically ensures the Supabase `ssa_receiving_photos` relational table and
+ * `receiving-photos` Storage bucket are ready before uploading/saving GRN photos.
+ * Never throws or surfaces manual table creation errors in the UI.
+ */
+export async function ensureReceivingPhotosInfrastructure(): Promise<{
+  tableReady: boolean;
+  bucketReady: boolean;
+}> {
+  if (!supabase || !isSupabaseConfigured) {
+    return { tableReady: false, bucketReady: false };
+  }
+
+  if (receivingPhotosInfraPromise) {
+    return receivingPhotosInfraPromise;
+  }
+
+  const client = supabase;
+  receivingPhotosInfraPromise = (async () => {
+    let tableReady = false;
+    let bucketReady = false;
+
+    try {
+      const probe = await client.from(RECEIVING_PHOTOS_TABLE).select('id').limit(1);
+      if (!probe.error && !(typeof probe.status === 'number' && probe.status >= 400)) {
+        tableReady = true;
+        receivingPhotosTableMissing = false;
+      }
+    } catch {
+      tableReady = false;
+    }
+
+    // Attempt automatic server-side bootstrap (uses SUPABASE_SERVICE_ROLE_KEY if configured)
+    if (!tableReady || !bucketReady) {
+      try {
+        const res = await fetch('/api/supabase/ensure-receiving-schema', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            bucketReady?: boolean;
+            schemaReady?: boolean;
+          };
+          if (data.bucketReady) bucketReady = true;
+          if (data.schemaReady) {
+            tableReady = true;
+            receivingPhotosTableMissing = false;
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    // Attempt idempotent RPC bootstrap when the function is installed in Supabase
+    if (!tableReady) {
+      try {
+        const rpcRes = await client.rpc('ensure_receiving_photos_schema');
+        if (!rpcRes.error) {
+          tableReady = true;
+          bucketReady = true;
+          receivingPhotosTableMissing = false;
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    // Attempt Storage bucket creation directly if anon/auth role permits it
+    if (!bucketReady) {
+      try {
+        const bucketRes = await client.storage.createBucket(RECEIVING_PHOTOS_BUCKET, {
+          public: true,
+          fileSizeLimit: MAX_RECEIVING_PHOTO_BYTES,
+          allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
+        });
+        if (
+          !bucketRes.error ||
+          /already exists|duplicate/i.test(bucketRes.error.message || '')
+        ) {
+          bucketReady = true;
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    // Re-probe relational table once after automatic bootstrap attempts
+    if (!tableReady) {
+      try {
+        const reProbe = await client.from(RECEIVING_PHOTOS_TABLE).select('id').limit(1);
+        if (!reProbe.error && !(typeof reProbe.status === 'number' && reProbe.status >= 400)) {
+          tableReady = true;
+          receivingPhotosTableMissing = false;
+        } else {
+          receivingPhotosTableMissing = true;
+        }
+      } catch {
+        receivingPhotosTableMissing = true;
+      }
+    }
+
+    return { tableReady, bucketReady };
+  })();
+
+  return receivingPhotosInfraPromise;
+}
+
+/**
+ * Uploads a validated receiving photo to Supabase Storage (`receiving-photos` bucket) when available,
+ * falling back cleanly to the validated compressed JPEG data URL so GRN saves never fail on storage setup.
+ * Persists the linked `ReceivingPhotoRecord` into `ssa_receiving_photos` (when provisioned) and `ssa_erp_store`.
+ */
+export async function uploadAndPersistReceivingPhoto(params: {
+  receivingId: string;
+  rcvNumber: string;
+  pendingPhoto: PendingReceivingPhoto;
+  uploadedBy: string;
+  uploadedByRole?: string;
+}): Promise<{
+  record: ReceivingPhotoRecord;
+  storedInBucket: boolean;
+  storedInRelationalTable: boolean;
+}> {
+  const { receivingId, rcvNumber, pendingPhoto, uploadedBy, uploadedByRole } = params;
+  let photoUrl = pendingPhoto.previewDataUrl;
+  let storagePath: string | undefined;
+  let storedInBucket = false;
+  let storedInRelationalTable = false;
+
+  if (supabase && isSupabaseConfigured) {
+    const infra = await ensureReceivingPhotosInfrastructure();
+    const candidatePath = buildReceivingPhotoStoragePath(receivingId, pendingPhoto.fileName);
+
+    if (pendingPhoto.blob) {
+      try {
+        const uploadRes = await supabase.storage
+          .from(RECEIVING_PHOTOS_BUCKET)
+          .upload(candidatePath, pendingPhoto.blob, {
+            contentType: pendingPhoto.mimeType || 'image/jpeg',
+            upsert: true,
+          });
+        if (!uploadRes.error) {
+          const { data } = supabase.storage
+            .from(RECEIVING_PHOTOS_BUCKET)
+            .getPublicUrl(candidatePath);
+          if (data?.publicUrl) {
+            photoUrl = data.publicUrl;
+            storagePath = candidatePath;
+            storedInBucket = true;
+          }
+        }
+      } catch {
+        // Fallback to validated compressed previewDataUrl
+      }
+    }
+
+    storedInRelationalTable = infra.tableReady;
+  }
+
+  const record = buildReceivingPhotoRecord({
+    receivingId,
+    rcvNumber,
+    photoUrl,
+    storagePath,
+    fileName: pendingPhoto.fileName,
+    mimeType: pendingPhoto.mimeType,
+    fileSize: pendingPhoto.fileSize,
+    uploadedAt: pendingPhoto.capturedAt,
+    uploadedBy,
+    uploadedByRole,
+  });
+
+  // Persist into localStorage + ssa_erp_store + ssa_receiving_photos (when available)
+  let existingPhotos: ReceivingPhotoRecord[] = [];
+  try {
+    const raw = localStorage.getItem(RECEIVING_PHOTOS_STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) existingPhotos = parsed;
+    }
+  } catch {
+    existingPhotos = [];
+  }
+
+  const nextPhotos = [
+    record,
+    ...existingPhotos.filter((p) => p.receivingId !== receivingId && p.id !== record.id),
+  ];
+
+  await syncErpStoreToSupabase(RECEIVING_PHOTOS_STORE_KEY, nextPhotos, {
+    changedRecords: [record],
+  });
+
+  return {
+    record,
+    storedInBucket,
+    storedInRelationalTable: storedInRelationalTable && !receivingPhotosTableMissing,
+  };
+}
+
+/**
+ * Quietly loads saved receiving photo records from Supabase (`ssa_receiving_photos` + `ssa_erp_store`)
+ * and localStorage so GRN list/modals can always render linked thumbnails.
+ */
+export async function fetchReceivingPhotosFromSupabase(): Promise<ReceivingPhotoRecord[]> {
+  let localPhotos: ReceivingPhotoRecord[] = [];
+  try {
+    const raw = localStorage.getItem(RECEIVING_PHOTOS_STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) localPhotos = parsed;
+    }
+  } catch {
+    localPhotos = [];
+  }
+
+  if (!supabase || !isSupabaseConfigured) {
+    return localPhotos;
+  }
+
+  const remote = await fetchErpStoreFromSupabase<ReceivingPhotoRecord[]>(
+    RECEIVING_PHOTOS_STORE_KEY
+  );
+  if (!Array.isArray(remote) || remote.length === 0) {
+    return localPhotos;
+  }
+  const byReceivingId = new Map<string, ReceivingPhotoRecord>();
+  for (const photo of [...localPhotos, ...remote]) {
+    if (photo?.receivingId) {
+      byReceivingId.set(photo.receivingId, photo);
+    }
+  }
+  return Array.from(byReceivingId.values());
 }

@@ -100,6 +100,21 @@ export interface TallyPunchRecord {
   tallyRef?: string;
 }
 
+export interface BillingVoucherLineItem {
+  id: string;
+  itemCode?: string;
+  itemName: string;
+  itemSize?: string;
+  uom: string;
+  quantity: number;
+  rate: number;
+  taxableAmount: number;
+  gstPercent: number;
+  gstAmount: number;
+  lineTotal: number;
+  referenceNo?: string;
+}
+
 export interface LocalBillingVoucher {
   id: string;
   voucherNo: string;
@@ -108,8 +123,10 @@ export interface LocalBillingVoucher {
   date: string; // YYYY-MM-DD
   partyName: string;
   partyGstin?: string;
+  deliveryAddress?: string;
   sourceRef: string;
   referenceTags: PaymentReferenceTag[];
+  lineItems?: BillingVoucherLineItem[];
   subtotal: number;
   cgstAmount: number;
   sgstAmount: number;
@@ -122,6 +139,7 @@ export interface LocalBillingVoucher {
   linkedPayments: PaymentTransaction[];
   createdBy?: string;
   createdAt?: string;
+  remarks?: string;
   narration: string;
 }
 

@@ -13,6 +13,7 @@ import {
   verifyPassword,
   getDefaultPermissionsForRole,
   canAccessModule,
+  canAccessDeveloperConfig,
   getPermittedModules,
   getDefaultLandingScreen,
   authenticateErpUser,
@@ -233,3 +234,57 @@ test('Supabase user row mapper round-trips passwordHash, custom roles, and Inact
   assert.equal((hydrated.permissions as Record<string, unknown>).__passwordHash, undefined);
   assert.equal(hydrated.permissions?.['marketing-sales']?.canRead, true);
 });
+
+test('canAccessDeveloperConfig restricts developer/connector configuration strictly to Active Admin users', () => {
+  assert.equal(canAccessDeveloperConfig(null), false);
+  assert.equal(canAccessDeveloperConfig(undefined), false);
+
+  const activeAdmin: ERPUser = {
+    id: 'u-1',
+    name: 'Vishal',
+    userId: 'Vishal',
+    role: 'Admin',
+    status: 'Active',
+  };
+  assert.equal(canAccessDeveloperConfig(activeAdmin), true);
+
+  const lockedAdmin: ERPUser = { ...activeAdmin, status: 'Locked' };
+  const inactiveAdmin: ERPUser = { ...activeAdmin, status: 'Inactive' };
+  assert.equal(canAccessDeveloperConfig(lockedAdmin), false);
+  assert.equal(canAccessDeveloperConfig(inactiveAdmin), false);
+
+  const nonAdminRoles: ERPUser['role'][] = [
+    'Manager',
+    'Accountant',
+    'Sales Executive',
+    'Inventory Head',
+    'Staff',
+  ];
+  for (const role of nonAdminRoles) {
+    const staffUser: ERPUser = {
+      id: `u-${role}`,
+      name: `${role} User`,
+      userId: role.toLowerCase(),
+      role,
+      status: 'Active',
+      permissions: {
+        'billing-tally': {
+          canRead: true,
+          canCreate: true,
+          canEdit: true,
+          canDelete: true,
+          canApprove: true,
+        },
+        'tally-data-view': {
+          canRead: true,
+          canCreate: true,
+          canEdit: true,
+          canDelete: true,
+          canApprove: true,
+        },
+      },
+    };
+    assert.equal(canAccessDeveloperConfig(staffUser), false, `Role ${role} must not access developer config`);
+  }
+});
+

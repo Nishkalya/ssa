@@ -12,6 +12,7 @@ import {
   TaskRecord,
 } from '../types/taskManagement';
 import { ERPUser } from '../types/erp';
+import { ReceivingPhotoRecord } from './receivingPhotos';
 
 export type SupabaseTableName =
   | 'ssa_master_records'
@@ -19,6 +20,7 @@ export type SupabaseTableName =
   | 'ssa_parties'
   | 'ssa_purchase_orders'
   | 'ssa_grn_records'
+  | 'ssa_receiving_photos'
   | 'ssa_vendor_bills'
   | 'ssa_erp_users'
   | 'sale_orders'
@@ -36,6 +38,7 @@ export type ErpStoreKey =
   | 'ssa_parties_list'
   | 'ssa_purchase_orders'
   | 'ssa_grn_records'
+  | 'ssa_receiving_photos'
   | 'ssa_vendor_bills'
   | 'ssa_erp_users'
   | 'ssa_sale_orders'
@@ -106,6 +109,8 @@ export interface SupabaseGrnRow {
   vendor_name: string;
   receiving_date: string;
   challan_no: string | null;
+  delivery_person_name: string | null;
+  delivery_person_details: string | null;
   remarks: string | null;
   linked_po_ids: string[];
   linked_po_numbers: string[];
@@ -118,7 +123,24 @@ export interface SupabaseGrnRow {
   has_discrepancy: boolean;
   status: string;
   generated_bill_number: string | null;
+  receiving_photo_url: string | null;
+  receiving_photo_uploaded_at: string | null;
+  receiving_photo_uploaded_by: string | null;
   created_at: string;
+}
+
+export interface SupabaseReceivingPhotoRow {
+  id: string;
+  receiving_id: string;
+  rcv_number: string;
+  photo_url: string;
+  storage_path: string | null;
+  file_name: string;
+  mime_type: string;
+  file_size: number;
+  uploaded_at: string;
+  uploaded_by: string;
+  uploaded_by_role: string | null;
 }
 
 export interface SupabaseVendorBillRow {
@@ -270,6 +292,7 @@ export type MappedSupabaseRow =
   | SupabasePartyRow
   | SupabasePurchaseOrderRow
   | SupabaseGrnRow
+  | SupabaseReceivingPhotoRow
   | SupabaseVendorBillRow
   | SupabaseErpUserRow
   | SupabaseSaleOrderRow
@@ -456,6 +479,24 @@ export function mapGrnRecordToRow(
   nowIso: string
 ): SupabaseGrnRow {
   const items = Array.isArray(record.items) ? record.items : [];
+  const rawPhotoUrl =
+    record.receivingPhoto?.photoUrl ??
+    record.receivingPhotoUrl ??
+    record.receiving_photo_url ??
+    null;
+  const rawPhotoUploadedAt =
+    record.receivingPhoto?.uploadedAt ??
+    record.receivingPhotoUploadedAt ??
+    record.receiving_photo_uploaded_at ??
+    null;
+  const rawPhotoUploadedBy =
+    record.receivingPhoto?.uploadedBy ??
+    record.receivingPhotoUploadedBy ??
+    record.receiving_photo_uploaded_by ??
+    null;
+  const deliveryName = record.deliveryPersonName ?? record.delivery_person_name;
+  const deliveryDetails = record.deliveryPersonDetails ?? record.delivery_person_details;
+
   return {
     id: String(record.id || `grn-${record.rcvNumber || Math.random().toString(36).slice(2, 9)}`),
     rcv_number: String(record.rcvNumber || record.rcv_number || ''),
@@ -463,6 +504,14 @@ export function mapGrnRecordToRow(
     vendor_name: String(record.vendorName || record.vendor_name || ''),
     receiving_date: String(record.receivingDate || record.receiving_date || ''),
     challan_no: record.challanNo ?? record.challan_no ?? null,
+    delivery_person_name:
+      deliveryName != null && String(deliveryName).trim() !== ''
+        ? String(deliveryName).trim()
+        : null,
+    delivery_person_details:
+      deliveryDetails != null && String(deliveryDetails).trim() !== ''
+        ? String(deliveryDetails).trim()
+        : null,
     remarks: record.remarks ?? null,
     linked_po_ids: Array.isArray(record.linkedPoIds ?? record.linked_po_ids)
       ? (record.linkedPoIds ?? record.linked_po_ids).map(String)
@@ -479,7 +528,42 @@ export function mapGrnRecordToRow(
     has_discrepancy: Boolean(record.hasDiscrepancy ?? record.has_discrepancy ?? false),
     status: String(record.status || 'Pending Approval'),
     generated_bill_number: record.generatedBillNumber ?? record.generated_bill_number ?? null,
+    receiving_photo_url:
+      rawPhotoUrl != null && String(rawPhotoUrl).trim() !== '' ? String(rawPhotoUrl).trim() : null,
+    receiving_photo_uploaded_at:
+      rawPhotoUploadedAt != null && String(rawPhotoUploadedAt).trim() !== ''
+        ? toIsoTimestamp(rawPhotoUploadedAt, nowIso)
+        : null,
+    receiving_photo_uploaded_by:
+      rawPhotoUploadedBy != null && String(rawPhotoUploadedBy).trim() !== ''
+        ? String(rawPhotoUploadedBy).trim()
+        : null,
     created_at: toIsoTimestamp(record.createdAt ?? record.created_at, nowIso),
+  };
+}
+
+export function mapReceivingPhotoToRow(
+  record: Partial<ReceivingPhotoRecord> & Record<string, any>,
+  nowIso: string
+): SupabaseReceivingPhotoRow {
+  return {
+    id: String(record.id || `grn-photo-${Math.random().toString(36).slice(2, 9)}`),
+    receiving_id: String(record.receivingId || record.receiving_id || ''),
+    rcv_number: String(record.rcvNumber || record.rcv_number || ''),
+    photo_url: String(record.photoUrl || record.photo_url || ''),
+    storage_path:
+      record.storagePath != null && String(record.storagePath).trim() !== ''
+        ? String(record.storagePath).trim()
+        : record.storage_path ?? null,
+    file_name: String(record.fileName || record.file_name || 'receiving-photo.jpg'),
+    mime_type: String(record.mimeType || record.mime_type || 'image/jpeg'),
+    file_size: Math.max(0, Math.round(toNumeric(record.fileSize ?? record.file_size, 0))),
+    uploaded_at: toIsoTimestamp(record.uploadedAt ?? record.uploaded_at, nowIso),
+    uploaded_by: String(record.uploadedBy || record.uploaded_by || 'Operator'),
+    uploaded_by_role:
+      record.uploadedByRole != null && String(record.uploadedByRole).trim() !== ''
+        ? String(record.uploadedByRole).trim()
+        : record.uploaded_by_role ?? null,
   };
 }
 
@@ -796,6 +880,7 @@ export function mapRowToPurchaseOrder(row: Record<string, any>): PurchaseOrder {
 }
 
 export function mapRowToGrnRecord(row: Record<string, any>): Record<string, any> {
+  const photoUrl = row.receiving_photo_url ? String(row.receiving_photo_url) : undefined;
   return {
     id: String(row.id || ''),
     rcvNumber: String(row.rcv_number || ''),
@@ -803,6 +888,8 @@ export function mapRowToGrnRecord(row: Record<string, any>): Record<string, any>
     vendorName: String(row.vendor_name || ''),
     receivingDate: String(row.receiving_date || ''),
     challanNo: row.challan_no ? String(row.challan_no) : '',
+    deliveryPersonName: row.delivery_person_name ? String(row.delivery_person_name) : '',
+    deliveryPersonDetails: row.delivery_person_details ? String(row.delivery_person_details) : '',
     remarks: row.remarks ? String(row.remarks) : '',
     linkedPoIds: Array.isArray(row.linked_po_ids) ? row.linked_po_ids.map(String) : [],
     linkedPoNumbers: Array.isArray(row.linked_po_numbers) ? row.linked_po_numbers.map(String) : [],
@@ -815,7 +902,39 @@ export function mapRowToGrnRecord(row: Record<string, any>): Record<string, any>
     hasDiscrepancy: Boolean(row.has_discrepancy),
     status: String(row.status || 'Pending Approval'),
     generatedBillNumber: row.generated_bill_number ? String(row.generated_bill_number) : undefined,
+    ...(photoUrl
+      ? {
+          receivingPhotoUrl: photoUrl,
+          receivingPhoto: {
+            id: `grn-photo-${String(row.id || '')}`,
+            receivingId: String(row.id || ''),
+            rcvNumber: String(row.rcv_number || ''),
+            photoUrl,
+            fileName: 'receiving-photo.jpg',
+            mimeType: 'image/jpeg',
+            fileSize: 0,
+            uploadedAt: String(row.receiving_photo_uploaded_at || row.created_at || ''),
+            uploadedBy: String(row.receiving_photo_uploaded_by || 'Operator'),
+          } as ReceivingPhotoRecord,
+        }
+      : {}),
     createdAt: String(row.created_at || ''),
+  };
+}
+
+export function mapRowToReceivingPhoto(row: Record<string, any>): ReceivingPhotoRecord {
+  return {
+    id: String(row.id || ''),
+    receivingId: String(row.receiving_id || ''),
+    rcvNumber: String(row.rcv_number || ''),
+    photoUrl: String(row.photo_url || ''),
+    storagePath: row.storage_path ? String(row.storage_path) : undefined,
+    fileName: String(row.file_name || 'receiving-photo.jpg'),
+    mimeType: String(row.mime_type || 'image/jpeg'),
+    fileSize: Math.max(0, Math.round(toNumeric(row.file_size, 0))),
+    uploadedAt: String(row.uploaded_at || ''),
+    uploadedBy: String(row.uploaded_by || 'Operator'),
+    uploadedByRole: row.uploaded_by_role ? String(row.uploaded_by_role) : undefined,
   };
 }
 
@@ -1098,6 +1217,8 @@ export function mapRelationalRowsForStoreKey(
       return primaryRows.map(mapRowToPurchaseOrder);
     case 'ssa_grn_records':
       return primaryRows.map(mapRowToGrnRecord);
+    case 'ssa_receiving_photos':
+      return primaryRows.map(mapRowToReceivingPhoto);
     case 'ssa_vendor_bills':
       return primaryRows.map(mapRowToVendorBill);
     case 'ssa_erp_users':
@@ -1165,6 +1286,21 @@ export function mergeHydratedRecords<T extends Record<string, any>>(
       snapshot.passwordHash
     ) {
       nextRecord = { ...nextRecord, passwordHash: snapshot.passwordHash };
+    }
+    // Preserve GRN delivery details & receiving photo from snapshot if relational DB lacks the newer columns
+    if (snapshot) {
+      if (!nextRecord.deliveryPersonName && typeof snapshot.deliveryPersonName === 'string' && snapshot.deliveryPersonName) {
+        nextRecord = { ...nextRecord, deliveryPersonName: snapshot.deliveryPersonName };
+      }
+      if (!nextRecord.deliveryPersonDetails && typeof snapshot.deliveryPersonDetails === 'string' && snapshot.deliveryPersonDetails) {
+        nextRecord = { ...nextRecord, deliveryPersonDetails: snapshot.deliveryPersonDetails };
+      }
+      if (!nextRecord.receivingPhotoUrl && typeof snapshot.receivingPhotoUrl === 'string' && snapshot.receivingPhotoUrl) {
+        nextRecord = { ...nextRecord, receivingPhotoUrl: snapshot.receivingPhotoUrl };
+      }
+      if (!nextRecord.receivingPhoto && snapshot.receivingPhoto && typeof snapshot.receivingPhoto === 'object') {
+        nextRecord = { ...nextRecord, receivingPhoto: snapshot.receivingPhoto };
+      }
     }
     merged.push(nextRecord);
   }
@@ -1241,6 +1377,8 @@ export const SUPABASE_SCHEMA_MAPPINGS: readonly SchemaMappingDescriptor[] = [
       'vendor_name',
       'receiving_date',
       'challan_no',
+      'delivery_person_name',
+      'delivery_person_details',
       'remarks',
       'linked_po_ids',
       'linked_po_numbers',
@@ -1253,9 +1391,32 @@ export const SUPABASE_SCHEMA_MAPPINGS: readonly SchemaMappingDescriptor[] = [
       'has_discrepancy',
       'status',
       'generated_bill_number',
+      'receiving_photo_url',
+      'receiving_photo_uploaded_at',
+      'receiving_photo_uploaded_by',
       'created_at',
     ],
     mapRecord: mapGrnRecordToRow,
+  },
+  {
+    storeKey: 'ssa_receiving_photos',
+    label: 'Receiving Photos',
+    category: 'GRNs',
+    tableName: 'ssa_receiving_photos',
+    columns: [
+      'id',
+      'receiving_id',
+      'rcv_number',
+      'photo_url',
+      'storage_path',
+      'file_name',
+      'mime_type',
+      'file_size',
+      'uploaded_at',
+      'uploaded_by',
+      'uploaded_by_role',
+    ],
+    mapRecord: mapReceivingPhotoToRow,
   },
   {
     storeKey: 'ssa_vendor_bills',

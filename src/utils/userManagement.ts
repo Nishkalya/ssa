@@ -187,6 +187,20 @@ export function canAccessModule(user: ERPUser | null | undefined, moduleId: stri
   return getUserModulePermissions(user, moduleId).canRead;
 }
 
+/**
+ * Strictly restricts developer/connector configuration settings (e.g., TallyPrime XML
+ * proxy, gateway endpoints, and Cloud ERP connector setup) to Active Admin users only.
+ * Non-admin roles (Manager, Accountant, Sales Executive, Inventory Head, Staff) are
+ * denied regardless of module-level permissions on Billing & Punch to Tally.
+ */
+export function canAccessDeveloperConfig(
+  user: { role?: string | null; status?: string | null } | null | undefined
+): boolean {
+  if (!user) return false;
+  if (user.status !== undefined && user.status !== null && user.status !== 'Active') return false;
+  return String(user.role || '').trim().toLowerCase() === 'admin';
+}
+
 export function getPermittedModules(
   user: ERPUser | null | undefined,
   modules: ERPModule[] = ERP_MODULES

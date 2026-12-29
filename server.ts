@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
+import compression from 'compression';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
@@ -72,6 +73,7 @@ async function startServer() {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use(compression());
 
   // Support JSON command payloads, form-urlencoded payloads, and raw TallyPrime XML envelopes (<ENVELOPE>...)
   app.use(express.json({ limit: '2mb' }));
@@ -135,6 +137,79 @@ async function startServer() {
 
   app.all(tallyRoutePaths, expressTallyProxyHandler);
 
+  // Automatic server-side bootstrap for Supabase receiving-photos Storage bucket & schema RPC (when SUPABASE_SERVICE_ROLE_KEY is configured)
+  app.post('/api/supabase/ensure-receiving-schema', async (req: Request, res: Response) => {
+    const corsHeaders = buildSafeCorsHeaders(
+      req.headers as Record<string, string | string[] | undefined>,
+      process.env
+    );
+    for (const [headerName, headerValue] of Object.entries(corsHeaders)) {
+      res.setHeader(headerName, headerValue);
+    }
+
+    const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
+      .trim()
+      .replace(/\/+$/, '');
+    const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+    if (!supabaseUrl || !serviceRoleKey || !supabaseUrl.startsWith('http')) {
+      return res.status(200).json({
+        ok: false,
+        configured: false,
+        bucketReady: false,
+        schemaReady: false,
+      });
+    }
+
+    let bucketReady = false;
+    let schemaReady = false;
+
+    const authHeaders = {
+      apikey: serviceRoleKey,
+      Authorization: `Bearer ${serviceRoleKey}`,
+      'Content-Type': 'application/json',
+    };
+
+    try {
+      const bucketRes = await fetch(`${supabaseUrl}/storage/v1/bucket`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({
+          id: 'receiving-photos',
+          name: 'receiving-photos',
+          public: true,
+          file_size_limit: 10485760,
+          allowed_mime_types: ['image/jpeg', 'image/png', 'image/webp'],
+        }),
+      });
+      if (bucketRes.ok || bucketRes.status === 409) {
+        bucketReady = true;
+      }
+    } catch {
+      // non-fatal; client falls back cleanly
+    }
+
+    try {
+      const rpcRes = await fetch(`${supabaseUrl}/rest/v1/rpc/ensure_receiving_photos_schema`, {
+        method: 'POST',
+        headers: authHeaders,
+        body: '{}',
+      });
+      if (rpcRes.ok) {
+        schemaReady = true;
+      }
+    } catch {
+      // non-fatal; client falls back cleanly
+    }
+
+    return res.status(200).json({
+      ok: bucketReady || schemaReady,
+      configured: true,
+      bucketReady,
+      schemaReady,
+    });
+  });
+
   // Catch-all for any unmatched /api/* route so it never falls through to static HTML or returns HTTP 405
   app.use('/api', (req: Request, res: Response) => {
     const corsHeaders = buildSafeCorsHeaders(
@@ -171,8 +246,20 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      express.static(distDir, {
+        maxAge: '1y',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
+        },
+      })
+    );
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

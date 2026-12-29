@@ -6,6 +6,7 @@ import {
   Eye,
   Plus,
   Receipt,
+  RotateCcw,
   Search,
   Trash2,
   Wallet,
@@ -13,9 +14,12 @@ import {
 } from 'lucide-react';
 import { ERPUser } from '../types/erp';
 import { PartyRecord } from '../types/partyManagement';
+import { ItemRecord } from '../types/itemManagement';
+import { WarehouseStockMap } from '../types/saleOrders';
 import {
   CreateMarketingInvoiceInput,
   EnrichedMarketingInvoice,
+  IssueStockInput,
   MarketingInvoice,
   MarketingPaymentMode,
   MarketingPaymentRecord,
@@ -32,16 +36,28 @@ import {
   getTodayIsoDate,
   validateMarketingInvoiceInput,
   validateMarketingPayment,
+  validateStockIssue,
 } from '../utils/marketingSales';
 
 interface MarketingSalesViewProps {
   currentUser: ERPUser;
   partyList: PartyRecord[];
+  itemsList: ItemRecord[];
+  warehouseStock: WarehouseStockMap;
   stockIssues: MarketingStockIssue[];
   invoices: MarketingInvoice[];
   payments: MarketingPaymentRecord[];
   onCreateInvoice: (input: CreateMarketingInvoiceInput) => { ok: boolean; error?: string };
   onRecordPayment: (input: RecordMarketingPaymentInput) => { ok: boolean; error?: string };
+  onIssueStock: (input: IssueStockInput) => { ok: boolean; error?: string };
+  onReturnStock: (params: {
+    employeeId: string;
+    itemCode: string;
+    itemName: string;
+    itemSize: string;
+    uom: string;
+    quantity: number;
+  }) => { ok: boolean; error?: string };
 }
 
 interface DraftLine {
@@ -57,13 +73,25 @@ const PAYMENT_MODES: MarketingPaymentMode[] = ['Cash', 'UPI', 'Bank Transfer', '
 export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
   currentUser,
   partyList,
+  itemsList,
+  warehouseStock,
   stockIssues,
   invoices,
   payments,
   onCreateInvoice,
   onRecordPayment,
+  onIssueStock,
+  onReturnStock,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Self-Allocate modal state
+  const [isSelfAllocateOpen, setIsSelfAllocateOpen] = useState(false);
+  const [allocItemId, setAllocItemId] = useState('');
+  const [allocQty, setAllocQty] = useState('');
+  const [allocDate, setAllocDate] = useState(getTodayIsoDate());
+  const [allocNotes, setAllocNotes] = useState('');
+  const [allocError, setAllocError] = useState<string | null>(null);
 
   // Create Invoice modal state
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -307,6 +335,87 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
     setPaymentTargetInvoiceId(null);
   };
 
+  const activeMasterItems = useMemo(
+    () => (itemsList || []).filter((i) => i.status !== 'Inactive'),
+    [itemsList]
+  );
+
+  const selectedAllocItem = useMemo(
+    () => activeMasterItems.find((i) => i.id === allocItemId) || null,
+    [activeMasterItems, allocItemId]
+  );
+
+  const allocItemCode = selectedAllocItem ? selectedAllocItem.code.trim().toUpperCase() : '';
+  const mainStockForAlloc = allocItemCode ? Math.max(0, Number(warehouseStock[allocItemCode] ?? 0)) : 0;
+
+  const handleOpenSelfAllocate = () => {
+    if (activeMasterItems.length > 0) {
+      setAllocItemId(activeMasterItems[0].id);
+    }
+    setAllocQty('');
+    setAllocDate(getTodayIsoDate());
+    setAllocNotes('');
+    setAllocError(null);
+    setIsSelfAllocateOpen(true);
+  };
+
+  const handleConfirmSelfAllocate = (e: React.FormEvent) => {
+    e.preventDefault();
+    setAllocError(null);
+    if (!selectedAllocItem) {
+      setAllocError('Please select a master item.');
+      return;
+    }
+    const qtyNum = Number(allocQty);
+    const payload: IssueStockInput = {
+      employeeId: currentUser.id,
+      itemId: selectedAllocItem.id,
+      itemCode: selectedAllocItem.code,
+      itemName: selectedAllocItem.name,
+      itemSize: selectedAllocItem.size,
+      uom: selectedAllocItem.uom,
+      quantity: qtyNum,
+      issueDate: allocDate,
+      notes: allocNotes.trim() || 'Self-allocated by employee',
+      allowMainStockOverride: false,
+    };
+
+    const validation = validateStockIssue(payload, warehouseStock);
+    if (!validation.valid) {
+      setAllocError(validation.error || 'Invalid stock allocation.');
+      return;
+    }
+
+    const res = onIssueStock(payload);
+    if (!res.ok) {
+      setAllocError(res.error || 'Failed to allocate stock.');
+      return;
+    }
+
+    setIsSelfAllocateOpen(false);
+  };
+
+  const handleReturnItem = (item: {
+    itemCode: string;
+    itemName: string;
+    itemSize: string;
+    uom: string;
+    availableQty: number;
+  }) => {
+    if (item.availableQty <= 0) return;
+    const res = onReturnStock({
+      employeeId: currentUser.id,
+      itemCode: item.itemCode,
+      itemName: item.itemName,
+      itemSize: item.itemSize,
+      uom: item.uom,
+      quantity: item.availableQty,
+    });
+    if (!res.ok) {
+      alert(res.error || 'Could not return stock.');
+    }
+  };
+
   return (
     <div className="space-y-5 max-w-full">
       {/* Top Header Card */}
@@ -327,14 +436,24 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
             Manage your assigned stock, create customer invoices, and record payment collections.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => openCreateInvoiceModal()}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer shrink-0 w-full sm:w-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Create Invoice</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleOpenSelfAllocate}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+          >
+            <Boxes className="w-4 h-4" />
+            <span>Self-Allocate Stock</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openCreateInvoiceModal()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Invoice</span>
+          </button>
+        </div>
       </section>
 
       {/* 5 Tinted-Border KPI Cards (2 + 2 + 1 layout) */}
@@ -475,15 +594,26 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                       {item.lastIssueDate || '—'}
                     </td>
                     <td className="py-3 px-4 text-right">
-                      <button
-                        type="button"
-                        disabled={item.availableQty <= 0}
-                        onClick={() => openCreateInvoiceModal(item.itemCode)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>Invoice</span>
-                      </button>
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={item.availableQty <= 0}
+                          onClick={() => handleReturnItem(item)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Return</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={item.availableQty <= 0}
+                          onClick={() => openCreateInvoiceModal(item.itemCode)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Invoice</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1266,6 +1396,150 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Self-Allocate Stock Modal */}
+      {isSelfAllocateOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="self-allocate-modal-title"
+        >
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
+              <div>
+                <h3
+                  id="self-allocate-modal-title"
+                  className="text-base sm:text-lg font-bold text-slate-900"
+                >
+                  Self-Allocate Stock
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Take stock directly from available main warehouse inventory.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSelfAllocateOpen(false)}
+                aria-label="Close self-allocate modal"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmSelfAllocate} className="overflow-y-auto p-5 space-y-4">
+              {allocError && (
+                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{allocError}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Select Master Item *
+                </label>
+                {activeMasterItems.length === 0 ? (
+                  <div className="text-xs text-rose-600">No active items found in master catalog.</div>
+                ) : (
+                  <select
+                    required
+                    value={allocItemId}
+                    onChange={(e) => {
+                      setAllocItemId(e.target.value);
+                      setAllocError(null);
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white text-slate-800"
+                  >
+                    {activeMasterItems.map((it) => {
+                      const code = it.code.trim().toUpperCase();
+                      const avail = Math.max(0, Number(warehouseStock[code] ?? 0));
+                      return (
+                        <option key={it.id} value={it.id}>
+                          {it.name} ({it.code}) — Main Available: {avail} {it.uom}
+                        </option>
+                      );
+                    })}
+                  </select>
+                )}
+              </div>
+
+              {selectedAllocItem && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-3.5 py-2.5 text-xs flex items-center justify-between text-emerald-900">
+                  <span>
+                    Main Warehouse Stock for <span className="font-mono font-bold">{selectedAllocItem.code}</span>
+                  </span>
+                  <span className="font-bold tabular-nums">{mainStockForAlloc} {selectedAllocItem.uom}</span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Allocation Quantity *
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.01"
+                    required
+                    value={allocQty}
+                    onChange={(e) => {
+                      setAllocQty(e.target.value);
+                      setAllocError(null);
+                    }}
+                    placeholder="Enter units"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Allocation Date *
+                  </label>
+                  <input
+                    type="date"
+                    required
+                    value={allocDate}
+                    onChange={(e) => setAllocDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Remarks / Notes
+                </label>
+                <input
+                  type="text"
+                  value={allocNotes}
+                  onChange={(e) => setAllocNotes(e.target.value)}
+                  placeholder="Optional notes"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsSelfAllocateOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Take Stock / Allocate</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

@@ -1,12 +1,17 @@
 import {
   TallyCostCenterItem,
   TallyDataFilterCriteria,
+  TallyDataModuleDefinition,
   TallyDataSnapshot,
   TallyDataTab,
+  TallyDayBookVoucherItem,
+  TallyGodownStockRow,
+  TallyGstReportRow,
   TallyLedgerItem,
   TallyOutstandingBillItem,
   TallyStockSummaryItem,
   TallySyncFrequency,
+  TallyTrialBalanceRow,
   TallyVoucherBreakdown,
 } from '../types/tallyDataView';
 import { normalizeIsoDate } from './paymentLedger';
@@ -20,6 +25,77 @@ export const SYNC_FREQUENCY_MS: Record<TallySyncFrequency, number | null> = {
   '60s': 60_000,
   '300s': 300_000,
 };
+
+/**
+ * Extensible registry of Tally Data View modules.
+ * Add a new Tally report by registering an entry here and mapping its table view.
+ */
+export const TALLY_DATA_MODULES: TallyDataModuleDefinition[] = [
+  {
+    id: 'ledgers',
+    label: 'Ledgers',
+    shortLabel: 'Ledgers',
+    description: 'Party & account ledgers, balances, and statements',
+    shortcutKey: '1',
+    group: 'core',
+  },
+  {
+    id: 'outstanding-bills',
+    label: 'Outstanding Bills',
+    shortLabel: 'Bills',
+    description: 'Receivables, payables, due dates, and aging',
+    shortcutKey: '2',
+    group: 'core',
+  },
+  {
+    id: 'stock-summary',
+    label: 'Stock Summary',
+    shortLabel: 'Stock',
+    description: 'Item-wise stock quantities, rates, and valuations',
+    shortcutKey: '3',
+    group: 'core',
+  },
+  {
+    id: 'cost-centers',
+    label: 'Cost Centres',
+    shortLabel: 'Cost Centres',
+    description: 'Cost centre revenue, expense, and margin allocations',
+    shortcutKey: '4',
+    group: 'core',
+  },
+  {
+    id: 'day-book',
+    label: 'Vouchers / Day Book',
+    shortLabel: 'Day Book',
+    description: 'Daily sales, purchase, receipt, payment, and journal entries',
+    shortcutKey: '5',
+    group: 'reports',
+  },
+  {
+    id: 'trial-balance',
+    label: 'Trial Balance',
+    shortLabel: 'Trial Balance',
+    description: 'Group-wise opening, period Dr/Cr, and closing balances',
+    shortcutKey: '6',
+    group: 'reports',
+  },
+  {
+    id: 'godown-stock',
+    label: 'Godown Stock',
+    shortLabel: 'Godowns',
+    description: 'Location and warehouse-wise closing stock balances',
+    shortcutKey: '7',
+    group: 'reports',
+  },
+  {
+    id: 'gst-reports',
+    label: 'Tax / GST Reports',
+    shortLabel: 'GST Reports',
+    description: 'CGST, SGST, IGST duties & GSTIN-registered party ledgers',
+    shortcutKey: '8',
+    group: 'reports',
+  },
+];
 
 export const EMPTY_VOUCHER_BREAKDOWN: TallyVoucherBreakdown = {
   totalVouchers: 0,
@@ -195,7 +271,7 @@ export function buildTallyStockSummaryRequestXml(
         <TDLMESSAGE>
           <COLLECTION NAME="ERPTallyStockSummary" ISMODIFY="No">
             <TYPE>StockItem</TYPE>
-            <FETCH>NAME, PARENT, BASEUNITS, OPENINGBALANCE, INWARDQTY, OUTWARDQTY, CLOSINGBALANCE, CLOSINGRATE, CLOSINGVALUE</FETCH>
+            <FETCH>NAME, PARENT, BASEUNITS, GODOWNNAME, OPENINGBALANCE, INWARDQTY, OUTWARDQTY, CLOSINGBALANCE, CLOSINGRATE, CLOSINGVALUE</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -261,7 +337,7 @@ export function buildTallyVoucherStatsRequestXml(
         <TDLMESSAGE>
           <COLLECTION NAME="ERPTallyVoucherSummary" ISMODIFY="No">
             <TYPE>Voucher</TYPE>
-            <FETCH>DATE, VOUCHERTYPENAME, VOUCHERNUMBER</FETCH>
+            <FETCH>DATE, VOUCHERTYPENAME, VOUCHERNUMBER, PARTYLEDGERNAME, AMOUNT, NARRATION, REFERENCE, ISCANCELLED</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -397,6 +473,7 @@ export function parseTallyStockSummaryXml(xmlText: string): TallyStockSummaryIte
     if (!itemName) continue;
 
     const itemGroup = extractXmlTag(block, 'PARENT') || 'Primary';
+    const godown = extractXmlTag(block, 'GODOWNNAME') || 'Main Location';
     const rawClosingQty = extractXmlTag(block, 'CLOSINGBALANCE');
     const unitMatch = rawClosingQty.match(/[A-Za-z]+$/);
     const unit = extractXmlTag(block, 'BASEUNITS') || (unitMatch ? unitMatch[0] : 'PCS');
@@ -415,6 +492,7 @@ export function parseTallyStockSummaryXml(xmlText: string): TallyStockSummaryIte
       id: `stock-${idx}-${itemName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       itemName,
       itemGroup,
+      godown,
       unit,
       openingQty,
       inwardQty,
@@ -498,6 +576,162 @@ export function parseTallyVoucherStatsXml(xmlText: string): TallyVoucherBreakdow
   }
 
   return stats;
+}
+
+export function parseTallyDayBookVouchersXml(xmlText: string): TallyDayBookVoucherItem[] {
+  if (!xmlText || typeof xmlText !== 'string') return [];
+  const voucherRegex = /<VOUCHER\b([^>]*)>([\s\S]*?)<\/VOUCHER>/gi;
+  const results: TallyDayBookVoucherItem[] = [];
+  let match: RegExpExecArray | null;
+  let idx = 0;
+
+  while ((match = voucherRegex.exec(xmlText)) !== null) {
+    idx += 1;
+    const openAttrs = match[1] || '';
+    const block = match[2] || '';
+    const voucherType =
+      extractXmlTag(block, 'VOUCHERTYPENAME') ||
+      extractXmlAttr(openAttrs, 'VCHTYPE') ||
+      'Journal';
+    const voucherNumber =
+      extractXmlTag(block, 'VOUCHERNUMBER') ||
+      extractXmlTag(block, 'REFERENCE') ||
+      `VCH-${idx}`;
+    const date = parseTallyDate(extractXmlTag(block, 'DATE')) || '';
+    const partyName = extractXmlTag(block, 'PARTYLEDGERNAME') || 'General Ledger Entry';
+    const reference = extractXmlTag(block, 'REFERENCE') || undefined;
+    const narration = extractXmlTag(block, 'NARRATION') || undefined;
+    const isCancelled = /^(yes|true|1)$/i.test(extractXmlTag(block, 'ISCANCELLED'));
+
+    let amount = Math.abs(parseTallyNumber(extractXmlTag(block, 'AMOUNT')));
+    if (amount === 0) {
+      // Fallback to first non-zero ledger entry amount if header AMOUNT is absent
+      const amountMatches = block.match(/<AMOUNT[^>]*>([^<]+)<\/AMOUNT>/gi) || [];
+      for (const m of amountMatches) {
+        const inner = m.replace(/<[^>]+>/g, '');
+        const parsed = Math.abs(parseTallyNumber(inner));
+        if (parsed > 0) {
+          amount = parsed;
+          break;
+        }
+      }
+    }
+
+    results.push({
+      id: `vch-${idx}-${voucherNumber.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      date,
+      voucherNumber,
+      voucherType,
+      partyName,
+      reference,
+      narration,
+      amount: round2(amount),
+      isCancelled,
+    });
+  }
+
+  return results.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+
+export function getBillAgingBucket(overdueDays: number): 'Current' | '1-30d' | '31-60d' | '61-90d' | '90+d' {
+  if (overdueDays <= 0) return 'Current';
+  if (overdueDays <= 30) return '1-30d';
+  if (overdueDays <= 60) return '31-60d';
+  if (overdueDays <= 90) return '61-90d';
+  return '90+d';
+}
+
+export function deriveTrialBalanceRows(ledgers: TallyLedgerItem[]): TallyTrialBalanceRow[] {
+  const byGroup = new Map<string, TallyTrialBalanceRow>();
+  for (const ledger of ledgers) {
+    const groupName = ledger.parentGroup || 'Primary';
+    const existing = byGroup.get(groupName) || {
+      id: `tb-${groupName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      groupName,
+      ledgerCount: 0,
+      openingDebit: 0,
+      openingCredit: 0,
+      periodDebit: 0,
+      periodCredit: 0,
+      closingDebit: 0,
+      closingCredit: 0,
+    };
+
+    existing.ledgerCount += 1;
+    if (ledger.balanceType === 'Dr') {
+      existing.openingDebit = round2(existing.openingDebit + ledger.openingBalance);
+      existing.closingDebit = round2(existing.closingDebit + ledger.closingBalance);
+    } else {
+      existing.openingCredit = round2(existing.openingCredit + ledger.openingBalance);
+      existing.closingCredit = round2(existing.closingCredit + ledger.closingBalance);
+    }
+    existing.periodDebit = round2(existing.periodDebit + ledger.debitTotal);
+    existing.periodCredit = round2(existing.periodCredit + ledger.creditTotal);
+
+    byGroup.set(groupName, existing);
+  }
+
+  return Array.from(byGroup.values()).sort((a, b) => a.groupName.localeCompare(b.groupName));
+}
+
+export function deriveGodownStockRows(stockSummary: TallyStockSummaryItem[]): TallyGodownStockRow[] {
+  return stockSummary
+    .map((item) => ({
+      id: `gd-${item.id}`,
+      godownName: (item.godown || 'Main Location').trim() || 'Main Location',
+      itemName: item.itemName,
+      itemGroup: item.itemGroup,
+      unit: item.unit,
+      closingQty: item.closingQty,
+      closingRate: item.closingRate,
+      closingValue: item.closingValue,
+      lastUpdatedDate: item.lastUpdatedDate,
+    }))
+    .sort((a, b) => a.godownName.localeCompare(b.godownName) || a.itemName.localeCompare(b.itemName));
+}
+
+export function deriveGstReportRows(ledgers: TallyLedgerItem[]): TallyGstReportRow[] {
+  const rows: TallyGstReportRow[] = [];
+  for (const ledger of ledgers) {
+    const groupLc = (ledger.parentGroup || '').toLowerCase();
+    const nameLc = (ledger.name || '').toLowerCase();
+    const isTaxLedger =
+      groupLc.includes('duties') ||
+      groupLc.includes('tax') ||
+      /\b(cgst|sgst|igst|utgst|gst|cess|tds|tcs|vat)\b/i.test(nameLc);
+    const hasGstin = Boolean(ledger.gstin && ledger.gstin.trim().length > 0);
+
+    if (!isTaxLedger && !hasGstin) continue;
+
+    let taxHead = 'GSTIN Party';
+    if (isTaxLedger) {
+      if (/\bcgst\b/i.test(nameLc)) taxHead = 'CGST';
+      else if (/\bsgst\b/i.test(nameLc)) taxHead = 'SGST';
+      else if (/\bigst\b/i.test(nameLc)) taxHead = 'IGST';
+      else if (/\bcess\b/i.test(nameLc)) taxHead = 'GST Cess';
+      else if (/\b(tds|tcs)\b/i.test(nameLc)) taxHead = 'TDS / TCS';
+      else taxHead = 'Duties & Taxes';
+    }
+
+    rows.push({
+      id: `gst-${ledger.id}`,
+      name: ledger.name,
+      category: isTaxLedger ? 'Tax Ledger' : 'GSTIN Party',
+      taxHead,
+      gstin: ledger.gstin,
+      parentGroup: ledger.parentGroup,
+      debitTotal: ledger.debitTotal,
+      creditTotal: ledger.creditTotal,
+      netBalance: ledger.closingBalance,
+      balanceType: ledger.balanceType,
+      lastActivityDate: ledger.lastActivityDate,
+    });
+  }
+
+  return rows.sort((a, b) => {
+    if (a.category !== b.category) return a.category === 'Tax Ledger' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
 }
 
 // ============================================================================
@@ -585,6 +819,63 @@ export function filterTallyCostCenters(
   });
 }
 
+export function filterTallyDayBookVouchers(
+  items: TallyDayBookVoucherItem[],
+  criteria: TallyDataFilterCriteria
+): TallyDayBookVoucherItem[] {
+  const q = criteria.searchQuery.trim().toLowerCase();
+  return items.filter((item) => {
+    if (!matchesDateRange(item.date, criteria.fromDate, criteria.toDate)) return false;
+    if (!matchesVoucherType(item.voucherType, criteria.voucherType)) return false;
+    if (q) {
+      const hay = `${item.voucherNumber} ${item.voucherType} ${item.partyName} ${item.reference || ''} ${item.narration || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+export function filterTallyTrialBalance(
+  rows: TallyTrialBalanceRow[],
+  criteria: TallyDataFilterCriteria
+): TallyTrialBalanceRow[] {
+  const q = criteria.searchQuery.trim().toLowerCase();
+  if (!q) return rows;
+  return rows.filter((row) => row.groupName.toLowerCase().includes(q));
+}
+
+export function filterTallyGodownStock(
+  rows: TallyGodownStockRow[],
+  criteria: TallyDataFilterCriteria,
+  selectedGodown = 'ALL'
+): TallyGodownStockRow[] {
+  const q = criteria.searchQuery.trim().toLowerCase();
+  return rows.filter((row) => {
+    if (selectedGodown !== 'ALL' && row.godownName !== selectedGodown) return false;
+    if (!matchesDateRange(row.lastUpdatedDate, criteria.fromDate, criteria.toDate)) return false;
+    if (q) {
+      const hay = `${row.godownName} ${row.itemName} ${row.itemGroup} ${row.unit}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+export function filterTallyGstReports(
+  rows: TallyGstReportRow[],
+  criteria: TallyDataFilterCriteria
+): TallyGstReportRow[] {
+  const q = criteria.searchQuery.trim().toLowerCase();
+  return rows.filter((row) => {
+    if (!matchesDateRange(row.lastActivityDate, criteria.fromDate, criteria.toDate)) return false;
+    if (q) {
+      const hay = `${row.name} ${row.category} ${row.taxHead} ${row.gstin || ''} ${row.parentGroup}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
 function escapeCsvCell(val: string | number | undefined): string {
   const s = String(val ?? '');
   if (/[",\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
@@ -598,6 +889,10 @@ export function exportTallyTabToCsv(
     outstandingBills: TallyOutstandingBillItem[];
     stockSummary: TallyStockSummaryItem[];
     costCenters: TallyCostCenterItem[];
+    dayBookVouchers?: TallyDayBookVoucherItem[];
+    trialBalance?: TallyTrialBalanceRow[];
+    godownStock?: TallyGodownStockRow[];
+    gstReports?: TallyGstReportRow[];
   }
 ): string {
   if (tab === 'ledgers') {
@@ -690,25 +985,65 @@ export function exportTallyTabToCsv(
     return [header.join(','), ...rows].join('\n');
   }
 
-  const header = [
-    'Cost Center',
-    'Category',
-    'Parent',
-    'Revenue',
-    'Expense',
-    'Net Margin',
-    'Vouchers',
-  ];
-  const rows = data.costCenters.map((r) =>
-    [
-      r.name,
-      r.category,
-      r.parentCenter,
-      r.allocatedRevenue,
-      r.allocatedExpense,
-      r.netMargin,
-      r.voucherCount,
-    ]
+  if (tab === 'cost-centers') {
+    const header = [
+      'Cost Centre',
+      'Category',
+      'Parent',
+      'Revenue',
+      'Expense',
+      'Net Margin',
+      'Vouchers',
+    ];
+    const rows = data.costCenters.map((r) =>
+      [
+        r.name,
+        r.category,
+        r.parentCenter,
+        r.allocatedRevenue,
+        r.allocatedExpense,
+        r.netMargin,
+        r.voucherCount,
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    return [header.join(','), ...rows].join('\n');
+  }
+
+  if (tab === 'day-book') {
+    const header = ['Date', 'Voucher No', 'Voucher Type', 'Party Name', 'Reference', 'Narration', 'Amount'];
+    const rows = (data.dayBookVouchers || []).map((r) =>
+      [r.date, r.voucherNumber, r.voucherType, r.partyName, r.reference || '', r.narration || '', r.amount]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    return [header.join(','), ...rows].join('\n');
+  }
+
+  if (tab === 'trial-balance') {
+    const header = ['Account Group', 'Ledgers', 'Opening Dr', 'Opening Cr', 'Period Dr', 'Period Cr', 'Closing Dr', 'Closing Cr'];
+    const rows = (data.trialBalance || []).map((r) =>
+      [r.groupName, r.ledgerCount, r.openingDebit, r.openingCredit, r.periodDebit, r.periodCredit, r.closingDebit, r.closingCredit]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    return [header.join(','), ...rows].join('\n');
+  }
+
+  if (tab === 'godown-stock') {
+    const header = ['Godown / Location', 'Stock Item', 'Group', 'Unit', 'Closing Qty', 'Rate', 'Closing Value'];
+    const rows = (data.godownStock || []).map((r) =>
+      [r.godownName, r.itemName, r.itemGroup, r.unit, r.closingQty, r.closingRate, r.closingValue]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+    return [header.join(','), ...rows].join('\n');
+  }
+
+  const header = ['Name', 'Category', 'Tax Head', 'GSTIN', 'Group', 'Total Debit', 'Total Credit', 'Net Balance', 'Dr/Cr'];
+  const rows = (data.gstReports || []).map((r) =>
+    [r.name, r.category, r.taxHead, r.gstin || '', r.parentGroup, r.debitTotal, r.creditTotal, r.netBalance, r.balanceType]
       .map(escapeCsvCell)
       .join(',')
   );
@@ -732,6 +1067,7 @@ export function createEmptyTallyDataSnapshot(params?: {
     outstandingBills: [],
     stockSummary: [],
     costCenters: [],
+    vouchers: [],
     partialWarnings: [],
   };
 }

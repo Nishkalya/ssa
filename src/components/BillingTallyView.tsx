@@ -3,16 +3,17 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronRight,
   Cloud,
   CloudOff,
   Code2,
   Download,
   ExternalLink,
-  FileCode2,
+  Eye,
   Link2,
   RefreshCw,
+  RotateCcw,
   Search,
-  Send,
   Server,
   ShieldCheck,
   SlidersHorizontal,
@@ -38,6 +39,7 @@ import type { VendorBillRecord } from './PurchaseReceivingView';
 import {
   buildLocalBillingVouchers,
   calculateBillingTallyMetrics,
+  canPunchBillingRow,
   generateTallyJsonPackage,
   generateTallyPrimeXml,
   normalizeCloudErpPayload,
@@ -65,6 +67,11 @@ import {
   getNextRowIndex,
   isEditableElement,
 } from '../utils/keyboardShortcuts';
+import { canAccessDeveloperConfig } from '../utils/userManagement';
+import {
+  BillingInvoicePunchModal,
+  ModalPunchFeedback,
+} from './BillingInvoicePunchModal';
 
 interface BillingTallyViewProps {
   vendorBills: VendorBillRecord[];
@@ -91,13 +98,22 @@ const CATEGORY_TABS: Array<'ALL' | TallyVoucherCategory> = [
   'Debit Note',
 ];
 
-const STATUS_FILTERS: Array<'ALL' | TallySyncStatus> = [
-  'ALL',
-  'Pending',
-  'Verified',
-  'Mismatch',
-  'Punched to Tally',
+const WORKFLOW_STAGES: Array<{
+  id: 'ALL' | TallySyncStatus;
+  label: string;
+  shortcut: string;
+}> = [
+  { id: 'ALL', label: 'All Bills', shortcut: '1' },
+  { id: 'Pending', label: 'Pending Review', shortcut: '2' },
+  { id: 'Mismatch', label: 'Mismatch', shortcut: '3' },
+  { id: 'Verified', label: 'Verified · Ready', shortcut: '4' },
+  { id: 'Punched to Tally', label: 'Punched to Tally', shortcut: '5' },
 ];
+
+const IDLE_PUNCH_FEEDBACK: ModalPunchFeedback = {
+  state: 'idle',
+  message: '',
+};
 
 function triggerFileDownload(filename: string, content: string, mimeType: string) {
   const blob = new Blob([content], { type: mimeType });
@@ -116,23 +132,12 @@ function getSyncBadgeClass(status: TallySyncStatus): string {
     case 'Punched to Tally':
       return 'bg-emerald-50 text-[#115e38] border-emerald-200';
     case 'Verified':
-      return 'bg-sky-50 text-sky-700 border-sky-200';
+      return 'bg-sky-50 text-sky-800 border-sky-200';
     case 'Mismatch':
       return 'bg-rose-50 text-rose-700 border-rose-200';
     case 'Pending':
     default:
       return 'bg-amber-50 text-amber-800 border-amber-200';
-  }
-}
-
-function getCategoryBadgeClass(cat: TallyVoucherCategory): string {
-  switch (cat) {
-    case 'Purchase Bill':
-      return 'bg-amber-50 text-amber-800 border-amber-200';
-    case 'Sales Invoice':
-      return 'bg-emerald-50 text-[#115e38] border-emerald-200';
-    case 'Debit Note':
-      return 'bg-rose-50 text-rose-700 border-rose-200';
   }
 }
 
@@ -162,7 +167,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   const [isPushingTally, setIsPushingTally] = useState(false);
   const [syncDiagnostic, setSyncDiagnostic] = useState<TallyConnectionDiagnostic | null>(null);
   const [activeRowIndex, setActiveRowIndex] = useState<number>(-1);
+  const [inspectedRowId, setInspectedRowId] = useState<string | null>(null);
+  const [modalPunchFeedback, setModalPunchFeedback] =
+    useState<ModalPunchFeedback>(IDLE_PUNCH_FEEDBACK);
   const fromDateInputRef = useRef<HTMLInputElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Array<HTMLTableRowElement | null>>([]);
   const isSyncingRef = useRef(false);
   const isPushingRef = useRef(false);
@@ -172,6 +181,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     () => migrateLegacyShobhitConfig(cloudConfig).config,
     [cloudConfig]
   );
+  const canConfigureDeveloperSettings = canAccessDeveloperConfig(currentUser);
 
   // Cloud ERP & TallyPrime Connector Modal state
   const [showConnectorModal, setShowConnectorModal] = useState(false);
@@ -243,13 +253,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     setSyncSourceInput(effectiveCloudConfig.syncSource || 'tally-xml-9000');
   }, [effectiveCloudConfig, showConnectorModal]);
 
-  // Tally XML / JSON Preview Modal state
-  const [previewPayload, setPreviewPayload] = useState<{
-    title: string;
-    format: 'xml' | 'json';
-    content: string;
-    filename: string;
-  } | null>(null);
+  // Modal state moved to BillingInvoicePunchModal (inspectedRowId + modalPunchFeedback)
 
   // 1. Build finalized Local ERP vouchers
   const localVouchers = useMemo(
@@ -278,7 +282,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   const metrics = useMemo(() => calculateBillingTallyMetrics(allRows), [allRows]);
 
-  // 3. Apply Toolbar Filters
+  // 3. Apply Toolbar Filters (includes line-item name/code search)
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allRows.filter((row) => {
@@ -287,6 +291,9 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       if (fromDate && row.local.date < fromDate) return false;
       if (toDate && row.local.date > toDate) return false;
       if (q) {
+        const lineItemHay = (row.local.lineItems || [])
+          .map((li) => `${li.itemName} ${li.itemCode || ''}`)
+          .join(' ');
         const hay = [
           row.local.voucherNo,
           row.local.partyName,
@@ -296,6 +303,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           row.syncStatus,
           row.cloud?.voucherNo || '',
           row.cloud?.partyName || '',
+          lineItemHay,
         ]
           .join(' ')
           .toLowerCase();
@@ -305,10 +313,37 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     });
   }, [allRows, categoryFilter, statusFilter, fromDate, toDate, searchQuery]);
 
-  const verifiedReadyRows = useMemo(
-    () => allRows.filter((r) => r.syncStatus === 'Verified'),
-    [allRows]
+  const inspectedRow = useMemo(() => {
+    if (!inspectedRowId) return null;
+    return allRows.find((r) => r.id === inspectedRowId) || null;
+  }, [allRows, inspectedRowId]);
+
+  const inspectedNavList = useMemo(() => {
+    if (!inspectedRowId) return filteredRows;
+    return filteredRows.some((r) => r.id === inspectedRowId) ? filteredRows : allRows;
+  }, [allRows, filteredRows, inspectedRowId]);
+
+  const inspectedRowIndex = useMemo(() => {
+    if (!inspectedRowId) return -1;
+    return inspectedNavList.findIndex((r) => r.id === inspectedRowId);
+  }, [inspectedNavList, inspectedRowId]);
+
+  const hasActiveFilters = Boolean(
+    categoryFilter !== 'ALL' ||
+      statusFilter !== 'ALL' ||
+      fromDate ||
+      toDate ||
+      searchQuery.trim()
   );
+
+  const handleResetFilters = () => {
+    setCategoryFilter('ALL');
+    setStatusFilter('ALL');
+    setFromDate('');
+    setToDate('');
+    setSearchQuery('');
+    setActiveRowIndex(-1);
+  };
 
   const buildDraftConfigFromInputs = (): CloudErpConnectionConfig => {
     const trimmedTallyUrl =
@@ -362,20 +397,24 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         setSyncDiagnostic(result.diagnostic);
         if (result.diagnostic.ok && result.vouchers) {
           onUpdateCloudRecords(result.vouchers);
-          onUpdateCloudConfig({
-            ...effectiveCloudConfig,
-            lastSyncedAt: new Date().toISOString(),
-            lastError: null,
-            lastDiagnosticCode: 'OK',
-          });
+          if (canConfigureDeveloperSettings) {
+            onUpdateCloudConfig({
+              ...effectiveCloudConfig,
+              lastSyncedAt: new Date().toISOString(),
+              lastError: null,
+              lastDiagnosticCode: 'OK',
+            });
+          }
           onNotify?.('success', result.diagnostic.summary);
         } else {
           // Preserve cached cloud snapshot without wiping existing records
-          onUpdateCloudConfig({
-            ...effectiveCloudConfig,
-            lastError: result.diagnostic.summary,
-            lastDiagnosticCode: result.diagnostic.code,
-          });
+          if (canConfigureDeveloperSettings) {
+            onUpdateCloudConfig({
+              ...effectiveCloudConfig,
+              lastError: result.diagnostic.summary,
+              lastDiagnosticCode: result.diagnostic.code,
+            });
+          }
           onNotify?.(
             'warning',
             `${result.diagnostic.summary} Preserving cached snapshot (${cloudRecords.length} voucher(s)).`
@@ -391,6 +430,10 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   };
 
   const handleQuickTestBarConnection = async () => {
+    if (!canConfigureDeveloperSettings) {
+      onNotify?.('warning', 'Developer configuration settings are restricted to Admin users only.');
+      return;
+    }
     if (isTestingConnection || isTestingRef.current) return;
     isTestingRef.current = true;
     setIsTestingConnection(true);
@@ -410,6 +453,10 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   };
 
   const handleOpenConnector = () => {
+    if (!canConfigureDeveloperSettings) {
+      onNotify?.('warning', 'Developer configuration settings are restricted to Admin users only.');
+      return;
+    }
     setProviderInput(
       effectiveCloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName
     );
@@ -492,6 +539,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   const handleSaveCloudConnector = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canConfigureDeveloperSettings) {
+      setShowConnectorModal(false);
+      onNotify?.('warning', 'Developer configuration settings are restricted to Admin users only.');
+      return;
+    }
     if (isSyncingCloud || isSyncingRef.current) return;
     setConnectorError(null);
 
@@ -564,6 +616,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   };
 
   const handleDisconnectCloud = () => {
+    if (!canConfigureDeveloperSettings) {
+      setShowConnectorModal(false);
+      onNotify?.('warning', 'Developer configuration settings are restricted to Admin users only.');
+      return;
+    }
     onUpdateCloudConfig({
       ...effectiveCloudConfig,
       connected: false,
@@ -575,10 +632,30 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     onNotify?.('info', 'Disconnected external Cloud ERP feed.');
   };
 
-  const handlePunchSingle = async (
-    row: BillingReconciliationRow,
-    format: 'xml' | 'json' = 'xml'
-  ) => {
+  const handleOpenInvoiceModal = (row: BillingReconciliationRow) => {
+    setInspectedRowId(row.id);
+    setModalPunchFeedback(IDLE_PUNCH_FEEDBACK);
+  };
+
+  const handleCloseInvoiceModal = () => {
+    if (isPushingRef.current) return;
+    setInspectedRowId(null);
+    setModalPunchFeedback(IDLE_PUNCH_FEEDBACK);
+  };
+
+  const handleNavigateModalRow = (direction: 'prev' | 'next') => {
+    if (inspectedRowIndex < 0) return;
+    const nextIdx = direction === 'prev' ? inspectedRowIndex - 1 : inspectedRowIndex + 1;
+    const nextRow = inspectedNavList[nextIdx];
+    if (nextRow) {
+      setInspectedRowId(nextRow.id);
+      setModalPunchFeedback(IDLE_PUNCH_FEEDBACK);
+      const filteredIdx = filteredRows.findIndex((r) => r.id === nextRow.id);
+      if (filteredIdx >= 0) setActiveRowIndex(filteredIdx);
+    }
+  };
+
+  const handleDownloadRowFile = (row: BillingReconciliationRow, format: 'xml' | 'json') => {
     const stamp = new Date().toISOString().slice(0, 10);
     if (format === 'json') {
       const json = generateTallyJsonPackage(
@@ -591,10 +668,29 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         json,
         'application/json;charset=utf-8;'
       );
-      onPunchVouchers([row], 'json');
+      onNotify?.('info', `Downloaded JSON package for ${row.local.voucherNo}.`);
+      return;
+    }
+    const xml = generateTallyPrimeXml([row], effectiveCloudConfig.tallyCompanyName);
+    triggerFileDownload(
+      `tally-${row.local.voucherNo.toLowerCase()}-${stamp}.xml`,
+      xml,
+      'application/xml;charset=utf-8;'
+    );
+    onNotify?.('info', `Downloaded TallyPrime XML for ${row.local.voucherNo}.`);
+  };
+
+  const handlePunchFromModal = async (row: BillingReconciliationRow) => {
+    if (!canPunchBillingRow(row)) {
+      setModalPunchFeedback({
+        state: 'error',
+        message: 'Verification required before punching to Tally.',
+        detail: 'Confirm invoice details and resolve any mismatch checks first.',
+      });
       return;
     }
 
+    const stamp = new Date().toISOString().slice(0, 10);
     const xml = generateTallyPrimeXml([row], effectiveCloudConfig.tallyCompanyName);
     const shouldTryLivePush =
       effectiveCloudConfig.connected &&
@@ -606,25 +702,42 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       if (isPushingRef.current) return;
       isPushingRef.current = true;
       setIsPushingTally(true);
+      setModalPunchFeedback({
+        state: 'loading',
+        message: `Punching ${row.local.voucherNo} to TallyPrime (${effectiveCloudConfig.tallyCompanyName || 'Shobhit Enterprises'})...`,
+        detail: `Sending XML voucher via ${TALLY_PROXY_ENDPOINT}. Please keep this window open until TallyPrime responds.`,
+      });
       try {
         const pushResult = await pushXmlToTallyServer(effectiveCloudConfig, xml);
         setSyncDiagnostic(pushResult);
         if (pushResult.ok) {
           onPunchVouchers([row], 'xml');
+          setModalPunchFeedback({
+            state: 'success',
+            message: `Punched ${row.local.voucherNo} to TallyPrime successfully.`,
+            detail: pushResult.summary,
+            diagnostic: pushResult,
+          });
           onNotify?.('success', pushResult.summary);
           return;
         }
-        // Seamless TallyPrime XML file download fallback
-        triggerFileDownload(
-          `tally-${row.local.voucherNo.toLowerCase()}-${stamp}.xml`,
-          xml,
-          'application/xml;charset=utf-8;'
-        );
-        onPunchVouchers([row], 'xml');
-        onNotify?.(
-          'warning',
-          `${pushResult.summary} Downloaded TallyPrime XML fallback for manual import.`
-        );
+        setModalPunchFeedback({
+          state: 'error',
+          message: pushResult.summary,
+          detail: `${pushResult.actionHint} You can retry punching or download the TallyPrime XML file for manual import.`,
+          code: pushResult.code,
+          diagnostic: pushResult,
+        });
+        onNotify?.('warning', pushResult.summary);
+        return;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Unexpected error while punching to Tally.';
+        setModalPunchFeedback({
+          state: 'error',
+          message: `Failed to punch ${row.local.voucherNo} to TallyPrime.`,
+          detail: errMsg,
+        });
+        onNotify?.('warning', errMsg);
         return;
       } finally {
         isPushingRef.current = false;
@@ -632,63 +745,18 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       }
     }
 
+    // Offline XML export punch path
     triggerFileDownload(
       `tally-${row.local.voucherNo.toLowerCase()}-${stamp}.xml`,
       xml,
       'application/xml;charset=utf-8;'
     );
     onPunchVouchers([row], 'xml');
-  };
-
-  const handlePunchAllVerified = async () => {
-    if (verifiedReadyRows.length === 0) {
-      onNotify?.('warning', 'Verify at least one voucher before bulk punching to Tally.');
-      return;
-    }
-    const stamp = new Date().toISOString().slice(0, 10);
-    const xml = generateTallyPrimeXml(verifiedReadyRows, effectiveCloudConfig.tallyCompanyName);
-
-    const shouldTryLivePush =
-      effectiveCloudConfig.connected &&
-      Boolean(
-        effectiveCloudConfig.tallyEndpointUrl?.trim() || serverProxyInfo?.profile?.tallyEndpointUrl
-      );
-
-    if (shouldTryLivePush) {
-      if (isPushingRef.current) return;
-      isPushingRef.current = true;
-      setIsPushingTally(true);
-      try {
-        const pushResult = await pushXmlToTallyServer(effectiveCloudConfig, xml);
-        setSyncDiagnostic(pushResult);
-        if (pushResult.ok) {
-          onPunchVouchers(verifiedReadyRows, 'xml');
-          onNotify?.('success', pushResult.summary);
-          return;
-        }
-        triggerFileDownload(
-          `tally-bulk-verified-${stamp}.xml`,
-          xml,
-          'application/xml;charset=utf-8;'
-        );
-        onPunchVouchers(verifiedReadyRows, 'xml');
-        onNotify?.(
-          'warning',
-          `${pushResult.summary} Downloaded bulk TallyPrime XML fallback (${verifiedReadyRows.length} vouchers).`
-        );
-        return;
-      } finally {
-        isPushingRef.current = false;
-        setIsPushingTally(false);
-      }
-    }
-
-    triggerFileDownload(
-      `tally-bulk-verified-${stamp}.xml`,
-      xml,
-      'application/xml;charset=utf-8;'
-    );
-    onPunchVouchers(verifiedReadyRows, 'xml');
+    setModalPunchFeedback({
+      state: 'success',
+      message: `Downloaded TallyPrime XML & marked ${row.local.voucherNo} punched.`,
+      detail: 'Import the downloaded XML file inside TallyPrime (Import → Vouchers).',
+    });
   };
 
   const handleExportFiltered = (format: 'xml' | 'json') => {
@@ -726,16 +794,6 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     }
   };
 
-  const handlePreviewRowXml = (row: BillingReconciliationRow) => {
-    const xml = generateTallyPrimeXml([row], effectiveCloudConfig.tallyCompanyName);
-    setPreviewPayload({
-      title: `TallyPrime XML · ${row.local.voucherNo}`,
-      format: 'xml',
-      content: xml,
-      filename: `tally-${row.local.voucherNo.toLowerCase()}.xml`,
-    });
-  };
-
   // Clamp active table row index when filter changes
   useEffect(() => {
     setActiveRowIndex((prev) => {
@@ -755,7 +813,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       switch (action) {
         case 'configure':
           custom.preventDefault();
-          handleOpenConnector();
+          if (canConfigureDeveloperSettings) {
+            handleOpenConnector();
+          } else {
+            onNotify?.('warning', 'Developer configuration settings are restricted to Admin users only.');
+          }
           break;
         case 'refresh-sync':
           custom.preventDefault();
@@ -763,14 +825,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           break;
         case 'punch-or-print':
           custom.preventDefault();
-          if (verifiedReadyRows.length > 0) {
-            void handlePunchAllVerified();
-          } else if (activeRowIndex >= 0 && filteredRows[activeRowIndex]) {
-            handlePreviewRowXml(filteredRows[activeRowIndex]);
+          if (activeRowIndex >= 0 && filteredRows[activeRowIndex]) {
+            handleOpenInvoiceModal(filteredRows[activeRowIndex]);
           } else if (filteredRows.length > 0) {
-            handlePreviewRowXml(filteredRows[0]);
+            handleOpenInvoiceModal(filteredRows[0]);
           } else {
-            onNotify?.('warning', 'No vouchers available to punch or preview.');
+            onNotify?.('warning', 'No invoices available to review or punch.');
           }
           break;
         case 'focus-date':
@@ -781,12 +841,15 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           }
           break;
         case 'escape':
-          if (previewPayload) {
+          if (inspectedRowId) {
             custom.preventDefault();
-            setPreviewPayload(null);
+            handleCloseInvoiceModal();
           } else if (showConnectorModal) {
             custom.preventDefault();
             setShowConnectorModal(false);
+          } else if (searchQuery) {
+            custom.preventDefault();
+            setSearchQuery('');
           }
           break;
         default:
@@ -798,14 +861,29 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     return () => window.removeEventListener(ERP_SHORTCUT_EVENT, onShortcut);
   });
 
-  // ArrowUp / ArrowDown / Enter navigation for the reconciliation voucher table
+  // Keyboard navigation: 1-5 workflow stage, / search, ArrowUp/ArrowDown row focus, Enter opens full-screen invoice modal
   useEffect(() => {
     const handleRowNav = (e: KeyboardEvent) => {
-      if (showConnectorModal || previewPayload) return;
-      if (filteredRows.length === 0) return;
+      if (showConnectorModal || inspectedRowId) return;
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       const target = e.target as HTMLElement | null;
       if (isEditableElement(target)) return;
+
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      const stageMatch = WORKFLOW_STAGES.find((s) => s.shortcut === e.key);
+      if (stageMatch) {
+        e.preventDefault();
+        setStatusFilter(stageMatch.id);
+        return;
+      }
+
+      if (filteredRows.length === 0) return;
 
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -818,11 +896,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         const rowEl = rowRefs.current[nextIdx];
         rowEl?.focus({ preventScroll: true });
         rowEl?.scrollIntoView({ block: 'nearest' });
-      } else if (e.key === 'Enter' && activeRowIndex >= 0 && target?.tagName === 'TR') {
+      } else if (e.key === 'Enter' && activeRowIndex >= 0) {
         const row = filteredRows[activeRowIndex];
-        if (row) {
+        if (row && (target?.tagName === 'TR' || target === document.body)) {
           e.preventDefault();
-          handlePreviewRowXml(row);
+          handleOpenInvoiceModal(row);
         }
       }
     };
@@ -833,31 +911,42 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   return (
     <div className="space-y-5 pb-6 max-w-[1440px] mx-auto">
-      {/* 1. HEADER & PRIMARY ACTIONS */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-[28px] font-bold text-slate-900 tracking-tight leading-tight">
+      {/* 1. CLEAN HEADER & UTILITY ACTIONS (Punch to Tally lives exclusively inside the invoice modal) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight leading-tight">
             Billing &amp; Punch to Tally
           </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+            <span className="font-semibold text-slate-700">
+              {effectiveCloudConfig.tallyCompanyName || 'Shobhit Enterprises'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              {metrics.totalBills} finalized bill{metrics.totalBills === 1 ? '' : 's'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Open any invoice to verify line items and punch to Tally</span>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => void handleSyncCloudErp()}
             disabled={isSyncingCloud}
-            title="Refresh Sync (Alt+R / Ctrl+R)"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs disabled:opacity-60 cursor-pointer"
+            title="Refresh Sync (Alt+R)"
+            className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold disabled:opacity-60 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-            <span>Refresh Sync</span>
+            <span>{isSyncingCloud ? 'Refreshing...' : 'Refresh Sync'}</span>
             <kbd className="erp-kbd hidden sm:inline-flex">Alt+R</kbd>
           </button>
 
           <button
             type="button"
             onClick={() => handleExportFiltered('json')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs cursor-pointer"
+            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
           >
             <Code2 className="w-3.5 h-3.5" />
             <span>Export JSON</span>
@@ -866,94 +955,111 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           <button
             type="button"
             onClick={() => handleExportFiltered('xml')}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-semibold shadow-2xs cursor-pointer"
+            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>TallyPrime XML</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => void handlePunchAllVerified()}
-            disabled={verifiedReadyRows.length === 0 || isPushingTally}
-            title="Punch All Verified (Ctrl+P / Alt+P)"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] disabled:opacity-50 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>Punch All Verified ({verifiedReadyRows.length})</span>
-            <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">Ctrl+P</kbd>
-          </button>
         </div>
       </div>
 
-      {/* 2. COMPACT 4-CARD KPI STRIP */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-2xs">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Finalized Bills
-          </div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {metrics.totalBills}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1 font-mono">
-            {metrics.purchaseCount} PO · {metrics.salesCount} SO · {metrics.debitNoteCount} DN
-          </div>
-        </div>
+      {/* 2. GUIDED WORKFLOW PIPELINE BAR (One-click stage filter & live counts) */}
+      <nav
+        aria-label="Billing verification workflow stages"
+        data-testid="billing-workflow-stages"
+        className="bg-white border border-slate-200 rounded-xl grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden"
+      >
+        {[
+          {
+            id: 'ALL' as const,
+            label: 'All Bills',
+            count: metrics.totalBills,
+            sub: `Local ${formatINR(metrics.totalLocalValue)}`,
+            tone: 'text-slate-900',
+            shortcut: '1',
+          },
+          {
+            id: 'Pending' as const,
+            label: 'Pending Review',
+            count: metrics.pendingCount,
+            sub: 'Awaiting check',
+            tone: metrics.pendingCount > 0 ? 'text-amber-700' : 'text-slate-900',
+            shortcut: '2',
+          },
+          {
+            id: 'Mismatch' as const,
+            label: 'Mismatch',
+            count: metrics.mismatchCount,
+            sub: metrics.mismatchCount > 0 ? 'Needs resolution' : 'No discrepancies',
+            tone: metrics.mismatchCount > 0 ? 'text-rose-700' : 'text-slate-900',
+            shortcut: '3',
+          },
+          {
+            id: 'Verified' as const,
+            label: 'Verified · Ready',
+            count: metrics.verifiedCount,
+            sub: 'Open invoice to punch',
+            tone: 'text-sky-800',
+            shortcut: '4',
+          },
+          {
+            id: 'Punched to Tally' as const,
+            label: 'Punched to Tally',
+            count: metrics.punchedCount,
+            sub: `${metrics.salesCount} SO · ${metrics.purchaseCount} PO · ${metrics.debitNoteCount} DN`,
+            tone: 'text-[#115e38]',
+            shortcut: '5',
+          },
+        ].map((stage) => {
+          const isActive = statusFilter === stage.id;
+          return (
+            <button
+              key={stage.id}
+              type="button"
+              data-testid={`billing-stage-${stage.id.toLowerCase().replace(/\s+/g, '-')}`}
+              aria-pressed={isActive}
+              onClick={() => setStatusFilter(stage.id)}
+              className={`text-left px-4 py-3 transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-emerald-50/70'
+                  : 'bg-white hover:bg-slate-50/80'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span
+                  className={`text-xs font-semibold ${
+                    isActive ? 'text-[#115e38]' : 'text-slate-600'
+                  }`}
+                >
+                  {stage.label}
+                </span>
+                <kbd
+                  className={`hidden sm:inline-flex items-center justify-center w-4 h-4 rounded border text-[10px] font-mono ${
+                    isActive
+                      ? 'border-emerald-300 bg-white text-[#115e38]'
+                      : 'border-slate-200 bg-slate-50 text-slate-400'
+                  }`}
+                >
+                  {stage.shortcut}
+                </kbd>
+              </div>
+              <div className={`mt-1 text-xl font-bold font-mono tabular-nums ${stage.tone}`}>
+                {stage.count}
+              </div>
+              <div className="mt-0.5 text-[11px] text-slate-500 truncate">{stage.sub}</div>
+            </button>
+          );
+        })}
+      </nav>
 
-        <div className="bg-sky-50/50 border border-sky-200 rounded-xl p-4 shadow-2xs">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-sky-700">
-            Verified &amp; Ready
-          </div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-sky-800 mt-1">
-            {metrics.verifiedCount}
-          </div>
-          <div className="text-[11px] text-sky-700/80 mt-1">
-            {metrics.pendingCount} pending review
-          </div>
-        </div>
-
-        <div
-          className={`border rounded-xl p-4 shadow-2xs ${
-            metrics.mismatchCount > 0
-              ? 'bg-rose-50/60 border-rose-200'
-              : 'bg-white border-slate-200'
-          }`}
-        >
-          <div
-            className={`text-[11px] font-semibold uppercase tracking-wide ${
-              metrics.mismatchCount > 0 ? 'text-rose-700' : 'text-slate-500'
-            }`}
-          >
-            Mismatches / Missing
-          </div>
-          <div
-            className={`text-2xl font-bold font-mono tabular-nums mt-1 ${
-              metrics.mismatchCount > 0 ? 'text-rose-700' : 'text-slate-900'
-            }`}
-          >
-            {metrics.mismatchCount}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            Local {formatINR(metrics.totalLocalValue)}
-          </div>
-        </div>
-
-        <div className="bg-emerald-50/60 border border-emerald-200 rounded-xl p-4 shadow-2xs">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-[#115e38]">
-            Punched to Tally
-          </div>
-          <div className="text-2xl font-bold font-mono tabular-nums text-[#115e38] mt-1">
-            {metrics.punchedCount}
-          </div>
-          <div className="text-[11px] text-emerald-800/80 mt-1 truncate">
-            {cloudConfig.tallyCompanyName || 'Shobhit Sales Agencies'}
-          </div>
-        </div>
-      </div>
-
-      {/* 3. CLOUD-CONNECTED ERP & TALLYPRIME SERVER CONNECTOR BAR */}
+      {/* 3. CLOUD-CONNECTED ERP & TALLYPRIME SERVER CONNECTOR BAR (Admin Only) */}
+      {(canConfigureDeveloperSettings || (syncDiagnostic && !syncDiagnostic.ok)) && (
       <div className="space-y-2.5">
-        <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        {canConfigureDeveloperSettings && (
+        <div
+          data-testid="developer-connector-config-bar"
+          className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+        >
           <div className="flex items-start sm:items-center gap-3 min-w-0">
             <div
               className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${
@@ -1057,6 +1163,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             </button>
           </div>
         </div>
+        )}
 
         {/* Inline Actionable Sync Diagnostic Banner (preserves cached snapshot + XML/JSON export) */}
         {syncDiagnostic && !syncDiagnostic.ok && (
@@ -1086,13 +1193,15 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleOpenConnector}
-                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100/60 text-[11px] font-semibold cursor-pointer"
-              >
-                Configure
-              </button>
+              {canConfigureDeveloperSettings && (
+                <button
+                  type="button"
+                  onClick={handleOpenConnector}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-900 hover:bg-amber-100/60 text-[11px] font-semibold cursor-pointer"
+                >
+                  Configure
+                </button>
+              )}
               <button
                 type="button"
                 aria-label="Dismiss sync diagnostic"
@@ -1105,14 +1214,16 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           </div>
         )}
       </div>
+      )}
 
-      {/* 4. FILTER & SEARCH TOOLBAR */}
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5 shadow-2xs space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* 4 & 5. UNIFIED BILLING WORKSPACE: CLEAN FILTERS + SCANNABLE INVOICE TABLE */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        {/* Streamlined Search & Filter Toolbar */}
+        <div className="p-3 bg-slate-50/70 border-b border-slate-200 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Category Filter */}
+            {/* Document Category Filter */}
             <div
-              className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200"
+              className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200"
               role="group"
               aria-label="Voucher category filter"
             >
@@ -1123,73 +1234,35 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                     key={cat}
                     type="button"
                     onClick={() => setCategoryFilter(cat)}
-                    className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1.5 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
                       active
-                        ? 'bg-[#115e38] text-white font-semibold shadow-2xs'
+                        ? 'bg-[#115e38] text-white font-semibold'
                         : 'text-slate-600 hover:text-slate-900 font-medium'
                     }`}
                   >
-                    {cat === 'ALL' ? 'All Bills' : cat}
+                    {cat === 'ALL' ? 'All Types' : cat}
                   </button>
                 );
               })}
             </div>
 
-            {/* Sync Status Filter */}
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200"
-              role="group"
-              aria-label="Sync status filter"
-            >
-              {STATUS_FILTERS.map((st) => {
-                const active = statusFilter === st;
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className={`px-2.5 py-1 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
-                      active
-                        ? 'bg-slate-900 text-white font-semibold shadow-2xs'
-                        : 'text-slate-600 hover:text-slate-900 font-medium'
-                    }`}
-                  >
-                    {st === 'ALL' ? 'All Statuses' : st}
-                  </button>
-                );
-              })}
-            </div>
+            <span className="hidden md:inline text-[11px] font-mono text-slate-400">
+              1-5 stages · / search · ↑↓ select · Enter open invoice
+            </span>
           </div>
 
-          {/* Search & Dates */}
           <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
-            <input
-              ref={fromDateInputRef}
-              type="date"
-              data-kb-date="true"
-              aria-label="Filter from date"
-              title="Filter from date (F2)"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700"
-            />
-            <span className="text-slate-400 text-xs">–</span>
-            <input
-              type="date"
-              aria-label="Filter to date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-700"
-            />
-            <div className="relative flex-1 sm:w-60">
+            <div className="relative flex-1 sm:w-72">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
+                ref={searchInputRef}
                 type="text"
+                data-testid="billing-search-input"
                 aria-label="Search billing vouchers"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search voucher, PO/SO/DN, party..."
-                className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
+                placeholder="Search invoice, party, item..."
+                className="w-full h-9 pl-8 pr-7 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38]"
               />
               {searchQuery && (
                 <button
@@ -1202,55 +1275,67 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                 </button>
               )}
             </div>
+
+            <input
+              ref={fromDateInputRef}
+              type="date"
+              data-kb-date="true"
+              aria-label="Filter from date"
+              title="Filter from date (F2)"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono"
+            />
+            <span className="text-slate-400 text-xs">to</span>
+            <input
+              type="date"
+              aria-label="Filter to date"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 font-mono"
+            />
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="h-9 inline-flex items-center gap-1 px-2.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 text-xs font-medium cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
         </div>
-      </div>
 
-      {/* 5. DUAL-COLUMN RECONCILIATION WORKSPACE TABLE */}
-      <section className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+        {/* Clean High-Contrast Billing Table (Click any row to open full-screen invoice & punch modal) */}
         {filteredRows.length > 0 ? (
           <div className="overflow-x-auto w-full">
-            <table className="w-full min-w-[1120px] text-xs text-left border-collapse">
+            <table
+              className="w-full min-w-[920px] text-xs text-left border-collapse"
+              data-testid="billing-vouchers-table"
+            >
               <thead>
-                {/* Dual-Column Group Header */}
-                <tr className="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider">
-                  <th
-                    colSpan={3}
-                    className="py-2.5 px-4 bg-emerald-50/70 text-[#115e38] border-r border-slate-200"
-                  >
-                    Column 1 · Local ERP Data (Finalized Bills &amp; Payments)
-                  </th>
-                  <th
-                    colSpan={2}
-                    className="py-2.5 px-4 bg-sky-50/70 text-sky-900 border-r border-slate-200"
-                  >
-                    Column 2 · Cloud-Connected ERP Data (Reconciliation)
-                  </th>
-                  <th colSpan={2} className="py-2.5 px-4 bg-slate-50 text-slate-700 text-center">
-                    TallyPrime Sync &amp; Actions
-                  </th>
-                </tr>
-                <tr className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold text-slate-500">
-                  <th className="py-2.5 px-4 whitespace-nowrap">Voucher / Ref Tags</th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">Party &amp; Date</th>
-                  <th className="py-2.5 px-3 text-right whitespace-nowrap border-r border-slate-200">
-                    GST &amp; Local Amount
-                  </th>
-                  <th className="py-2.5 px-4 whitespace-nowrap">Cloud Voucher &amp; Party</th>
-                  <th className="py-2.5 px-3 text-right whitespace-nowrap border-r border-slate-200">
-                    Cloud Amount / Diff
-                  </th>
-                  <th className="py-2.5 px-3 whitespace-nowrap">Sync Status</th>
-                  <th className="py-2.5 px-4 text-center whitespace-nowrap">Action</th>
+                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                  <th scope="col" className="py-2.5 px-4">Invoice / Voucher</th>
+                  <th scope="col" className="py-2.5 px-3">Party &amp; Line Items</th>
+                  <th scope="col" className="py-2.5 px-3 text-right">Amount &amp; GST</th>
+                  <th scope="col" className="py-2.5 px-3">Reconciliation Check</th>
+                  <th scope="col" className="py-2.5 px-3">Workflow Stage</th>
+                  <th scope="col" className="py-2.5 px-4 text-right">Review</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredRows.map((row, rowIdx) => {
                   const isMismatch =
-                    row.matchState === 'Mismatch' || row.matchState === 'Missing in Cloud';
+                    row.syncStatus === 'Mismatch' ||
+                    row.matchState === 'Mismatch' ||
+                    row.matchState === 'Missing in Cloud';
                   const isPunched = row.syncStatus === 'Punched to Tally';
                   const isVerified = row.syncStatus === 'Verified';
                   const isKbActive = rowIdx === activeRowIndex;
+                  const itemCount = row.local.lineItems?.length || 0;
+                  const firstItemName = row.local.lineItems?.[0]?.itemName;
 
                   return (
                     <tr
@@ -1259,57 +1344,58 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                         rowRefs.current[rowIdx] = el;
                       }}
                       data-kb-row="true"
+                      data-testid={`billing-row-${row.local.voucherNo}`}
                       tabIndex={0}
-                      onClick={() => setActiveRowIndex(rowIdx)}
+                      onClick={() => {
+                        setActiveRowIndex(rowIdx);
+                        handleOpenInvoiceModal(row);
+                      }}
                       onFocus={() => setActiveRowIndex(rowIdx)}
                       aria-selected={isKbActive}
                       className={`transition-colors cursor-pointer ${
-                        isKbActive ? 'kb-row-active' : ''
-                      } ${
-                        isMismatch
-                          ? 'bg-rose-50/25 hover:bg-rose-50/45'
-                          : isPunched
-                          ? 'bg-emerald-50/15 hover:bg-slate-50/80'
-                          : 'hover:bg-slate-50/70'
+                        isKbActive
+                          ? 'bg-emerald-50/70 outline outline-1 -outline-offset-1 outline-emerald-300'
+                          : isMismatch && !isVerified && !isPunched
+                          ? 'bg-rose-50/20 hover:bg-rose-50/45'
+                          : 'hover:bg-slate-50/80'
                       }`}
                     >
-                      {/* COL 1A: Local Voucher + Reference Tags */}
+                      {/* Invoice / Voucher */}
                       <td className="py-3 px-4 align-top">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className="font-mono font-bold text-slate-900">
-                            {row.local.voucherNo}
-                          </span>
-                          <span
-                            className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold border ${getCategoryBadgeClass(
-                              row.local.category
-                            )}`}
-                          >
-                            {row.local.category}
-                          </span>
+                        <div className="font-mono font-bold text-slate-900 text-[13px]">
+                          {row.local.voucherNo}
                         </div>
-                        <div className="flex flex-wrap gap-1 mt-1.5">
-                          {row.local.referenceTags.map((t, i) => (
-                            <span
-                              key={`${t.label}-${t.value}-${i}`}
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 font-mono text-[10px] text-slate-700"
-                            >
-                              <span className="font-bold text-slate-500">{t.label}:</span>
-                              <span>{t.value}</span>
-                            </span>
-                          ))}
+                        <div className="mt-0.5 text-[11px] text-slate-600 font-medium">
+                          {row.local.category}
+                          <span className="text-slate-400"> · </span>
+                          <span className="font-mono text-slate-500">{row.local.date}</span>
                         </div>
+                        {row.local.sourceRef && (
+                          <div className="mt-0.5 text-[10px] font-mono text-slate-400 truncate max-w-[200px]">
+                            {row.local.sourceRef}
+                          </div>
+                        )}
                       </td>
 
-                      {/* COL 1B: Local Party & Date */}
+                      {/* Party & Line Items */}
                       <td className="py-3 px-3 align-top">
                         <div className="font-semibold text-slate-900 leading-snug">
                           {row.local.partyName}
                         </div>
-                        <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                          {row.local.date}
-                          {row.local.partyGstin ? ` · ${row.local.partyGstin}` : ''}
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {itemCount > 0 ? (
+                            <span>
+                              <span className="font-mono font-semibold text-slate-700">
+                                {itemCount} {itemCount === 1 ? 'item' : 'items'}
+                              </span>
+                              {firstItemName ? ` · ${firstItemName}` : ''}
+                              {itemCount > 1 ? ` +${itemCount - 1} more` : ''}
+                            </span>
+                          ) : (
+                            <span>Click to inspect invoice details</span>
+                          )}
                         </div>
-                        <div className="text-[10px] text-slate-500 mt-1">
+                        <div className="mt-0.5 text-[10px] text-slate-400">
                           Payment:{' '}
                           <span
                             className={`font-semibold ${
@@ -1322,129 +1408,82 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                           >
                             {row.local.paymentStatus}
                           </span>
-                          {row.local.paidAmount > 0 && (
-                            <span className="font-mono text-slate-500">
-                              {' '}
-                              ({formatINR(row.local.paidAmount)})
-                            </span>
+                          {row.local.partyGstin && (
+                            <span className="font-mono"> · {row.local.partyGstin}</span>
                           )}
                         </div>
                       </td>
 
-                      {/* COL 1C: Local GST & Amount */}
-                      <td className="py-3 px-3 text-right align-top border-r border-slate-200 whitespace-nowrap">
-                        <div className="font-mono tabular-nums font-bold text-slate-900">
+                      {/* Amount & GST */}
+                      <td className="py-3 px-3 text-right align-top whitespace-nowrap">
+                        <div className="font-mono tabular-nums font-bold text-slate-900 text-[13px]">
                           {formatINR(row.local.totalAmount)}
                         </div>
-                        <div className="text-[10px] font-mono tabular-nums text-slate-500 mt-0.5">
+                        <div className="text-[11px] font-mono tabular-nums text-slate-500 mt-0.5">
                           Base {formatINR(row.local.subtotal)}
                         </div>
-                        <div className="text-[10px] font-mono tabular-nums text-slate-500">
+                        <div className="text-[10px] font-mono tabular-nums text-slate-400">
                           GST {formatINR(row.local.gstAmount)} ({row.local.gstPercent}%)
                         </div>
                       </td>
 
-                      {/* COL 2A: Cloud-Connected ERP Voucher & Match State */}
-                      <td className="py-3 px-4 align-top">
+                      {/* Reconciliation Check */}
+                      <td className="py-3 px-3 align-top">
                         {!cloudConfig.connected ? (
-                          <div className="flex items-center gap-2 text-slate-400">
-                            <CloudOff className="w-3.5 h-3.5 shrink-0" />
-                            <div>
-                              <div className="text-[11px] font-medium text-slate-500">
-                                Cloud ERP not linked
-                              </div>
-                              <button
-                                type="button"
-                                onClick={handleOpenConnector}
-                                className="text-[10px] font-semibold text-[#115e38] hover:underline cursor-pointer"
-                              >
-                                Connect feed
-                              </button>
+                          <div className="text-[11px] text-slate-500">
+                            <div className="font-medium text-slate-700">Local ERP Ready</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">
+                              {canConfigureDeveloperSettings
+                                ? 'Cloud feed not connected'
+                                : 'Verify line items in modal'}
                             </div>
                           </div>
-                        ) : row.cloud ? (
-                          <div>
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-mono font-bold text-slate-900">
-                                {row.cloud.voucherNo}
-                              </span>
-                              {row.matchState === 'Matched' ? (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-50 text-[#115e38] border border-emerald-200 text-[10px] font-semibold">
-                                  <CheckCircle2 className="w-3 h-3" />
-                                  Matched
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-semibold">
-                                  <AlertTriangle className="w-3 h-3" />
-                                  Mismatch
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[11px] text-slate-600 mt-0.5">
-                              {row.cloud.partyName} ·{' '}
-                              <span className="font-mono">{row.cloud.date}</span>
-                            </div>
-                            {row.diffs.length > 0 && (
-                              <div className="flex flex-wrap gap-1 mt-1.5">
-                                {row.diffs.map((d, idx) => (
-                                  <span
-                                    key={`${d.field}-${idx}`}
-                                    className="inline-flex items-center px-1.5 py-0.5 rounded bg-rose-100/80 text-rose-800 border border-rose-200 text-[10px] font-mono font-semibold"
-                                  >
-                                    {d.field}
-                                    {d.delta !== undefined
-                                      ? ` Δ ${d.delta > 0 ? '+' : ''}₹${d.delta.toFixed(2)}`
-                                      : `: ${d.cloudValue}`}
-                                  </span>
-                                ))}
+                        ) : row.matchState === 'Matched' ? (
+                          <div className="flex items-start gap-1.5 text-[#115e38]">
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            <div>
+                              <div className="text-[11px] font-semibold">Matched with Cloud</div>
+                              <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                                {row.cloud?.voucherNo} · {formatINR(row.cloud?.totalAmount || 0)}
                               </div>
-                            )}
+                            </div>
+                          </div>
+                        ) : row.matchState === 'Missing in Cloud' ? (
+                          <div className="flex items-start gap-1.5 text-rose-700">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            <div>
+                              <div className="text-[11px] font-semibold">Missing in Cloud</div>
+                              <div className="text-[10px] text-rose-600/80 mt-0.5">
+                                Review invoice before punching
+                              </div>
+                            </div>
                           </div>
                         ) : (
                           <div className="flex items-start gap-1.5 text-rose-700">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                             <div>
-                              <div className="text-[11px] font-semibold">Missing in Cloud ERP</div>
-                              <div className="text-[10px] text-rose-600/80">
-                                Not found in {cloudConfig.providerName || 'Cloud feed'}
+                              <div className="text-[11px] font-semibold">
+                                {row.diffs.length} Mismatch{row.diffs.length === 1 ? '' : 'es'}
+                              </div>
+                              <div className="text-[10px] font-mono text-rose-700/90 mt-0.5">
+                                {row.diffs
+                                  .slice(0, 2)
+                                  .map((d) =>
+                                    d.delta !== undefined
+                                      ? `${d.field} ${d.delta > 0 ? '+' : ''}₹${d.delta.toFixed(0)}`
+                                      : d.field
+                                  )
+                                  .join(' · ')}
                               </div>
                             </div>
                           </div>
                         )}
                       </td>
 
-                      {/* COL 2B: Cloud ERP Amount */}
-                      <td className="py-3 px-3 text-right align-top border-r border-slate-200 whitespace-nowrap">
-                        {cloudConfig.connected && row.cloud ? (
-                          <>
-                            <div
-                              className={`font-mono tabular-nums font-bold ${
-                                row.diffs.some((d) => d.field === 'Amount')
-                                  ? 'text-rose-700'
-                                  : 'text-slate-900'
-                              }`}
-                            >
-                              {formatINR(row.cloud.totalAmount)}
-                            </div>
-                            <div
-                              className={`text-[10px] font-mono tabular-nums mt-0.5 ${
-                                row.diffs.some((d) => d.field === 'GST')
-                                  ? 'text-rose-700 font-semibold'
-                                  : 'text-slate-500'
-                              }`}
-                            >
-                              GST {formatINR(row.cloud.gstAmount)}
-                            </div>
-                          </>
-                        ) : (
-                          <span className="font-mono text-slate-300">—</span>
-                        )}
-                      </td>
-
-                      {/* COL 3A: Sync Status + Attribution */}
+                      {/* Workflow Stage */}
                       <td className="py-3 px-3 align-top whitespace-nowrap">
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${getSyncBadgeClass(
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold border ${getSyncBadgeClass(
                             row.syncStatus
                           )}`}
                         >
@@ -1462,48 +1501,42 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                             Verified by {row.punchRecord.verifiedBy}
                           </div>
                         ) : (
-                          <div className="text-[10px] text-slate-400 mt-1">Awaiting sync</div>
+                          <div className="text-[10px] text-slate-400 mt-1">
+                            Click row to inspect
+                          </div>
                         )}
                       </td>
 
-                      {/* COL 3B: Actions */}
-                      <td className="py-3 px-4 align-top text-center whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {!isVerified && !isPunched && (
-                            <button
-                              type="button"
-                              onClick={() => onVerifyVoucher(row)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-sky-300 text-sky-700 hover:bg-sky-50 text-[11px] font-semibold cursor-pointer shadow-2xs"
-                            >
-                              <ShieldCheck className="w-3 h-3" />
-                              <span>{isMismatch ? 'Accept' : 'Verify'}</span>
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            disabled={isPushingTally}
-                            onClick={() => void handlePunchSingle(row, 'xml')}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer shadow-2xs transition-colors disabled:opacity-60 ${
-                              isPunched
-                                ? 'bg-white border border-emerald-300 text-[#115e38] hover:bg-emerald-50'
-                                : 'bg-[#115e38] hover:bg-[#0d4a2c] text-white'
-                            }`}
-                          >
-                            <Send className="w-3 h-3" />
-                            <span>{isPunched ? 'Re-Punch' : 'Punch to Tally'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handlePreviewRowXml(row)}
-                            aria-label={`Inspect Tally XML for ${row.local.voucherNo}`}
-                            className="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 hover:text-slate-900 cursor-pointer"
-                            title="Inspect TallyPrime XML"
-                          >
-                            <FileCode2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                      {/* Review Action (Opens Full-Screen Modal — NO standalone Punch button here) */}
+                      <td className="py-3 px-4 align-top text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          data-testid={`open-invoice-${row.local.voucherNo}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setActiveRowIndex(rowIdx);
+                            handleOpenInvoiceModal(row);
+                          }}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                            isVerified
+                              ? 'bg-[#115e38] hover:bg-[#0d4a2c] text-white'
+                              : isMismatch && !isPunched
+                              ? 'bg-white border border-rose-300 text-rose-700 hover:bg-rose-50'
+                              : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>
+                            {isVerified
+                              ? 'Open & Punch'
+                              : isPunched
+                              ? 'View Invoice'
+                              : isMismatch
+                              ? 'Review Mismatch'
+                              : 'Review & Verify'}
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                        </button>
                       </td>
                     </tr>
                   );
@@ -1512,19 +1545,33 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             </table>
           </div>
         ) : (
-          <div className="py-16 px-4 text-center">
-            <div className="text-sm font-semibold text-slate-700">
-              No finalized bills found for reconciliation
+          <div className="py-14 px-4 text-center" data-testid="billing-empty-state">
+            <div className="text-sm font-semibold text-slate-800">
+              {hasActiveFilters
+                ? 'No invoices match the active filters'
+                : 'No finalized bills found for reconciliation'}
             </div>
-            <div className="text-xs text-slate-400 mt-1">
-              Finalized Purchase Bills, fulfilled Sales Invoices, and posted Debit Notes route here automatically.
+            <div className="text-xs text-slate-500 mt-1">
+              {hasActiveFilters
+                ? 'Reset stage, category, date, or search filters to view all finalized invoices.'
+                : 'Finalized Purchase Bills, fulfilled Sales Invoices, and posted Debit Notes route here automatically.'}
             </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Clear Filters</span>
+              </button>
+            )}
           </div>
         )}
       </section>
 
-      {/* CLOUD ERP & TALLYPRIME CONNECTOR CONFIGURATION MODAL */}
-      {showConnectorModal && (
+      {/* CLOUD ERP & TALLYPRIME CONNECTOR CONFIGURATION MODAL (Admin Only) */}
+      {canConfigureDeveloperSettings && showConnectorModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
           role="dialog"
@@ -1928,55 +1975,26 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         </div>
       )}
 
-      {/* TALLYPRIME XML PREVIEW MODAL */}
-      {previewPayload && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh]">
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200 bg-slate-50">
-              <div className="text-sm font-bold text-slate-900">{previewPayload.title}</div>
-              <button
-                type="button"
-                onClick={() => setPreviewPayload(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <div className="p-4 overflow-y-auto flex-1">
-              <pre className="bg-slate-950 text-emerald-300 p-4 rounded-xl text-[11px] font-mono overflow-x-auto leading-relaxed">
-                {previewPayload.content}
-              </pre>
-            </div>
-            <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-slate-200 bg-slate-50">
-              <button
-                type="button"
-                onClick={() => setPreviewPayload(null)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-semibold cursor-pointer"
-              >
-                <span>Close</span>
-                <kbd className="erp-kbd hidden sm:inline-flex">Esc</kbd>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  triggerFileDownload(
-                    previewPayload.filename,
-                    previewPayload.content,
-                    'application/xml;charset=utf-8;'
-                  );
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-xs font-semibold cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Download XML</span>
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* FULL-SCREEN INVOICE LINE-ITEM & PUNCH TO TALLY MODAL */}
+      {inspectedRow && (
+        <BillingInvoicePunchModal
+          row={inspectedRow}
+          rowIndex={inspectedRowIndex}
+          totalRows={inspectedNavList.length}
+          tallyCompanyName={effectiveCloudConfig.tallyCompanyName || 'Shobhit Enterprises'}
+          cloudConnected={effectiveCloudConfig.connected}
+          providerName={effectiveCloudConfig.providerName || 'Shobhit TallyCloud'}
+          isPushingTally={isPushingTally}
+          punchFeedback={modalPunchFeedback}
+          onClose={handleCloseInvoiceModal}
+          onNavigateRow={handleNavigateModalRow}
+          onVerifyVoucher={(row) => {
+            onVerifyVoucher(row);
+            setModalPunchFeedback(IDLE_PUNCH_FEEDBACK);
+          }}
+          onPunchRow={handlePunchFromModal}
+          onDownloadRowFile={handleDownloadRowFile}
+        />
       )}
     </div>
   );

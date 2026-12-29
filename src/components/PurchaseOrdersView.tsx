@@ -32,6 +32,8 @@ import {
   filterPurchaseOrders,
   createPurchaseOrder,
   changeLineItemProduct,
+  isPOApproved,
+  getPOActionVisibility,
   formatINR,
 } from '../utils/purchaseOrders';
 import { ItemRecord } from '../types/itemManagement';
@@ -495,6 +497,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   };
 
   const handleDownloadPO = (po: PurchaseOrder) => {
+    if (!isPOApproved(po)) return;
     const poCompany = getActiveCompanyProfile(companyProfiles, po.companyProfileId);
     downloadPurchaseOrderPdf(po, currentUser.name, poCompany);
     setChangeToast({
@@ -1530,8 +1533,11 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredOrders.map((po, poIdx) => {
-                  const isPendingApproval = po.status === 'Pending Approval' || po.status === 'Draft';
-                  const isApproved = !isPendingApproval;
+                  const rowActions = getPOActionVisibility(po, {
+                    canDeletePO: Boolean(canDeletePO && onDeletePO),
+                    hasReceivingRoute: Boolean(onNavigateToReceiving),
+                  });
+                  const isApproved = isPOApproved(po);
                   const isDispatched =
                     po.status === 'Complete Receiving' || po.status === 'Closed';
                   const isKbActive = poIdx === activePoRowIndex;
@@ -1593,7 +1599,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                       </td>
                       <td className="py-3 px-4 sm:px-5 text-center whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5 justify-center">
-                          {activeTab === 'Pending Approval' ? (
+                          {!isApproved ? (
                             <>
                               <button
                                 type="button"
@@ -1620,26 +1626,6 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                                 Approve
                               </button>
                             </>
-                          ) : isApproved ? (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setViewModalTab('document');
-                                  setViewingPo(po);
-                                }}
-                                className="px-2.5 py-1 bg-white border border-[#115e38] text-[#115e38] hover:bg-emerald-50/60 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
-                              >
-                                View
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadPO(po)}
-                                className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
-                              >
-                                Download
-                              </button>
-                            </>
                           ) : (
                             <>
                               <button
@@ -1652,16 +1638,18 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                               >
                                 View
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadPO(po)}
-                                className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
-                              >
-                                Download
-                              </button>
+                              {rowActions.canDownloadPdf && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadPO(po)}
+                                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
+                                >
+                                  Download
+                                </button>
+                              )}
                             </>
                           )}
-                          {canDeletePO && onDeletePO && (
+                          {rowActions.canDelete && (
                             <button
                               type="button"
                               onClick={() => setDeleteTargetPo(po)}
@@ -1709,8 +1697,11 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         const sgstHalf = Number((viewingPo.totalGst - cgstHalf).toFixed(2));
         const roundedGrand = Math.round(viewingPo.grandTotal);
         const roundOff = Number((roundedGrand - viewingPo.grandTotal).toFixed(2));
-        const canApproveViewingPo =
-          viewingPo.status === 'Pending Approval' || viewingPo.status === 'Draft';
+        const modalActions = getPOActionVisibility(viewingPo, {
+          canDeletePO: Boolean(canDeletePO && onDeletePO),
+          hasReceivingRoute: Boolean(onNavigateToReceiving),
+        });
+        const effectiveModalTab = modalActions.canViewDebitCreditLedger ? viewModalTab : 'document';
 
         return (
           <div
@@ -1737,7 +1728,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                       className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
                         viewingPo.status === 'Complete Receiving' || viewingPo.status === 'Closed'
                           ? 'bg-slate-100 text-slate-800 border-slate-300'
-                          : viewingPo.status === 'Pending Approval' || viewingPo.status === 'Draft'
+                          : !isPOApproved(viewingPo)
                           ? 'bg-amber-50 text-amber-800 border-amber-200'
                           : 'bg-emerald-50 text-[#115e38] border-emerald-200'
                       }`}
@@ -1759,23 +1750,27 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                     <Pencil className="w-3.5 h-3.5" />
                     <span>Edit</span>
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Print</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadPO(viewingPo)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>PDF</span>
-                  </button>
-                  {canApproveViewingPo && (
+                  {modalActions.canPrint && (
+                    <button
+                      type="button"
+                      onClick={() => window.print()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Print</span>
+                    </button>
+                  )}
+                  {modalActions.canDownloadPdf && (
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPO(viewingPo)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>PDF</span>
+                    </button>
+                  )}
+                  {modalActions.canApprove && (
                     <button
                       type="button"
                       onClick={() => handleApprovePO(viewingPo.id)}
@@ -1785,12 +1780,12 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                       <span>Approve</span>
                     </button>
                   )}
-                  {onNavigateToReceiving && viewingPo.status !== 'Closed' && (
+                  {modalActions.canConvertToBill && (
                     <button
                       type="button"
                       onClick={() => {
                         setViewingPo(null);
-                        onNavigateToReceiving();
+                        onNavigateToReceiving?.();
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-50 border border-emerald-200 hover:bg-emerald-100 text-[#115e38] rounded-lg text-xs font-semibold cursor-pointer"
                     >
@@ -1809,36 +1804,38 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 </div>
               </div>
 
-              {/* Sub-Tab Switcher: PO Document vs Vendor Debit-Credit Ledger */}
+              {/* Sub-Tab Switcher: PO Document vs Vendor Debit-Credit Ledger (Ledger hidden until approved) */}
               <div className="px-5 py-2 border-b border-slate-200 bg-white flex items-center gap-2 print:hidden">
                 <button
                   type="button"
                   onClick={() => setViewModalTab('document')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    viewModalTab === 'document'
+                    effectiveModalTab === 'document'
                       ? 'bg-[#115e38] text-white'
                       : 'text-slate-600 hover:bg-slate-100'
                   }`}
                 >
                   Purchase Order Document
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setViewModalTab('ledger')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                    viewModalTab === 'ledger'
-                      ? 'bg-[#115e38] text-white'
-                      : 'text-slate-600 hover:bg-slate-100'
-                  }`}
-                >
-                  <Scale className="w-3.5 h-3.5" />
-                  <span>Vendor Debit-Credit Ledger</span>
-                </button>
+                {modalActions.canViewDebitCreditLedger && (
+                  <button
+                    type="button"
+                    onClick={() => setViewModalTab('ledger')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      effectiveModalTab === 'ledger'
+                        ? 'bg-[#115e38] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    }`}
+                  >
+                    <Scale className="w-3.5 h-3.5" />
+                    <span>Vendor Debit-Credit Ledger</span>
+                  </button>
+                )}
               </div>
 
               {/* Modal Body */}
               <div className="p-5 sm:p-6 overflow-y-auto space-y-5 flex-1">
-                {viewModalTab === 'document' ? (
+                {effectiveModalTab === 'document' ? (
                   <>
                     {/* Two-Column Vendor & Shipping Info Cards */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -2072,7 +2069,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  {canDeletePO && onDeletePO && (
+                  {modalActions.canDelete && (
                     <button
                       type="button"
                       onClick={() => setDeleteTargetPo(viewingPo)}

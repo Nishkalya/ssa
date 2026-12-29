@@ -27,6 +27,7 @@ import {
   buildTallyVoucherStatsRequestXml,
   EMPTY_VOUCHER_BREAKDOWN,
   parseTallyCostCentersXml,
+  parseTallyDayBookVouchersXml,
   parseTallyLedgersXml,
   parseTallyOutstandingBillsXml,
   parseTallyStockSummaryXml,
@@ -1597,6 +1598,9 @@ async function runTallyDataFetch(
     const voucherStats = vouchersResult.ok
       ? parseTallyVoucherStatsXml(vouchersResult.bodyText)
       : { ...EMPTY_VOUCHER_BREAKDOWN };
+    const vouchers = vouchersResult.ok
+      ? parseTallyDayBookVouchersXml(vouchersResult.bodyText)
+      : [];
 
     const totalLatencyMs = Date.now() - startedAt;
     const anyPartialError = partialWarnings.length > 0;
@@ -1613,6 +1617,7 @@ async function runTallyDataFetch(
       outstandingBills,
       stockSummary,
       costCenters,
+      vouchers,
       partialWarnings,
     };
 

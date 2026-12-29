@@ -33,6 +33,7 @@ import {
   deleteUser,
   updateUser,
   authenticateErpUser,
+  canAccessDeveloperConfig,
   canAccessModule,
   getDefaultLandingScreen,
   getPermittedModules,
@@ -1575,6 +1576,10 @@ export default function App() {
 
   // Billing & Punch to Tally handlers (persisted locally + synced to Supabase ssa_erp_store)
   const handleUpdateCloudConfig = (next: CloudErpConnectionConfig) => {
+    if (!canAccessDeveloperConfig(currentUser)) {
+      addToast('warning', 'Developer configuration settings are restricted to Admin users only.');
+      return;
+    }
     const { config: normalized } = normalizeCloudErpConfig(next);
     setCloudErpConfig(normalized);
     try {
@@ -3369,7 +3374,11 @@ export default function App() {
               <TallyDataView
                 cloudConfig={cloudErpConfig}
                 onNotify={addToast}
-                onOpenConnector={() => setActiveScreenId('billing-tally')}
+                onOpenConnector={
+                  canAccessDeveloperConfig(currentUser)
+                    ? () => setActiveScreenId('billing-tally')
+                    : undefined
+                }
               />
             ) : activeScreenId === 'billing-tally' ? (
               <BillingTallyView
@@ -3435,11 +3444,15 @@ export default function App() {
               <MarketingSalesView
                 currentUser={currentUser}
                 partyList={partyList}
+                itemsList={itemsList}
+                warehouseStock={warehouseStock}
                 stockIssues={marketingStockIssues}
                 invoices={marketingInvoices}
                 payments={marketingPayments}
                 onCreateInvoice={handleCreateMarketingInvoice}
                 onRecordPayment={handleRecordMarketingPayment}
+                onIssueStock={handleIssueMarketingStock}
+                onReturnStock={handleReturnMarketingStock}
               />
             ) : activeScreenId === 'marketing-sales-admin' ? (
               <MarketingSalesAdminView
@@ -3450,7 +3463,6 @@ export default function App() {
                 stockIssues={marketingStockIssues}
                 invoices={marketingInvoices}
                 payments={marketingPayments}
-                onIssueStock={handleIssueMarketingStock}
                 onReturnStock={handleReturnMarketingStock}
                 onRecordPayment={handleRecordMarketingPayment}
                 onEraseAllData={handleEraseAllMarketingData}

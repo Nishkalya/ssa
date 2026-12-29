@@ -41,7 +41,6 @@ interface MarketingSalesAdminViewProps {
   stockIssues: MarketingStockIssue[];
   invoices: MarketingInvoice[];
   payments: MarketingPaymentRecord[];
-  onIssueStock: (input: IssueStockInput) => { ok: boolean; error?: string };
   onReturnStock: (params: {
     employeeId: string;
     itemCode: string;
@@ -63,26 +62,10 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
   stockIssues,
   invoices,
   payments,
-  onIssueStock,
   onReturnStock,
   onRecordPayment,
 }) => {
   const [searchQuery, setSearchQuery] = useState('');
-
-  // Stock Issue modal state
-  const [isIssueModalOpen, setIsIssueModalOpen] = useState(false);
-  const [selectedEmployeeId, setSelectedEmployeeId] = useState('');
-  const [itemEntryMode, setItemEntryMode] = useState<'master' | 'manual'>('master');
-  const [selectedItemId, setSelectedItemId] = useState('');
-  const [manualCode, setManualCode] = useState('');
-  const [manualName, setManualName] = useState('');
-  const [manualSize, setManualSize] = useState('');
-  const [manualUom, setManualUom] = useState('PCS');
-  const [issueQty, setIssueQty] = useState('');
-  const [issueDate, setIssueDate] = useState(getTodayIsoDate());
-  const [issueNotes, setIssueNotes] = useState('');
-  const [allowOverride, setAllowOverride] = useState(false);
-  const [issueFormError, setIssueFormError] = useState<string | null>(null);
 
   // Employee Details modal state
   const [inspectEmployeeId, setInspectEmployeeId] = useState<string | null>(null);
@@ -123,75 +106,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
       .filter((s) => s.employeeId === inspectEmployeeId)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [inspectEmployeeId, stockIssues]);
-
-  const openIssueModal = (prefillEmployeeId?: string) => {
-    const defaultEmp = prefillEmployeeId || users[0]?.id || '';
-    setSelectedEmployeeId(defaultEmp);
-    if (activeItems.length > 0) {
-      setItemEntryMode('master');
-      setSelectedItemId(activeItems[0].id);
-    } else {
-      setItemEntryMode('manual');
-      setSelectedItemId('');
-    }
-    setManualCode('');
-    setManualName('');
-    setManualSize('');
-    setManualUom('PCS');
-    setIssueQty('');
-    setIssueDate(getTodayIsoDate());
-    setIssueNotes('');
-    setAllowOverride(false);
-    setIssueFormError(null);
-    setIsIssueModalOpen(true);
-  };
-
-  const selectedMasterItem = useMemo(
-    () => activeItems.find((i) => i.id === selectedItemId) || null,
-    [activeItems, selectedItemId]
-  );
-
-  const activeItemCode =
-    itemEntryMode === 'master'
-      ? (selectedMasterItem?.code || '').trim().toUpperCase()
-      : manualCode.trim().toUpperCase();
-
-  const currentMainStock = activeItemCode
-    ? Math.max(0, Number(warehouseStock[activeItemCode] ?? 0))
-    : 0;
-
-  const handleSubmitIssue = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIssueFormError(null);
-
-    const isMaster = itemEntryMode === 'master' && selectedMasterItem;
-    const payload: IssueStockInput = {
-      employeeId: selectedEmployeeId,
-      itemId: isMaster ? selectedMasterItem.id : undefined,
-      itemCode: isMaster ? selectedMasterItem.code : manualCode.trim().toUpperCase(),
-      itemName: isMaster ? selectedMasterItem.name : manualName.trim(),
-      itemSize: isMaster ? selectedMasterItem.size : manualSize.trim(),
-      uom: isMaster ? selectedMasterItem.uom : manualUom.trim() || 'PCS',
-      quantity: Number(issueQty),
-      issueDate,
-      notes: issueNotes.trim() || undefined,
-      allowMainStockOverride: allowOverride,
-    };
-
-    const validation = validateStockIssue(payload, warehouseStock);
-    if (!validation.valid) {
-      setIssueFormError(validation.error || 'Unable to issue stock.');
-      return;
-    }
-
-    const res = onIssueStock(payload);
-    if (!res.ok) {
-      setIssueFormError(res.error || 'Failed to issue stock.');
-      return;
-    }
-
-    setIsIssueModalOpen(false);
-  };
 
   const openPaymentModal = (inv: EnrichedMarketingInvoice) => {
     setPaymentTargetInvoice(inv);
@@ -247,17 +161,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
             Centralized real-time oversight of all field sales employees, main inventory stock
             validation, and collection performance.
           </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => openIssueModal()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer flex-1 sm:flex-none"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Stock Issue to Employee</span>
-          </button>
         </div>
       </section>
 
@@ -433,291 +336,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
         </div>
       </section>
 
-      {/* Stock Issue to Employee Modal */}
-      {isIssueModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="stock-issue-modal-title"
-        >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
-              <div>
-                <h3
-                  id="stock-issue-modal-title"
-                  className="text-base sm:text-lg font-bold text-slate-900"
-                >
-                  Stock Issue to Employee
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Allocate inventory to field sales staff with Main Inventory validation.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsIssueModalOpen(false)}
-                aria-label="Close stock issue modal"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSubmitIssue} className="overflow-y-auto p-5 space-y-4">
-              {issueFormError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <span>{issueFormError}</span>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Select Field Employee *
-                </label>
-                <select
-                  required
-                  value={selectedEmployeeId}
-                  onChange={(e) => {
-                    setSelectedEmployeeId(e.target.value);
-                    setIssueFormError(null);
-                  }}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white text-slate-800"
-                >
-                  {users.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.name} (ID: {u.userId}) — {u.role}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Item Source Switcher */}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-slate-700">Item Selection *</span>
-                {activeItems.length > 0 && (
-                  <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setItemEntryMode('master');
-                        setIssueFormError(null);
-                      }}
-                      className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
-                        itemEntryMode === 'master'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      Master Item
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setItemEntryMode('manual');
-                        setIssueFormError(null);
-                      }}
-                      className={`px-2.5 py-1 rounded-md font-medium cursor-pointer ${
-                        itemEntryMode === 'manual'
-                          ? 'bg-white text-slate-900 shadow-xs'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      Custom SKU
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {itemEntryMode === 'master' && activeItems.length > 0 ? (
-                <div>
-                  <select
-                    required
-                    value={selectedItemId}
-                    onChange={(e) => {
-                      setSelectedItemId(e.target.value);
-                      setIssueFormError(null);
-                    }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white text-slate-800"
-                  >
-                    {activeItems.map((it) => {
-                      const mainAvail = Math.max(
-                        0,
-                        Number(warehouseStock[it.code.trim().toUpperCase()] ?? 0)
-                      );
-                      return (
-                        <option key={it.id} value={it.id}>
-                          {it.name} ({it.code}) — Main Stock: {mainAvail} {it.uom}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Item Code / SKU *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={manualCode}
-                      onChange={(e) => {
-                        setManualCode(e.target.value);
-                        setIssueFormError(null);
-                      }}
-                      placeholder="e.g. SKU-101"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm uppercase font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Item Name *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={manualName}
-                      onChange={(e) => {
-                        setManualName(e.target.value);
-                        setIssueFormError(null);
-                      }}
-                      placeholder="e.g. Heavy Duty Valve"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Size / Spec
-                    </label>
-                    <input
-                      type="text"
-                      value={manualSize}
-                      onChange={(e) => setManualSize(e.target.value)}
-                      placeholder="e.g. 2 inch"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                      Unit (UoM)
-                    </label>
-                    <input
-                      type="text"
-                      value={manualUom}
-                      onChange={(e) => setManualUom(e.target.value)}
-                      placeholder="PCS"
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Live Main Inventory Validation Banner */}
-              {activeItemCode && (
-                <div
-                  className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 ${
-                    currentMainStock > 0
-                      ? 'border-emerald-200 bg-emerald-50/50 text-emerald-800'
-                      : 'border-amber-200 bg-amber-50/60 text-amber-900'
-                  }`}
-                >
-                  <span>
-                    Main Warehouse Stock for{' '}
-                    <span className="font-mono font-bold">{activeItemCode}</span>
-                  </span>
-                  <span className="font-bold tabular-nums">{currentMainStock} units</span>
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Issue Quantity *
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.01"
-                    required
-                    value={issueQty}
-                    onChange={(e) => {
-                      setIssueQty(e.target.value);
-                      setIssueFormError(null);
-                    }}
-                    placeholder="Enter units"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Issue Date *
-                  </label>
-                  <input
-                    type="date"
-                    required
-                    value={issueDate}
-                    onChange={(e) => setIssueDate(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Remarks / Challan Note
-                </label>
-                <input
-                  type="text"
-                  value={issueNotes}
-                  onChange={(e) => setIssueNotes(e.target.value)}
-                  placeholder="Optional dispatch notes"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              {/* Admin override toggle for opening/sample stock */}
-              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={allowOverride}
-                  onChange={(e) => {
-                    setAllowOverride(e.target.checked);
-                    setIssueFormError(null);
-                  }}
-                  className="mt-0.5 rounded border-slate-300 text-slate-900 focus:ring-slate-900"
-                />
-                <span className="text-xs text-slate-600 leading-relaxed">
-                  <span className="font-semibold text-slate-800">
-                    Direct Opening Allocation (Admin Override)
-                  </span>{' '}
-                  — Issue stock directly without requiring Main Warehouse GRN balance.
-                </span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsIssueModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Confirm Stock Issue</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* Employee Details Inspection Modal */}
       {inspectedEmployee && (
         <div
@@ -746,14 +364,6 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => openIssueModal(inspectedEmployee.employeeId)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Issue Stock</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => setInspectEmployeeId(null)}

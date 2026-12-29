@@ -10,6 +10,8 @@ import {
   reconcilePurchaseOrdersWithGRN,
   getAvailablePOsForReceiving,
   validateGrnSubmission,
+  isPOApproved,
+  getPOActionVisibility,
   formatINR,
 } from './purchaseOrders';
 import { POLineItem, PurchaseOrder } from '../types/purchaseOrders';
@@ -522,3 +524,54 @@ test('reconcilePurchaseOrdersWithGRN closes multiple linked POs from the same ve
   assert.equal(reconciled[1].items[0].qty, 4);
   assert.equal(reconciled[1].grandTotal, 120);
 });
+
+test('isPOApproved and getPOActionVisibility hide Print, PDF, Vendor Debit-Credit Ledger, and Convert to Bill until approved while keeping Delete accessible', () => {
+  for (const unapprovedStatus of ['Draft', 'Pending Approval'] as const) {
+    assert.equal(isPOApproved({ status: unapprovedStatus }), false);
+    const hidden = getPOActionVisibility(
+      { status: unapprovedStatus },
+      { canDeletePO: true, hasReceivingRoute: true }
+    );
+    assert.equal(hidden.canPrint, false);
+    assert.equal(hidden.canDownloadPdf, false);
+    assert.equal(hidden.canViewDebitCreditLedger, false);
+    assert.equal(hidden.canConvertToBill, false);
+    assert.equal(hidden.canApprove, true);
+    assert.equal(hidden.canDelete, true);
+  }
+
+  for (const approvedOpenStatus of [
+    'Pending Sending Vendor',
+    'Pending Receiving',
+    'Complete Receiving',
+  ] as const) {
+    assert.equal(isPOApproved({ status: approvedOpenStatus }), true);
+    const visible = getPOActionVisibility(
+      { status: approvedOpenStatus },
+      { canDeletePO: true, hasReceivingRoute: true }
+    );
+    assert.equal(visible.canPrint, true);
+    assert.equal(visible.canDownloadPdf, true);
+    assert.equal(visible.canViewDebitCreditLedger, true);
+    assert.equal(visible.canConvertToBill, true);
+    assert.equal(visible.canApprove, false);
+    assert.equal(visible.canDelete, true);
+  }
+
+  const closedVis = getPOActionVisibility(
+    { status: 'Closed' },
+    { canDeletePO: true, hasReceivingRoute: true }
+  );
+  assert.equal(closedVis.canPrint, true);
+  assert.equal(closedVis.canDownloadPdf, true);
+  assert.equal(closedVis.canViewDebitCreditLedger, true);
+  assert.equal(closedVis.canConvertToBill, false);
+  assert.equal(closedVis.canDelete, true);
+
+  const nonAdminVis = getPOActionVisibility(
+    { status: 'Pending Approval' },
+    { canDeletePO: false, hasReceivingRoute: true }
+  );
+  assert.equal(nonAdminVis.canDelete, false);
+});
+

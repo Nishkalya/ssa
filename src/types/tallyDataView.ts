@@ -4,7 +4,20 @@ export type TallyDataTab =
   | 'ledgers'
   | 'outstanding-bills'
   | 'stock-summary'
-  | 'cost-centers';
+  | 'cost-centers'
+  | 'day-book'
+  | 'trial-balance'
+  | 'godown-stock'
+  | 'gst-reports';
+
+export interface TallyDataModuleDefinition {
+  id: TallyDataTab;
+  label: string;
+  shortLabel: string;
+  description: string;
+  shortcutKey: string;
+  group: 'core' | 'reports';
+}
 
 export type TallyVoucherTypeFilter =
   | 'ALL'
@@ -52,6 +65,7 @@ export interface TallyStockSummaryItem {
   id: string;
   itemName: string;
   itemGroup: string;
+  godown?: string;
   unit: string;
   openingQty: number;
   inwardQty: number;
@@ -74,6 +88,56 @@ export interface TallyCostCenterItem {
   voucherCount: number;
   lastVoucherDate?: string; // YYYY-MM-DD
   voucherType?: string;
+}
+
+export interface TallyDayBookVoucherItem {
+  id: string;
+  date: string; // YYYY-MM-DD
+  voucherNumber: string;
+  voucherType: string;
+  partyName: string;
+  reference?: string;
+  narration?: string;
+  amount: number;
+  isCancelled?: boolean;
+}
+
+export interface TallyTrialBalanceRow {
+  id: string;
+  groupName: string;
+  ledgerCount: number;
+  openingDebit: number;
+  openingCredit: number;
+  periodDebit: number;
+  periodCredit: number;
+  closingDebit: number;
+  closingCredit: number;
+}
+
+export interface TallyGodownStockRow {
+  id: string;
+  godownName: string;
+  itemName: string;
+  itemGroup: string;
+  unit: string;
+  closingQty: number;
+  closingRate: number;
+  closingValue: number;
+  lastUpdatedDate?: string;
+}
+
+export interface TallyGstReportRow {
+  id: string;
+  name: string;
+  category: 'Tax Ledger' | 'GSTIN Party';
+  taxHead: string;
+  gstin?: string;
+  parentGroup: string;
+  debitTotal: number;
+  creditTotal: number;
+  netBalance: number;
+  balanceType: 'Dr' | 'Cr';
+  lastActivityDate?: string;
 }
 
 export interface TallyVoucherBreakdown {
@@ -100,6 +164,7 @@ export interface TallyDataSnapshot {
   outstandingBills: TallyOutstandingBillItem[];
   stockSummary: TallyStockSummaryItem[];
   costCenters: TallyCostCenterItem[];
+  vouchers?: TallyDayBookVoucherItem[];
   partialWarnings?: string[];
 }
 

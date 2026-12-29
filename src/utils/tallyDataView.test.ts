@@ -7,17 +7,27 @@ import {
   buildTallyStockSummaryRequestXml,
   buildTallyVoucherStatsRequestXml,
   createEmptyTallyDataSnapshot,
+  deriveGodownStockRows,
+  deriveGstReportRows,
+  deriveTrialBalanceRows,
   exportTallyTabToCsv,
   filterTallyCostCenters,
+  filterTallyDayBookVouchers,
+  filterTallyGodownStock,
+  filterTallyGstReports,
   filterTallyLedgers,
   filterTallyOutstandingBills,
   filterTallyStockSummary,
+  filterTallyTrialBalance,
+  getBillAgingBucket,
   parseTallyCostCentersXml,
+  parseTallyDayBookVouchersXml,
   parseTallyLedgersXml,
   parseTallyOutstandingBillsXml,
   parseTallyStockSummaryXml,
   parseTallyVoucherStatsXml,
   resolveSystemConnectivityDisplay,
+  TALLY_DATA_MODULES,
 } from './tallyDataView';
 
 test('TallyPrime XML request builders include company escaping and optional compact dates', () => {
@@ -304,4 +314,191 @@ test('resolveSystemConnectivityDisplay distinguishes live online latency from of
   assert.equal(degraded.state, 'degraded');
   assert.equal(degraded.isReachable, true);
 });
+
+test('TALLY_DATA_MODULES exposes 8 unique Tally modules with unique keyboard shortcuts 1-8', () => {
+  assert.equal(TALLY_DATA_MODULES.length, 8);
+  const ids = new Set(TALLY_DATA_MODULES.map((m) => m.id));
+  const keys = new Set(TALLY_DATA_MODULES.map((m) => m.shortcutKey));
+  assert.equal(ids.size, 8);
+  assert.equal(keys.size, 8);
+  assert.deepEqual(
+    TALLY_DATA_MODULES.map((m) => m.id),
+    [
+      'ledgers',
+      'outstanding-bills',
+      'stock-summary',
+      'cost-centers',
+      'day-book',
+      'trial-balance',
+      'godown-stock',
+      'gst-reports',
+    ]
+  );
+});
+
+test('parseTallyDayBookVouchersXml, getBillAgingBucket, and derived Tally reports (Trial Balance, Godown Stock, GST) compute cleanly', () => {
+  const dayBookXml = `
+    <COLLECTION>
+      <VOUCHER VCHTYPE="Sales">
+        <DATE>20261218</DATE>
+        <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+        <VOUCHERNUMBER>INV-104</VOUCHERNUMBER>
+        <PARTYLEDGERNAME>Sunil Meena</PARTYLEDGERNAME>
+        <REFERENCE>SO-22</REFERENCE>
+        <NARRATION>Spices wholesale dispatch</NARRATION>
+        <AMOUNT>-24500.00</AMOUNT>
+      </VOUCHER>
+      <VOUCHER VCHTYPE="Payment">
+        <DATE>20261220</DATE>
+        <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
+        <VOUCHERNUMBER>PAY-09</VOUCHERNUMBER>
+        <PARTYLEDGERNAME>Shree Shayma Masala</PARTYLEDGERNAME>
+        <ALLLEDGERENTRIES.LIST><AMOUNT>12000.00</AMOUNT></ALLLEDGERENTRIES.LIST>
+      </VOUCHER>
+    </COLLECTION>
+  `;
+  const vouchers = parseTallyDayBookVouchersXml(dayBookXml);
+  assert.equal(vouchers.length, 2);
+  // Sorted newest first
+  assert.equal(vouchers[0].voucherNumber, 'PAY-09');
+  assert.equal(vouchers[0].amount, 12000);
+  assert.equal(vouchers[1].voucherNumber, 'INV-104');
+  assert.equal(vouchers[1].amount, 24500);
+
+  const filteredVouchers = filterTallyDayBookVouchers(vouchers, {
+    searchQuery: 'sunil',
+    fromDate: '2026-12-01',
+    toDate: '2026-12-31',
+    voucherType: 'Sales',
+  });
+  assert.equal(filteredVouchers.length, 1);
+  assert.equal(filteredVouchers[0].voucherNumber, 'INV-104');
+
+  assert.equal(getBillAgingBucket(0), 'Current');
+  assert.equal(getBillAgingBucket(12), '1-30d');
+  assert.equal(getBillAgingBucket(45), '31-60d');
+  assert.equal(getBillAgingBucket(75), '61-90d');
+  assert.equal(getBillAgingBucket(120), '90+d');
+
+  const ledgers = parseTallyLedgersXml(`
+    <LEDGER NAME="Sunil Meena">
+      <PARENT>Sundry Debtors</PARENT>
+      <PARTYGSTIN>08AAACS1234F1Z2</PARTYGSTIN>
+      <OPENINGBALANCE>-5000</OPENINGBALANCE>
+      <TDEBITTOTAL>15000</TDEBITTOTAL>
+      <TCREDITTOTAL>10000</TCREDITTOTAL>
+      <CLOSINGBALANCE>-10000</CLOSINGBALANCE>
+    </LEDGER>
+    <LEDGER NAME="Output CGST @9%">
+      <PARENT>Duties &amp; Taxes</PARENT>
+      <OPENINGBALANCE>0</OPENINGBALANCE>
+      <TDEBITTOTAL>2000</TDEBITTOTAL>
+      <TCREDITTOTAL>9500</TCREDITTOTAL>
+      <CLOSINGBALANCE>7500</CLOSINGBALANCE>
+    </LEDGER>
+    <LEDGER NAME="Output SGST @9%">
+      <PARENT>Duties &amp; Taxes</PARENT>
+      <OPENINGBALANCE>0</OPENINGBALANCE>
+      <TDEBITTOTAL>2000</TDEBITTOTAL>
+      <TCREDITTOTAL>9500</TCREDITTOTAL>
+      <CLOSINGBALANCE>7500</CLOSINGBALANCE>
+    </LEDGER>
+  `);
+
+  const tb = deriveTrialBalanceRows(ledgers);
+  assert.equal(tb.length, 2);
+  const dutiesRow = tb.find((r) => r.groupName === 'Duties & Taxes');
+  assert.ok(dutiesRow);
+  assert.equal(dutiesRow.ledgerCount, 2);
+  assert.equal(dutiesRow.closingCredit, 15000);
+  assert.equal(
+    filterTallyTrialBalance(tb, { searchQuery: 'debtor', fromDate: '', toDate: '', voucherType: 'ALL' })
+      .length,
+    1
+  );
+
+  const gstRows = deriveGstReportRows(ledgers);
+  assert.equal(gstRows.length, 3);
+  assert.equal(gstRows[0].category, 'Tax Ledger');
+  assert.equal(gstRows[0].taxHead, 'CGST');
+  assert.equal(gstRows[2].category, 'GSTIN Party');
+  assert.equal(
+    filterTallyGstReports(gstRows, { searchQuery: '08AAACS', fromDate: '', toDate: '', voucherType: 'ALL' })
+      .length,
+    1
+  );
+
+  const stock = parseTallyStockSummaryXml(`
+    <STOCKITEM NAME="Cardamom">
+      <PARENT>Spices</PARENT>
+      <GODOWNNAME>Jaipur Central Godown</GODOWNNAME>
+      <BASEUNITS>KGS</BASEUNITS>
+      <CLOSINGBALANCE>25 KGS</CLOSINGBALANCE>
+      <CLOSINGRATE>1800</CLOSINGRATE>
+      <CLOSINGVALUE>45000</CLOSINGVALUE>
+    </STOCKITEM>
+    <STOCKITEM NAME="Turmeric">
+      <PARENT>Spices</PARENT>
+      <BASEUNITS>KGS</BASEUNITS>
+      <CLOSINGBALANCE>40 KGS</CLOSINGBALANCE>
+      <CLOSINGRATE>180</CLOSINGRATE>
+      <CLOSINGVALUE>7200</CLOSINGVALUE>
+    </STOCKITEM>
+  `);
+  const godownRows = deriveGodownStockRows(stock);
+  assert.equal(godownRows.length, 2);
+  assert.equal(godownRows[0].godownName, 'Jaipur Central Godown');
+  assert.equal(godownRows[1].godownName, 'Main Location');
+  assert.equal(
+    filterTallyGodownStock(
+      godownRows,
+      { searchQuery: '', fromDate: '', toDate: '', voucherType: 'ALL' },
+      'Jaipur Central Godown'
+    ).length,
+    1
+  );
+
+  // Verify CSV exports for all 4 new tabs
+  assert.match(
+    exportTallyTabToCsv('day-book', {
+      ledgers,
+      outstandingBills: [],
+      stockSummary: stock,
+      costCenters: [],
+      dayBookVouchers: vouchers,
+    }),
+    /^Date,Voucher No,Voucher Type,Party Name/
+  );
+  assert.match(
+    exportTallyTabToCsv('trial-balance', {
+      ledgers,
+      outstandingBills: [],
+      stockSummary: stock,
+      costCenters: [],
+      trialBalance: tb,
+    }),
+    /^Account Group,Ledgers,Opening Dr,Opening Cr/
+  );
+  assert.match(
+    exportTallyTabToCsv('godown-stock', {
+      ledgers,
+      outstandingBills: [],
+      stockSummary: stock,
+      costCenters: [],
+      godownStock: godownRows,
+    }),
+    /^Godown \/ Location,Stock Item,Group/
+  );
+  assert.match(
+    exportTallyTabToCsv('gst-reports', {
+      ledgers,
+      outstandingBills: [],
+      stockSummary: stock,
+      costCenters: [],
+      gstReports: gstRows,
+    }),
+    /^Name,Category,Tax Head,GSTIN/
+  );
+});
+
 

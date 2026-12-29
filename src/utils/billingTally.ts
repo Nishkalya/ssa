@@ -1,6 +1,7 @@
 import {
   BillingReconciliationRow,
   BillingTallyMetrics,
+  BillingVoucherLineItem,
   CloudErpConnectionConfig,
   CloudErpVoucherRecord,
   CloudMatchState,
@@ -109,6 +110,29 @@ export function buildLocalBillingVouchers(
     const sourceRef = [...poList, bill.rcvNumber].filter(Boolean).join(' · ') || 'Direct GRN';
     const pay = computePaymentMetrics(bill.id, totalAmount, input.paymentTransactions);
 
+    const billLineItems: BillingVoucherLineItem[] = (bill.items || []).map((item, idx) => {
+      const qty = Number(item.receivedQuantity ?? item.orderedQuantity ?? 0) || 0;
+      const rate = Number(item.receivedRate ?? item.orderedRate ?? 0) || 0;
+      const taxableAmount = round2(qty * rate);
+      const gstPct = Number(item.gstPercent) || 0;
+      const lineGst = round2((taxableAmount * gstPct) / 100);
+      const lineTotal = round2(Number(item.amount) || taxableAmount + lineGst);
+      return {
+        id: item.id || `${bill.id}-line-${idx + 1}`,
+        itemCode: item.itemCode || undefined,
+        itemName: item.itemName,
+        itemSize: item.itemSize || undefined,
+        uom: item.uom || 'PCS',
+        quantity: qty,
+        rate,
+        taxableAmount,
+        gstPercent: gstPct,
+        gstAmount: lineGst,
+        lineTotal,
+        referenceNo: item.poNumber || undefined,
+      };
+    });
+
     vouchers.push({
       id: bill.id,
       voucherNo: bill.billNumber,
@@ -119,6 +143,7 @@ export function buildLocalBillingVouchers(
       partyGstin: findPartyGstin(bill.vendorName, input.partyList),
       sourceRef,
       referenceTags,
+      lineItems: billLineItems,
       subtotal,
       cgstAmount,
       sgstAmount,
@@ -153,6 +178,29 @@ export function buildLocalBillingVouchers(
       .join(' · ');
     const pay = computePaymentMetrics(so.id, totalAmount, input.paymentTransactions);
 
+    const saleLineItems: BillingVoucherLineItem[] = (so.items || []).map((item, idx) => {
+      const qty = Number(item.qty) || 0;
+      const rate = Number(item.rate) || 0;
+      const taxableAmount = round2(qty * rate);
+      const gstPct = Number(item.gstPercent) || 0;
+      const lineGst = round2((taxableAmount * gstPct) / 100);
+      const lineTotal = round2(Number(item.amount) || taxableAmount + lineGst);
+      return {
+        id: item.id || `${so.id}-line-${idx + 1}`,
+        itemCode: item.itemCode || undefined,
+        itemName: item.itemName,
+        itemSize: item.itemSize || undefined,
+        uom: item.uom || 'PCS',
+        quantity: qty,
+        rate,
+        taxableAmount,
+        gstPercent: gstPct,
+        gstAmount: lineGst,
+        lineTotal,
+        referenceNo: so.soNumber,
+      };
+    });
+
     vouchers.push({
       id: so.id,
       voucherNo: invoiceNo,
@@ -161,8 +209,10 @@ export function buildLocalBillingVouchers(
       date: normalizeIsoDate(so.orderDate),
       partyName: so.customerName,
       partyGstin: findPartyGstin(so.customerName, input.partyList),
+      deliveryAddress: so.deliveryAddress || undefined,
       sourceRef,
       referenceTags,
+      lineItems: saleLineItems,
       subtotal,
       cgstAmount,
       sgstAmount,
@@ -172,6 +222,7 @@ export function buildLocalBillingVouchers(
       ...pay,
       createdBy: so.createdBy,
       createdAt: so.createdAt,
+      remarks: so.remarks || undefined,
       narration: `Sales Invoice ${invoiceNo} for ${so.customerName} (${sourceRef})`,
     });
   }
@@ -195,6 +246,21 @@ export function buildLocalBillingVouchers(
     const ledgerDocId = `dn-ledger-${note.id}`;
     const pay = computePaymentMetrics(ledgerDocId, totalAmount, input.paymentTransactions);
 
+    const noteLineItems: BillingVoucherLineItem[] = [
+      {
+        id: `${ledgerDocId}-line-1`,
+        itemName: note.particulars || `Debit Note Adjustment (${note.voucherNo})`,
+        uom: 'NOS',
+        quantity: 1,
+        rate: totalAmount,
+        taxableAmount: totalAmount,
+        gstPercent: 0,
+        gstAmount: 0,
+        lineTotal: totalAmount,
+        referenceNo: note.linkedBillNumber || note.linkedPoNumber || note.voucherNo,
+      },
+    ];
+
     vouchers.push({
       id: ledgerDocId,
       voucherNo: note.voucherNo,
@@ -205,6 +271,7 @@ export function buildLocalBillingVouchers(
       partyGstin: findPartyGstin(note.partyName, input.partyList),
       sourceRef,
       referenceTags,
+      lineItems: noteLineItems,
       subtotal: totalAmount,
       cgstAmount: 0,
       sgstAmount: 0,
@@ -214,6 +281,7 @@ export function buildLocalBillingVouchers(
       ...pay,
       createdBy: note.createdBy,
       createdAt: note.createdAt,
+      remarks: note.remarks || undefined,
       narration: `Debit Note ${note.voucherNo} · ${note.particulars}`,
     });
   }
@@ -221,6 +289,14 @@ export function buildLocalBillingVouchers(
   return vouchers.sort(
     (a, b) => b.date.localeCompare(a.date) || a.voucherNo.localeCompare(b.voucherNo)
   );
+}
+
+/**
+ * Determines whether a billing reconciliation row has cleared verification/mismatch
+ * checks and is eligible to be punched to Tally from inside the invoice inspection modal.
+ */
+export function canPunchBillingRow(row: BillingReconciliationRow): boolean {
+  return row.syncStatus === 'Verified' || row.syncStatus === 'Punched to Tally';
 }
 
 /**

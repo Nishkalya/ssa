@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildLocalBillingVouchers,
   calculateBillingTallyMetrics,
+  canPunchBillingRow,
   generateTallyJsonPackage,
   generateTallyPrimeXml,
   normalizeCloudErpPayload,
@@ -284,3 +285,86 @@ test('generateTallyPrimeXml and generateTallyJsonPackage package Purchase, Sales
   assert.equal(normalized[0].voucherNo, 'BILL-001');
   assert.equal(normalized[0].totalAmount, 10500);
 });
+
+test('buildLocalBillingVouchers preserves full invoice line items and canPunchBillingRow enforces verification before punching', () => {
+  const salesWithLines: SaleOrder[] = [
+    {
+      ...SALE_ORDERS[0],
+      items: [
+        {
+          id: 'sol-1',
+          itemCode: 'ITM-501',
+          itemName: 'Premium Cardamom 1kg',
+          itemSize: '1 KG',
+          rate: 2000,
+          gstPercent: 5,
+          uom: 'PKT',
+          qty: 10,
+          amount: 21000,
+        },
+      ],
+    },
+  ];
+  const locals = buildLocalBillingVouchers({
+    vendorBills: VENDOR_BILLS,
+    saleOrders: salesWithLines,
+    debitCreditNotes: NOTES,
+    partyList: PARTIES,
+    paymentTransactions: PAYMENTS,
+  });
+
+  const sales = locals.find((v) => v.voucherNo === 'INV-SO-201');
+  assert.ok(sales);
+  assert.equal(sales.lineItems?.length, 1);
+  assert.equal(sales.lineItems?.[0].itemName, 'Premium Cardamom 1kg');
+  assert.equal(sales.lineItems?.[0].quantity, 10);
+
+  const debitNote = locals.find((v) => v.voucherNo === 'DN-001');
+  assert.equal(debitNote?.lineItems?.length, 1);
+
+  const rowsPending = reconcileLocalWithCloudErp(locals, [], false, []);
+  const pendingSales = rowsPending.find((r) => r.local.voucherNo === 'INV-SO-201');
+  assert.ok(pendingSales);
+  assert.equal(pendingSales.syncStatus, 'Pending');
+  assert.equal(canPunchBillingRow(pendingSales), false);
+
+  const rowsVerified = reconcileLocalWithCloudErp(locals, [], false, [
+    {
+      id: 'so-1',
+      voucherId: 'so-1',
+      voucherNo: 'INV-SO-201',
+      category: 'Sales Invoice',
+      status: 'Verified',
+      verifiedBy: 'Vishal',
+      verifiedAt: '2026-12-16T09:00:00.000Z',
+    },
+  ]);
+  const verifiedSales = rowsVerified.find((r) => r.local.voucherNo === 'INV-SO-201');
+  assert.ok(verifiedSales);
+  assert.equal(canPunchBillingRow(verifiedSales), true);
+
+  const rowsMismatch = reconcileLocalWithCloudErp(
+    locals,
+    [
+      {
+        id: 'cl-mismatch',
+        voucherNo: 'INV-SO-201',
+        category: 'Sales Invoice',
+        date: '2026-12-12',
+        partyName: 'Apex Mart',
+        sourceRef: 'SO-201',
+        subtotal: 19000,
+        gstAmount: 950,
+        totalAmount: 19950,
+        syncedAt: '2026-12-16T09:00:00.000Z',
+      },
+    ],
+    true,
+    []
+  );
+  const mismatchSales = rowsMismatch.find((r) => r.local.voucherNo === 'INV-SO-201');
+  assert.ok(mismatchSales);
+  assert.equal(mismatchSales.syncStatus, 'Mismatch');
+  assert.equal(canPunchBillingRow(mismatchSales), false);
+});
+
