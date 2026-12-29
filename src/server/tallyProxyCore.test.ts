@@ -342,3 +342,92 @@ test('auto-upgrades legacy 103.49.124.155:9472 targetUrl to 103.49.124.156:9472 
   assert.equal(snapshot.connectivity, 'degraded');
   assert.equal(Array.isArray(snapshot.ledgers) ? snapshot.ledgers.length : 0, 1);
 });
+
+test('2-stage health probe distinguishes TALLY_MODAL_BLOCKED, TALLY_COMPANY_NOT_LOADED, and live loaded Shobhit Enterprises', async () => {
+  // 1. Stage 1 GET / succeeds ("TallyPrime Server is Running"), Stage 2 POST times out -> TALLY_MODAL_BLOCKED
+  const modalBlockedFetch = async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'GET') {
+      return new Response('<RESPONSE>TallyPrime Server is Running</RESPONSE>', {
+        status: 200,
+        headers: { 'content-type': 'text/xml' },
+      });
+    }
+    const err = new Error('The operation was aborted.');
+    err.name = 'AbortError';
+    throw err;
+  };
+
+  const blockedRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tallyProxy',
+      body: { action: 'test', mode: 'tally-xml-9000', companyName: 'Shobhit Enterprises' },
+    },
+    { __TALLY_PROXY_TRANSPORT: 'cloudflare-sockets' },
+    modalBlockedFetch
+  );
+  assert.equal(blockedRes.status, 200);
+  assert.equal(blockedRes.body?.ok, false);
+  assert.equal(blockedRes.body?.code, 'TALLY_MODAL_BLOCKED');
+  assert.equal(blockedRes.body?.listenerAlive, true);
+  assert.equal(blockedRes.body?.transport, 'cloudflare-sockets');
+
+  // 2. Stage 1 GET / succeeds, Stage 2 returns different company -> TALLY_COMPANY_NOT_LOADED
+  const wrongCompanyFetch = async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'GET') {
+      return new Response('<RESPONSE>TallyPrime Server is Running</RESPONSE>', {
+        status: 200,
+        headers: { 'content-type': 'text/xml' },
+      });
+    }
+    return new Response(
+      '<ENVELOPE><BODY><DATA><COLLECTION><COMPANY NAME="Demo Trading Co"><NAME>Demo Trading Co</NAME></COMPANY></COLLECTION></DATA></BODY></ENVELOPE>',
+      { status: 200, headers: { 'content-type': 'application/xml' } }
+    );
+  };
+
+  const missingCoRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tallyProxy',
+      body: { action: 'test', mode: 'tally-xml-9000', companyName: 'Shobhit Enterprises' },
+    },
+    {},
+    wrongCompanyFetch
+  );
+  assert.equal(missingCoRes.status, 200);
+  assert.equal(missingCoRes.body?.ok, false);
+  assert.equal(missingCoRes.body?.code, 'TALLY_COMPANY_NOT_LOADED');
+  assert.equal(missingCoRes.body?.listenerAlive, true);
+  assert.deepEqual(missingCoRes.body?.loadedCompanies, ['Demo Trading Co']);
+
+  // 3. Stage 1 GET / succeeds, Stage 2 returns Shobhit Enterprises -> OK
+  const readyFetch = async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'GET') {
+      return new Response('<RESPONSE>TallyPrime Server is Running</RESPONSE>', {
+        status: 200,
+        headers: { 'content-type': 'text/xml' },
+      });
+    }
+    return new Response(
+      '<ENVELOPE><BODY><DATA><COLLECTION><COMPANY NAME="Shobhit Enterprises"><NAME>Shobhit Enterprises</NAME></COMPANY></COLLECTION></DATA></BODY></ENVELOPE>',
+      { status: 200, headers: { 'content-type': 'application/xml' } }
+    );
+  };
+
+  const okRes = await handleTallyProxyRequest(
+    {
+      method: 'POST',
+      pathname: '/api/tallyProxy',
+      body: { action: 'test', mode: 'tally-xml-9000', companyName: 'Shobhit Enterprises' },
+    },
+    {},
+    readyFetch
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.body?.ok, true);
+  assert.equal(okRes.body?.code, 'OK');
+  assert.equal(okRes.body?.listenerAlive, true);
+  assert.equal(okRes.body?.activeCompanyMatched, true);
+  assert.deepEqual(okRes.body?.loadedCompanies, ['Shobhit Enterprises']);
+});

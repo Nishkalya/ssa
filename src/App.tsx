@@ -3366,7 +3366,11 @@ export default function App() {
                 onNotify={addToast}
               />
             ) : activeScreenId === 'tally-data-view' ? (
-              <TallyDataView cloudConfig={cloudErpConfig} onNotify={addToast} />
+              <TallyDataView
+                cloudConfig={cloudErpConfig}
+                onNotify={addToast}
+                onOpenConnector={() => setActiveScreenId('billing-tally')}
+              />
             ) : activeScreenId === 'billing-tally' ? (
               <BillingTallyView
                 vendorBills={vendorBills}

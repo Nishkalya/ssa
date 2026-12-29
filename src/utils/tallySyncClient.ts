@@ -17,6 +17,7 @@ export interface ServerProxyInfo {
   ok: boolean;
   proxy: string;
   route: string;
+  transport?: 'cloudflare-sockets' | 'fetch';
   timeoutMs: number;
   allowedHosts: string[];
   profile: {
@@ -139,7 +140,7 @@ export async function fetchServerProxyInfo(): Promise<ServerProxyInfo | null> {
 export async function testTallyConnection(
   config: CloudErpConnectionConfig
 ): Promise<TallyConnectionDiagnostic> {
-  const { targetUrl, mode } = resolveActiveSyncTarget(config);
+  const { targetUrl, mode, companyName } = resolveActiveSyncTarget(config);
 
   try {
     const resp = await fetchWithTimeout(
@@ -153,6 +154,7 @@ export async function testTallyConnection(
         body: JSON.stringify({
           action: 'test',
           targetUrl: targetUrl || undefined,
+          companyName: companyName || undefined,
           mode,
         }),
       },
@@ -307,7 +309,7 @@ export async function fetchTallyFinancialData(params: {
           toDate: params.toDate || undefined,
         }),
       },
-      22000
+      28000
     );
 
     const parsed = await parseProxyJsonResponse<

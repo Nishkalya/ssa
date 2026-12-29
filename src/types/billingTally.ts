@@ -32,7 +32,9 @@ export type SyncDiagnosticCode =
   | 'TALLY_CONN_REFUSED'
   | 'TALLY_UNREACHABLE'
   | 'TALLY_EMPTY_RESPONSE'
-  | 'TALLY_HTTP_ERROR';
+  | 'TALLY_HTTP_ERROR'
+  | 'TALLY_MODAL_BLOCKED'
+  | 'TALLY_COMPANY_NOT_LOADED';
 
 export interface CloudErpConnectionConfig {
   connected: boolean;
@@ -62,6 +64,11 @@ export interface TallyConnectionDiagnostic {
   summary: string;
   actionHint: string;
   voucherCount?: number;
+  elapsedMs?: number;
+  listenerAlive?: boolean;
+  loadedCompanies?: string[];
+  activeCompanyMatched?: boolean;
+  transport?: 'cloudflare-sockets' | 'fetch';
 }
 
 export interface CloudErpVoucherRecord {

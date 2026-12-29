@@ -39,8 +39,49 @@ export function isLegacyShobhitEndpoint(rawUrl?: string | null): boolean {
     normalized === '103.49.124.155:9472' ||
     normalized === 'http://103.49.124.155' ||
     normalized === 'https://103.49.124.155' ||
-    normalized === '103.49.124.155'
+    normalized === '103.49.124.155' ||
+    normalized === 'http://103.49.124.156:9000' ||
+    normalized === 'https://103.49.124.156:9000' ||
+    normalized === '103.49.124.156:9000' ||
+    normalized === 'http://103.49.124.156' ||
+    normalized === 'https://103.49.124.156' ||
+    normalized === '103.49.124.156'
   );
+}
+
+/**
+ * Normalizes user-typed host/URL inputs (e.g. "103.49.124.156:9472" or "shobhit.tallycloud.in")
+ * by prepending the expected http:// or https:// scheme when omitted.
+ */
+export function normalizeConnectorUrlInput(
+  rawUrl: string | null | undefined,
+  defaultProtocol: 'http:' | 'https:' = 'http:'
+): string {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed.replace(/\/+$/, '');
+  }
+  return `${defaultProtocol}//${trimmed.replace(/^\/+/, '').replace(/\/+$/, '')}`;
+}
+
+/**
+ * Detects whether a URL points to a TallyCloud TSPlus/HTML5 remote desktop portal
+ * (which serves a browser login page rather than a JSON voucher REST API).
+ */
+export function isTallyCloudWebPortalUrl(rawUrl?: string | null): boolean {
+  const normalized = normalizeConnectorUrlInput(rawUrl, 'https:');
+  if (!normalized) return false;
+  try {
+    const parsed = new URL(normalized);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase().replace(/\/+$/, '');
+    const isTallyCloudHost = host === 'tallycloud.in' || host.endsWith('.tallycloud.in');
+    if (!isTallyCloudHost) return false;
+    return path === '' || path.endsWith('.html') || path.startsWith('/software');
+  } catch {
+    return false;
+  }
 }
 
 export function migrateLegacyShobhitConfig(
@@ -76,6 +117,15 @@ export function migrateLegacyShobhitConfig(
       migrated = true;
     }
     merged.gatewayAddress = SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress;
+  }
+
+  if (
+    merged.syncSource === 'cloud-json-api' &&
+    isTallyCloudWebPortalUrl(merged.endpointUrl) &&
+    Boolean(merged.tallyEndpointUrl?.trim())
+  ) {
+    merged.syncSource = 'tally-xml-9000';
+    migrated = true;
   }
 
   return { config: merged, migrated };
@@ -157,6 +207,57 @@ export function buildTallyPingRequestXml(): string {
     </DESC>
   </BODY>
 </ENVELOPE>`;
+}
+
+/**
+ * Recognizes TallyPrime's native HTTP GET / liveness banner:
+ * `<RESPONSE>TallyPrime Server is Running</RESPONSE>`.
+ */
+export function isTallyRunningBanner(bodyText: string): boolean {
+  return /<RESPONSE>\s*Tally(?:Prime)?\s+Server\s+is\s+Running\s*<\/RESPONSE>/i.test(
+    String(bodyText || '')
+  );
+}
+
+/**
+ * Extracts loaded company names from TallyPrime's `List of Companies` XML response.
+ */
+export function parseTallyCompanyListXml(xmlText: string): string[] {
+  if (!xmlText || typeof xmlText !== 'string') return [];
+  const companies: string[] = [];
+  const seen = new Set<string>();
+
+  const addCompany = (raw: string) => {
+    const cleaned = decodeXmlEntities(String(raw || '').trim());
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      companies.push(cleaned);
+    }
+  };
+
+  // Match <COMPANY NAME="...">...</COMPANY> blocks
+  const companyBlockRegex = /<COMPANY\b([^>]*)>([\s\S]*?)<\/COMPANY>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = companyBlockRegex.exec(xmlText)) !== null) {
+    const attrs = match[1] || '';
+    const inner = match[2] || '';
+    const attrNameMatch = attrs.match(/\bNAME="([^"]+)"/i);
+    const innerName = extractXmlTag(inner, 'NAME');
+    if (attrNameMatch?.[1]) addCompany(attrNameMatch[1]);
+    else if (innerName) addCompany(innerName);
+  }
+
+  // Fallback for <COMPANYNAME>...</COMPANYNAME> or <SVCURRENTCOMPANY>
+  if (companies.length === 0) {
+    const companyNameRegex = /<COMPANYNAME\b[^>]*>([\s\S]*?)<\/COMPANYNAME>/gi;
+    while ((match = companyNameRegex.exec(xmlText)) !== null) {
+      addCompany(match[1]);
+    }
+  }
+
+  return companies;
 }
 
 function extractXmlTag(block: string, tagName: string): string {

@@ -17,6 +17,7 @@ import {
   parseTallyOutstandingBillsXml,
   parseTallyStockSummaryXml,
   parseTallyVoucherStatsXml,
+  resolveSystemConnectivityDisplay,
 } from './tallyDataView';
 
 test('TallyPrime XML request builders include company escaping and optional compact dates', () => {
@@ -251,3 +252,56 @@ test('filter functions apply search, date range, and voucher type filters accura
   assert.match(csv, /^Bill Ref,Party Name,Type,Voucher Type/);
   assert.match(csv, /PUR-2,Vendor A,Payable,Purchase/);
 });
+
+test('resolveSystemConnectivityDisplay distinguishes live online latency from offline timeouts and empty replies', () => {
+  const checking = resolveSystemConnectivityDisplay({
+    isSyncing: false,
+    isCheckingLink: true,
+    liveStatus: 'checking',
+    liveLatencyMs: null,
+  });
+  assert.equal(checking.state, 'checking');
+  assert.equal(checking.label, 'Checking...');
+  assert.equal(checking.isReachable, false);
+
+  const online = resolveSystemConnectivityDisplay({
+    isSyncing: false,
+    isCheckingLink: false,
+    liveStatus: 'online',
+    liveLatencyMs: 241,
+  });
+  assert.equal(online.state, 'online');
+  assert.equal(online.latencyLabel, '241 ms');
+  assert.equal(online.isReachable, true);
+
+  const offlineTimeout = resolveSystemConnectivityDisplay({
+    isSyncing: false,
+    isCheckingLink: false,
+    liveStatus: 'offline',
+    liveLatencyMs: 8004,
+    diagnosticCode: 'TALLY_TIMEOUT',
+    timeoutSec: 8,
+  });
+  assert.equal(offlineTimeout.state, 'offline');
+  assert.equal(offlineTimeout.latencyLabel, 'Timeout (8s)');
+  assert.equal(offlineTimeout.isReachable, false);
+
+  const offlineEmpty = resolveSystemConnectivityDisplay({
+    isSyncing: false,
+    isCheckingLink: false,
+    liveStatus: 'offline',
+    liveLatencyMs: 120,
+    diagnosticCode: 'TALLY_EMPTY_RESPONSE',
+  });
+  assert.equal(offlineEmpty.latencyLabel, 'Empty reply');
+
+  const degraded = resolveSystemConnectivityDisplay({
+    isSyncing: false,
+    isCheckingLink: false,
+    liveStatus: 'degraded',
+    liveLatencyMs: 1450,
+  });
+  assert.equal(degraded.state, 'degraded');
+  assert.equal(degraded.isReachable, true);
+});
+

@@ -10,6 +10,8 @@ import {
   buildTallyVoucherExportRequestXml,
   diagnoseBrowserSyncFailure,
   isHtmlPortalResponse,
+  isTallyRunningBanner,
+  parseTallyCompanyListXml,
   parseTallyImportResponse,
   parseTallyXmlVouchers,
   validateCloudJsonResponse,
@@ -188,11 +190,15 @@ export function resolveTallyProxyAction(input: ProxyRequestInput): TallyProxyRou
   return 'sync';
 }
 
-export function buildHealthPayload(cfg: ServerTallyEnvConfig): Record<string, unknown> {
+export function buildHealthPayload(
+  cfg: ServerTallyEnvConfig,
+  transport: 'cloudflare-sockets' | 'fetch' = 'fetch'
+): Record<string, unknown> {
   return {
     ok: true,
     proxy: 'active',
     route: '/api/tallyProxy',
+    transport,
     allowedMethods: [...ALLOWED_PROXY_METHODS],
     aliases: [
       '/api/TallyProxy',
@@ -447,10 +453,12 @@ function parseProxyPayload(input: ProxyRequestInput): {
 async function runTallyTest(
   params: Record<string, unknown>,
   envConfig: ServerTallyEnvConfig,
-  fetchImpl: ProxyFetchImpl
+  fetchImpl: ProxyFetchImpl,
+  transport: 'cloudflare-sockets' | 'fetch' = 'fetch'
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const mode: 'tally-xml-9000' | 'cloud-json-api' =
     params.mode === 'cloud-json-api' ? 'cloud-json-api' : 'tally-xml-9000';
+  const expectedCompany = String(params.companyName || '').trim() || envConfig.companyName;
   const resolvedRawUrl =
     String(params.targetUrl || '').trim() ||
     (mode === 'tally-xml-9000' ? envConfig.tallyXmlServerUrl : envConfig.tallyCloudUrl);
@@ -466,6 +474,7 @@ async function runTallyTest(
             ? validation.code
             : 'HTTP_ERROR',
         via: 'server-proxy',
+        transport,
         targetUrl: resolvedRawUrl,
         summary: validation.error || 'Invalid endpoint URL.',
         actionHint:
@@ -477,6 +486,254 @@ async function runTallyTest(
   const url = validation.normalizedUrl;
 
   try {
+    if (mode === 'tally-xml-9000') {
+      const probeStart = Date.now();
+      const stage1TimeoutMs = Math.min(envConfig.timeoutMs, 3500);
+      const stage2TimeoutMs = Math.min(envConfig.timeoutMs, 5500);
+
+      // Stage 1: Fast HTTP GET / liveness check (<RESPONSE>TallyPrime Server is Running</RESPONSE>)
+      const stage1 = await fetchBoundedWithTimeout(
+        url,
+        {
+          method: 'GET',
+          headers: {
+            Accept: 'application/xml, text/xml, */*',
+            Connection: 'close',
+          },
+        },
+        stage1TimeoutMs,
+        fetchImpl
+      );
+
+      if (stage1.status >= 300 && stage1.status < 400) {
+        return {
+          status: 200,
+          body: {
+            ok: false,
+            code: 'HTML_PORTAL_RESPONSE',
+            via: 'server-proxy',
+            transport,
+            listenerAlive: false,
+            targetUrl: url,
+            httpStatus: stage1.status,
+            contentType: stage1.contentType,
+            elapsedMs: stage1.elapsedMs,
+            summary: `${url} redirected (HTTP ${stage1.status}) to a web login page rather than returning TallyPrime XML.`,
+            actionHint:
+              'Verify TallyPrime XML Server URL points to Port 9472 (http://103.49.124.156:9472), not the shobhit.tallycloud.in browser portal.',
+          },
+        };
+      }
+
+      // If GET / is rejected only with 405 Method Not Allowed, proceed straight to Stage 2 POST.
+      // Any other transport/HTTP failure means the server/port itself is unreachable or returning HTTP errors.
+      const allowStage2AfterStage1 = stage1.status === 405;
+      if ((!stage1.ok || stage1.errorCode) && !allowStage2AfterStage1) {
+        const hasHttpStatus =
+          !stage1.errorCode ||
+          stage1.errorCode === 'TALLY_HTTP_ERROR' ||
+          (stage1.errorCode === 'TALLY_EMPTY_RESPONSE' &&
+            stage1.status >= 200 &&
+            stage1.status < 500);
+        return {
+          status: 200,
+          body: {
+            ...diagnoseBrowserSyncFailure({
+              targetUrl: url,
+              via: 'server-proxy',
+              error: stage1.errorCode
+                ? { code: stage1.errorCode, message: stage1.errorMessage }
+                : undefined,
+              httpStatus: hasHttpStatus ? stage1.status : undefined,
+              contentType: stage1.contentType,
+              responsePreview: stage1.bodyText,
+              timeoutMs: envConfig.timeoutMs,
+            }),
+            transport,
+            listenerAlive: false,
+            elapsedMs: stage1.elapsedMs,
+          },
+        };
+      }
+
+      let listenerAlive = false;
+      if (stage1.ok) {
+        if (isTallyRunningBanner(stage1.bodyText)) {
+          listenerAlive = true;
+        } else {
+          const stage1XmlCheck = validateTallyXmlResponse(stage1.bodyText, stage1.contentType);
+          if (!stage1XmlCheck.valid) {
+            return {
+              status: 200,
+              body: {
+                ok: false,
+                code: stage1XmlCheck.code || 'INVALID_XML',
+                via: 'server-proxy',
+                transport,
+                listenerAlive: false,
+                targetUrl: url,
+                httpStatus: stage1.status,
+                contentType: stage1.contentType,
+                elapsedMs: stage1.elapsedMs,
+                summary:
+                  stage1XmlCheck.reason || `Endpoint ${url} did not return valid TallyPrime XML.`,
+                actionHint:
+                  'Verify TallyPrime Client/Server & ODBC Server is enabled on port 9472 (F1 -> Settings -> Connectivity -> Client/Server configuration).',
+              },
+            };
+          }
+          listenerAlive = true;
+        }
+      }
+
+      // Stage 2: POST List of Companies XML to verify company thread is unblocked (no modal/EDU lock)
+      const stage2 = await fetchBoundedWithTimeout(
+        url,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/xml; charset=utf-8',
+            Accept: 'application/xml, text/xml, */*',
+            Connection: 'close',
+          },
+          body: buildTallyPingRequestXml(),
+        },
+        stage2TimeoutMs,
+        fetchImpl
+      );
+      const totalElapsedMs = Date.now() - probeStart;
+
+      if (!stage2.ok || stage2.errorCode) {
+        // Stage 1 proved port 9472 is running ("TallyPrime Server is Running"),
+        // but Stage 2 timed out or returned empty => TallyPrime is stuck on a modal / EDU / TVU popup!
+        if (
+          listenerAlive &&
+          (stage2.errorCode === 'TALLY_TIMEOUT' || stage2.errorCode === 'TALLY_EMPTY_RESPONSE')
+        ) {
+          return {
+            status: 200,
+            body: {
+              ok: false,
+              code: 'TALLY_MODAL_BLOCKED',
+              via: 'server-proxy',
+              transport,
+              listenerAlive: true,
+              targetUrl: url,
+              httpStatus: stage1.status,
+              contentType: stage1.contentType || 'application/xml',
+              elapsedMs: stage1.elapsedMs,
+              summary: `Port 9472 is reachable ("TallyPrime Server is Running"), but XML Export is blocked by an open popup, License/TVU limit screen, or Educational mode.`,
+              actionHint: `Open TallyCloud (${envConfig.serverName}), close any Client/Server configuration, About, or License/TVU popup (refresh Silver license if showing "TallyPrime EDU"), and leave "${expectedCompany}" open on Gateway of Tally.`,
+            },
+          };
+        }
+
+        const hasHttpStatus =
+          !stage2.errorCode ||
+          stage2.errorCode === 'TALLY_HTTP_ERROR' ||
+          (stage2.errorCode === 'TALLY_EMPTY_RESPONSE' &&
+            stage2.status >= 200 &&
+            stage2.status < 500);
+        return {
+          status: 200,
+          body: {
+            ...diagnoseBrowserSyncFailure({
+              targetUrl: url,
+              via: 'server-proxy',
+              error: stage2.errorCode
+                ? { code: stage2.errorCode, message: stage2.errorMessage }
+                : undefined,
+              httpStatus: hasHttpStatus ? stage2.status : undefined,
+              contentType: stage2.contentType,
+              responsePreview: stage2.bodyText,
+              timeoutMs: envConfig.timeoutMs,
+            }),
+            transport,
+            listenerAlive,
+            elapsedMs: totalElapsedMs,
+          },
+        };
+      }
+
+      const xmlCheck = validateTallyXmlResponse(stage2.bodyText, stage2.contentType);
+      if (!xmlCheck.valid) {
+        return {
+          status: 200,
+          body: {
+            ok: false,
+            code: xmlCheck.code || 'INVALID_XML',
+            via: 'server-proxy',
+            transport,
+            listenerAlive,
+            targetUrl: url,
+            httpStatus: stage2.status,
+            contentType: stage2.contentType,
+            elapsedMs: totalElapsedMs,
+            summary: xmlCheck.reason || `Endpoint ${url} did not return valid TallyPrime XML.`,
+            actionHint:
+              'Verify TallyPrime Client/Server & ODBC Server is enabled on port 9472 (F1 -> Settings -> Connectivity -> Client/Server configuration).',
+          },
+        };
+      }
+
+      const loadedCompanies = parseTallyCompanyListXml(stage2.bodyText);
+      const hasCompanyCollection = /<COLLECTION\b/i.test(stage2.bodyText);
+      const normalizedTarget = expectedCompany.toLowerCase();
+      const activeCompanyMatched =
+        loadedCompanies.length === 0
+          ? !hasCompanyCollection
+          : loadedCompanies.some((c) => {
+              const lc = c.toLowerCase();
+              return lc === normalizedTarget || lc.includes(normalizedTarget) || normalizedTarget.includes(lc);
+            });
+
+      if (hasCompanyCollection && !activeCompanyMatched) {
+        return {
+          status: 200,
+          body: {
+            ok: false,
+            code: 'TALLY_COMPANY_NOT_LOADED',
+            via: 'server-proxy',
+            transport,
+            listenerAlive: true,
+            loadedCompanies,
+            activeCompanyMatched: false,
+            targetUrl: url,
+            httpStatus: stage2.status,
+            contentType: stage2.contentType || 'application/xml',
+            elapsedMs: totalElapsedMs,
+            summary:
+              loadedCompanies.length > 0
+                ? `TallyPrime XML Server is running at ${url}, but "${expectedCompany}" is not loaded (open: ${loadedCompanies.join(', ')}).`
+                : `TallyPrime XML Server is running at ${url}, but no company is currently loaded.`,
+            actionHint: `Select and open "${expectedCompany}" in TallyPrime on ${envConfig.serverName} (Gateway of Tally), then retry Sync.`,
+          },
+        };
+      }
+
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          code: 'OK',
+          via: 'server-proxy',
+          transport,
+          listenerAlive: true,
+          loadedCompanies,
+          activeCompanyMatched: true,
+          targetUrl: url,
+          httpStatus: stage2.status,
+          contentType: stage2.contentType || 'application/xml',
+          elapsedMs: totalElapsedMs,
+          summary:
+            loadedCompanies.length > 0
+              ? `Connected to TallyPrime XML Server at ${url} — "${expectedCompany}" is loaded and ready (HTTP ${stage2.status}).`
+              : `Connected to TallyPrime XML Server at ${url} via /api/tallyProxy (HTTP ${stage2.status}).`,
+          actionHint: 'Ready for live voucher reconciliation, Tally Data View sync, and direct TallyPrime XML punching.',
+        },
+      };
+    }
+
     const cloudHeaders: Record<string, string> = {
       Accept: 'application/json, text/plain, */*',
     };
@@ -484,31 +741,15 @@ async function runTallyTest(
       cloudHeaders.Authorization = `Bearer ${envConfig.apiToken}`;
     }
 
-    const upstream =
-      mode === 'tally-xml-9000'
-        ? await fetchBoundedWithTimeout(
-            url,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/xml; charset=utf-8',
-                Accept: 'application/xml, text/xml, */*',
-                Connection: 'close',
-              },
-              body: buildTallyPingRequestXml(),
-            },
-            envConfig.timeoutMs,
-            fetchImpl
-          )
-        : await fetchBoundedWithTimeout(
-            url,
-            {
-              method: 'GET',
-              headers: cloudHeaders,
-            },
-            envConfig.timeoutMs,
-            fetchImpl
-          );
+    const upstream = await fetchBoundedWithTimeout(
+      url,
+      {
+        method: 'GET',
+        headers: cloudHeaders,
+      },
+      envConfig.timeoutMs,
+      fetchImpl
+    );
 
     if (upstream.status >= 300 && upstream.status < 400) {
       return {
@@ -517,6 +758,7 @@ async function runTallyTest(
           ok: false,
           code: 'HTML_PORTAL_RESPONSE',
           via: 'server-proxy',
+          transport,
           targetUrl: url,
           httpStatus: upstream.status,
           contentType: upstream.contentType,
@@ -547,42 +789,8 @@ async function runTallyTest(
             responsePreview: upstream.bodyText,
             timeoutMs: envConfig.timeoutMs,
           }),
+          transport,
           elapsedMs: upstream.elapsedMs,
-        },
-      };
-    }
-
-    if (mode === 'tally-xml-9000') {
-      const xmlCheck = validateTallyXmlResponse(upstream.bodyText, upstream.contentType);
-      if (!xmlCheck.valid) {
-        return {
-          status: 200,
-          body: {
-            ok: false,
-            code: xmlCheck.code || 'INVALID_XML',
-            via: 'server-proxy',
-            targetUrl: url,
-            httpStatus: upstream.status,
-            contentType: upstream.contentType,
-            elapsedMs: upstream.elapsedMs,
-            summary: xmlCheck.reason || `Endpoint ${url} did not return valid TallyPrime XML.`,
-            actionHint:
-              'Verify TallyPrime Client/Server & ODBC Server is enabled on port 9472 (F1 -> Settings -> Connectivity -> Client/Server configuration).',
-          },
-        };
-      }
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          code: 'OK',
-          via: 'server-proxy',
-          targetUrl: url,
-          httpStatus: upstream.status,
-          contentType: upstream.contentType || 'application/xml',
-          elapsedMs: upstream.elapsedMs,
-          summary: `Connected to TallyPrime XML Server at ${url} via /api/tallyProxy (HTTP ${upstream.status}).`,
-          actionHint: 'Ready for live voucher reconciliation and direct TallyPrime XML punching.',
         },
       };
     }
@@ -595,6 +803,7 @@ async function runTallyTest(
           ok: false,
           code: jsonCheck.code || 'INVALID_JSON',
           via: 'server-proxy',
+          transport,
           targetUrl: url,
           httpStatus: upstream.status,
           contentType: upstream.contentType,
@@ -616,6 +825,7 @@ async function runTallyTest(
         ok: true,
         code: 'OK',
         via: 'server-proxy',
+        transport,
         targetUrl: url,
         httpStatus: upstream.status,
         contentType: upstream.contentType || 'application/json',
@@ -635,6 +845,7 @@ async function runTallyTest(
           error: err,
           timeoutMs: envConfig.timeoutMs,
         }),
+        transport,
       },
     };
   }
@@ -1122,7 +1333,7 @@ async function runTallyDataFetch(
 
     // Run secondary XML exports sequentially with a bounded per-query timeout and circuit breaker
     // so single-user TallyPrime Silver (port 9472) never stalls on concurrent sockets.
-    const secondaryTimeoutMs = Math.min(envConfig.timeoutMs, 4500);
+    const secondaryTimeoutMs = Math.min(envConfig.timeoutMs, 6000);
     const isTransportFailure = (code?: string) =>
       code === 'TALLY_TIMEOUT' ||
       code === 'TALLY_CONN_REFUSED' ||
@@ -1130,27 +1341,38 @@ async function runTallyDataFetch(
       code === 'TALLY_EMPTY_RESPONSE';
 
     let circuitOpen = false;
-    const runSecondary = async (xmlBody: string) => {
+    const partialWarnings: string[] = [];
+    const runSecondary = async (label: string, xmlBody: string) => {
       if (circuitOpen) {
+        partialWarnings.push(`${label} skipped after transport timeout`);
         return { ok: false, bodyText: '', errorCode: 'TALLY_TIMEOUT' };
       }
       const res = await postTallyXml(xmlBody, secondaryTimeoutMs);
-      if (!res.ok && isTransportFailure(res.errorCode)) {
-        circuitOpen = true;
+      if (!res.ok) {
+        partialWarnings.push(
+          `${label} failed (${res.errorCode || `HTTP ${res.status}`})`
+        );
+        if (isTransportFailure(res.errorCode)) {
+          circuitOpen = true;
+        }
       }
       return res;
     };
 
     const billsResult = await runSecondary(
+      'Outstanding Bills',
       buildTallyOutstandingBillsRequestXml(effectiveCompany, fromDate, toDate)
     );
     const stockResult = await runSecondary(
+      'Stock Summary',
       buildTallyStockSummaryRequestXml(effectiveCompany, fromDate, toDate)
     );
     const costResult = await runSecondary(
+      'Cost Centers',
       buildTallyCostCentersRequestXml(effectiveCompany, fromDate, toDate)
     );
     const vouchersResult = await runSecondary(
+      'Voucher Stats',
       buildTallyVoucherStatsRequestXml(effectiveCompany, fromDate, toDate)
     );
 
@@ -1165,9 +1387,7 @@ async function runTallyDataFetch(
       : { ...EMPTY_VOUCHER_BREAKDOWN };
 
     const totalLatencyMs = Date.now() - startedAt;
-    const anyPartialError = [billsResult, stockResult, costResult, vouchersResult].some(
-      (r) => !r.ok
-    );
+    const anyPartialError = partialWarnings.length > 0;
 
     const snapshot = {
       companyName: effectiveCompany,
@@ -1181,6 +1401,7 @@ async function runTallyDataFetch(
       outstandingBills,
       stockSummary,
       costCenters,
+      partialWarnings,
     };
 
     return {
@@ -1193,7 +1414,9 @@ async function runTallyDataFetch(
         httpStatus: ledgersUpstream.status,
         latencyMs: totalLatencyMs,
         summary: `Synced ${ledgers.length} ledger(s), ${outstandingBills.length} outstanding bill(s), ${stockSummary.length} stock item(s), and ${costCenters.length} cost center(s) from ${effectiveCompany}.`,
-        actionHint: 'Tally Data View updated via /api/tally/data.',
+        actionHint: anyPartialError
+          ? `Partial sync (${partialWarnings.join('; ')}). Retry Sync Tally Data when TallyPrime Silver is idle on Gateway of Tally.`
+          : 'Tally Data View updated via /api/tally/data.',
         snapshot,
       },
     };
@@ -1325,11 +1548,14 @@ export async function handleTallyProxyRequest(
     params.targetUrl = envConfig.tallyXmlServerUrl;
   }
 
+  const transport: 'cloudflare-sockets' | 'fetch' =
+    env.__TALLY_PROXY_TRANSPORT === 'cloudflare-sockets' ? 'cloudflare-sockets' : 'fetch';
+
   if (action === 'health') {
-    return { status: 200, headers: jsonHeaders, body: buildHealthPayload(envConfig) };
+    return { status: 200, headers: jsonHeaders, body: buildHealthPayload(envConfig, transport) };
   }
   if (action === 'test') {
-    const result = await runTallyTest(params, envConfig, fetchImpl);
+    const result = await runTallyTest(params, envConfig, fetchImpl, transport);
     return { status: result.status, headers: jsonHeaders, body: result.body };
   }
   if (action === 'push') {

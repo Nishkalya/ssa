@@ -6,6 +6,7 @@ import {
   Boxes,
   Clock,
   Download,
+  ExternalLink,
   FileSpreadsheet,
   FolderTree,
   ReceiptText,
@@ -14,6 +15,7 @@ import {
   Search,
   Server,
   ShieldCheck,
+  SlidersHorizontal,
   Wifi,
   WifiOff,
   X,
@@ -33,12 +35,15 @@ import {
   filterTallyLedgers,
   filterTallyOutstandingBills,
   filterTallyStockSummary,
+  resolveSystemConnectivityDisplay,
   SYNC_FREQUENCY_MS,
   TALLY_DATA_SNAPSHOT_STORAGE_KEY,
   TALLY_DATA_SYNC_FREQ_STORAGE_KEY,
 } from '../utils/tallyDataView';
 import {
   isLegacyShobhitEndpoint,
+  migrateLegacyShobhitConfig,
+  normalizeConnectorUrlInput,
   SHOBHIT_ENTERPRISES_TALLY_PROFILE,
 } from '../utils/tallyConnector';
 import {
@@ -46,11 +51,13 @@ import {
   fetchTallyFinancialData,
   ServerProxyInfo,
   TALLY_DATA_PROXY_ENDPOINT,
+  testTallyConnection,
 } from '../utils/tallySyncClient';
 
 interface TallyDataViewProps {
   cloudConfig: CloudErpConnectionConfig;
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
+  onOpenConnector?: () => void;
 }
 
 const VOUCHER_TYPE_OPTIONS: { value: TallyVoucherTypeFilter; label: string }[] = [
@@ -100,13 +107,22 @@ function formatSyncTime(iso: string): string {
   });
 }
 
-export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNotify }) => {
+export const TallyDataView: React.FC<TallyDataViewProps> = ({
+  cloudConfig,
+  onNotify,
+  onOpenConnector,
+}) => {
   const [activeTab, setActiveTab] = useState<TallyDataTab>('ledgers');
   const [proxyInfo, setProxyInfo] = useState<ServerProxyInfo | null>(null);
 
+  const effectiveCloudConfig = useMemo(
+    () => migrateLegacyShobhitConfig(cloudConfig).config,
+    [cloudConfig]
+  );
+
   const activeServerUrl = useMemo(() => {
     const raw = (
-      cloudConfig.tallyEndpointUrl ||
+      effectiveCloudConfig.tallyEndpointUrl ||
       proxyInfo?.profile?.tallyEndpointUrl ||
       SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
       'http://103.49.124.156:9472'
@@ -115,11 +131,11 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
       return 'http://103.49.124.156:9472';
     }
     return raw;
-  }, [cloudConfig.tallyEndpointUrl, proxyInfo?.profile?.tallyEndpointUrl]);
+  }, [effectiveCloudConfig.tallyEndpointUrl, proxyInfo?.profile?.tallyEndpointUrl]);
 
   const activeGatewayAddress = useMemo(() => {
     const raw = (
-      cloudConfig.gatewayAddress ||
+      effectiveCloudConfig.gatewayAddress ||
       proxyInfo?.profile?.gatewayAddress ||
       SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress ||
       '103.49.124.155:20210'
@@ -128,28 +144,39 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
       return '103.49.124.155:20210';
     }
     return raw;
-  }, [cloudConfig.gatewayAddress, proxyInfo?.profile?.gatewayAddress]);
+  }, [effectiveCloudConfig.gatewayAddress, proxyInfo?.profile?.gatewayAddress]);
 
   const activeCompanyName = useMemo(
     () =>
       (
-        cloudConfig.tallyCompanyName ||
+        effectiveCloudConfig.tallyCompanyName ||
         proxyInfo?.profile?.tallyCompanyName ||
         SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName ||
         'Shobhit Enterprises'
       ).trim(),
-    [cloudConfig.tallyCompanyName, proxyInfo?.profile?.tallyCompanyName]
+    [effectiveCloudConfig.tallyCompanyName, proxyInfo?.profile?.tallyCompanyName]
   );
 
   const activeServerName = useMemo(
     () =>
       (
-        cloudConfig.serverName ||
+        effectiveCloudConfig.serverName ||
         proxyInfo?.profile?.serverName ||
         SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName ||
         'WIN-1RM12NA6Q6E'
       ).trim(),
-    [cloudConfig.serverName, proxyInfo?.profile?.serverName]
+    [effectiveCloudConfig.serverName, proxyInfo?.profile?.serverName]
+  );
+
+  const activePortalUrl = useMemo(
+    () =>
+      normalizeConnectorUrlInput(
+        effectiveCloudConfig.endpointUrl ||
+          proxyInfo?.profile?.endpointUrl ||
+          SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl,
+        'https:'
+      ) || 'https://shobhit.tallycloud.in',
+    [effectiveCloudConfig.endpointUrl, proxyInfo?.profile?.endpointUrl]
   );
 
   const [snapshot, setSnapshot] = useState<TallyDataSnapshot>(() => {
@@ -205,22 +232,79 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
   });
 
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isCheckingLink, setIsCheckingLink] = useState(false);
+  const [liveStatus, setLiveStatus] = useState<
+    'checking' | 'online' | 'degraded' | 'offline' | 'standby'
+  >('checking');
+  const [liveLatencyMs, setLiveLatencyMs] = useState<number | null>(null);
   const [syncDiagnostic, setSyncDiagnostic] = useState<
     (TallyConnectionDiagnostic & { latencyMs?: number }) | null
   >(null);
 
   const isSyncingRef = useRef(false);
+  const isCheckingRef = useRef(false);
 
-  // Load non-secret proxy config metadata on mount
+  const handleCheckConnectivity = useCallback(
+    async (silent = false) => {
+      if (isCheckingRef.current || isSyncingRef.current) return;
+      isCheckingRef.current = true;
+      setIsCheckingLink(true);
+      setLiveStatus('checking');
+      try {
+        const diag = await testTallyConnection({
+          ...effectiveCloudConfig,
+          tallyEndpointUrl: activeServerUrl,
+          tallyCompanyName: activeCompanyName,
+          syncSource: 'tally-xml-9000',
+          routingMode: 'server-proxy',
+        });
+        setSyncDiagnostic(diag);
+        if (diag.ok) {
+          setLiveStatus('online');
+          setLiveLatencyMs(typeof diag.elapsedMs === 'number' ? diag.elapsedMs : null);
+          if (!silent) {
+            onNotify?.(
+              'success',
+              `TallyPrime XML Server online (${activeServerUrl.replace(/^https?:\/\//, '')}${
+                typeof diag.elapsedMs === 'number' ? ` · ${diag.elapsedMs} ms` : ''
+              }).`
+            );
+          }
+        } else if (
+          diag.code === 'TALLY_MODAL_BLOCKED' ||
+          diag.code === 'TALLY_COMPANY_NOT_LOADED'
+        ) {
+          setLiveStatus('degraded');
+          setLiveLatencyMs(typeof diag.elapsedMs === 'number' ? diag.elapsedMs : null);
+          if (!silent) {
+            onNotify?.('warning', diag.summary);
+          }
+        } else {
+          setLiveStatus('offline');
+          setLiveLatencyMs(typeof diag.elapsedMs === 'number' ? diag.elapsedMs : null);
+          if (!silent) {
+            onNotify?.('warning', diag.summary);
+          }
+        }
+      } finally {
+        isCheckingRef.current = false;
+        setIsCheckingLink(false);
+      }
+    },
+    [activeCompanyName, activeServerUrl, effectiveCloudConfig, onNotify]
+  );
+
+  // Load non-secret proxy config metadata & verify live System Connectivity on mount
   useEffect(() => {
     let mounted = true;
     void fetchServerProxyInfo().then((info) => {
       if (mounted && info) setProxyInfo(info);
     });
+    void handleCheckConnectivity(true);
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [handleCheckConnectivity]);
 
   const handleFrequencyChange = (next: TallySyncFrequency) => {
     setSyncFrequency(next);
@@ -255,6 +339,8 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
             serverUrl: result.snapshot.serverUrl || activeServerUrl,
           };
           setSnapshot(nextSnapshot);
+          setLiveStatus(nextSnapshot.connectivity === 'degraded' ? 'degraded' : 'online');
+          setLiveLatencyMs(nextSnapshot.latencyMs || result.diagnostic.latencyMs || null);
           try {
             localStorage.setItem(TALLY_DATA_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextSnapshot));
           } catch {
@@ -262,17 +348,22 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
           }
           if (!silent) {
             onNotify?.(
-              'success',
-              `Synced ${nextSnapshot.ledgers.length} ledgers, ${nextSnapshot.outstandingBills.length} bills, and ${nextSnapshot.stockSummary.length} stock items from TallyPrime.`
+              nextSnapshot.connectivity === 'degraded' ? 'warning' : 'success',
+              nextSnapshot.connectivity === 'degraded' && nextSnapshot.partialWarnings?.length
+                ? `Synced ${nextSnapshot.ledgers.length} ledgers (partial: ${nextSnapshot.partialWarnings[0]}).`
+                : `Synced ${nextSnapshot.ledgers.length} ledgers, ${nextSnapshot.outstandingBills.length} bills, and ${nextSnapshot.stockSummary.length} stock items from TallyPrime.`
             );
           }
         } else {
-          // Preserve cached snapshot while updating connectivity status
+          // Preserve cached snapshot while accurately updating live connectivity status
+          setLiveStatus('offline');
+          setLiveLatencyMs(
+            result.diagnostic.latencyMs ?? result.diagnostic.elapsedMs ?? null
+          );
           setSnapshot((prev) => ({
             ...prev,
             serverUrl: activeServerUrl,
             connectivity: 'offline',
-            latencyMs: result.diagnostic.latencyMs ?? prev.latencyMs,
           }));
           if (!silent) {
             onNotify?.('warning', result.diagnostic.summary);
@@ -368,41 +459,56 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
     onNotify?.('info', `Exported ${activeTab.replace('-', ' ')} CSV.`);
   };
 
+  const timeoutCapSec = proxyInfo ? Math.round(proxyInfo.timeoutMs / 1000) : 8;
+
+  const connectivityDisplay = useMemo(
+    () =>
+      resolveSystemConnectivityDisplay({
+        isSyncing,
+        isCheckingLink,
+        liveStatus,
+        liveLatencyMs,
+        diagnosticCode: syncDiagnostic?.code,
+        timeoutSec: timeoutCapSec,
+      }),
+    [isSyncing, isCheckingLink, liveStatus, liveLatencyMs, syncDiagnostic?.code, timeoutCapSec]
+  );
+
   const connectivityBadge = useMemo(() => {
-    if (isSyncing) {
-      return {
-        label: 'Syncing...',
-        cls: 'bg-amber-50 text-amber-800 border-amber-200',
-        dot: 'bg-amber-500 animate-pulse',
-      };
+    switch (connectivityDisplay.state) {
+      case 'syncing':
+      case 'checking':
+        return {
+          label: connectivityDisplay.label,
+          cls: 'bg-amber-50 text-amber-800 border-amber-200',
+          dot: 'bg-amber-500 animate-pulse',
+        };
+      case 'online':
+        return {
+          label: connectivityDisplay.label,
+          cls: 'bg-emerald-50 text-[#115e38] border-emerald-200',
+          dot: 'bg-emerald-600',
+        };
+      case 'degraded':
+        return {
+          label: connectivityDisplay.label,
+          cls: 'bg-amber-50 text-amber-800 border-amber-200',
+          dot: 'bg-amber-500',
+        };
+      case 'offline':
+        return {
+          label: connectivityDisplay.label,
+          cls: 'bg-rose-50 text-rose-700 border-rose-200',
+          dot: 'bg-rose-600',
+        };
+      default:
+        return {
+          label: connectivityDisplay.label,
+          cls: 'bg-slate-100 text-slate-700 border-slate-200',
+          dot: 'bg-slate-400',
+        };
     }
-    if (snapshot.connectivity === 'online' && snapshot.fetchedAt) {
-      return {
-        label: 'Online',
-        cls: 'bg-emerald-50 text-[#115e38] border-emerald-200',
-        dot: 'bg-emerald-600',
-      };
-    }
-    if (snapshot.connectivity === 'degraded') {
-      return {
-        label: 'Degraded',
-        cls: 'bg-amber-50 text-amber-800 border-amber-200',
-        dot: 'bg-amber-500',
-      };
-    }
-    if (syncDiagnostic && !syncDiagnostic.ok) {
-      return {
-        label: 'Offline',
-        cls: 'bg-rose-50 text-rose-700 border-rose-200',
-        dot: 'bg-rose-600',
-      };
-    }
-    return {
-      label: 'Standby',
-      cls: 'bg-slate-100 text-slate-700 border-slate-200',
-      dot: 'bg-slate-400',
-    };
-  }, [isSyncing, snapshot.connectivity, snapshot.fetchedAt, syncDiagnostic]);
+  }, [connectivityDisplay]);
 
   const activeFreqLabel =
     SYNC_FREQ_OPTIONS.find((f) => f.value === syncFrequency)?.shortLabel || 'Manual';
@@ -519,25 +625,61 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
               {connectivityBadge.label}
             </span>
           </div>
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-sm font-bold text-slate-900 font-mono truncate">
-              {snapshot.connectivity === 'online' ? (
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5 text-[13px] font-bold text-slate-900 font-mono">
+              {connectivityDisplay.isReachable ? (
                 <Wifi className="w-4 h-4 text-[#115e38] shrink-0" />
               ) : (
-                <WifiOff className="w-4 h-4 text-slate-400 shrink-0" />
+                <WifiOff
+                  className={`w-4 h-4 shrink-0 ${
+                    connectivityDisplay.state === 'offline' ? 'text-rose-500' : 'text-slate-400'
+                  }`}
+                />
               )}
-              <span className="truncate">{activeServerUrl.replace(/^https?:\/\//, '')}</span>
+              <span className="break-all" title={activeServerUrl}>
+                {activeServerUrl.replace(/^https?:\/\//, '')}
+              </span>
             </div>
-            <span className="text-xs font-mono font-semibold text-slate-600 tabular-nums shrink-0">
-              {snapshot.latencyMs > 0 ? `${snapshot.latencyMs} ms` : '—'}
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span
+                className="text-[11px] font-mono text-slate-500 whitespace-nowrap"
+                title={`Host ${activeServerName} · Gateway ${activeGatewayAddress}`}
+              >
+                GW {activeGatewayAddress}
+              </span>
+              <span
+                data-testid="connectivity-latency"
+                className={`text-[11px] font-mono font-semibold tabular-nums shrink-0 ${
+                  connectivityDisplay.state === 'online'
+                    ? 'text-[#115e38]'
+                    : connectivityDisplay.state === 'offline'
+                    ? 'text-rose-700'
+                    : 'text-slate-600'
+                }`}
+              >
+                {connectivityDisplay.latencyLabel}
+              </span>
+            </div>
           </div>
-          <div className="flex items-center justify-between text-[11px] text-slate-500 border-t border-slate-100 pt-2">
-            <span className="inline-flex items-center gap-1 text-[#115e38] font-medium">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Proxy: {TALLY_DATA_PROXY_ENDPOINT}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 border-t border-slate-100 pt-2">
+            <span className="inline-flex items-center gap-1 text-[#115e38] font-medium truncate">
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{TALLY_DATA_PROXY_ENDPOINT}</span>
             </span>
-            <span className="font-mono">{proxyInfo ? `${Math.round(proxyInfo.timeoutMs / 1000)}s cap` : '8s cap'}</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="font-mono text-[10px] text-slate-400">{timeoutCapSec}s cap</span>
+              <button
+                type="button"
+                data-testid="tally-check-link-btn"
+                onClick={() => void handleCheckConnectivity(false)}
+                disabled={isCheckingLink || isSyncing}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[10px] font-semibold text-slate-700 disabled:opacity-50 cursor-pointer"
+                title="Ping TallyPrime XML Server (Port 9472)"
+              >
+                <Activity className={`w-3 h-3 text-[#115e38] ${isCheckingLink ? 'animate-pulse' : ''}`} />
+                <span>{isCheckingLink ? 'Checking' : 'Check'}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -631,33 +773,73 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
         </div>
       </div>
 
-      {/* Actionable Diagnostic Banner (on error/timeout/firewall/offline) */}
+      {/* Actionable Diagnostic Banner (on error/timeout/firewall/offline or partial degraded sync) */}
       {syncDiagnostic && !syncDiagnostic.ok && (
         <div
           role="alert"
           data-testid="tally-data-diagnostic"
-          className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950"
+          className="flex flex-col lg:flex-row lg:items-start justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950"
         >
           <div className="flex items-start gap-2.5 min-w-0">
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-            <div className="min-w-0 space-y-0.5">
+            <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-bold text-amber-900">{syncDiagnostic.summary}</span>
                 <span className="px-1.5 py-0.5 rounded bg-amber-100 border border-amber-200 font-mono text-[10px] font-semibold text-amber-900">
                   {syncDiagnostic.code}
                 </span>
+                {typeof syncDiagnostic.listenerAlive === 'boolean' && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded border font-mono text-[10px] font-semibold ${
+                      syncDiagnostic.listenerAlive
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-rose-50 border-rose-200 text-rose-800'
+                    }`}
+                  >
+                    Port 9472: {syncDiagnostic.listenerAlive ? 'Running' : 'Unreachable'}
+                  </span>
+                )}
               </div>
-              <p className="text-[11px] text-amber-800">{syncDiagnostic.actionHint}</p>
+              <p className="text-[11px] text-amber-800 leading-snug">{syncDiagnostic.actionHint}</p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href={activePortalUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span>TallyCloud</span>
+            </a>
+            {onOpenConnector && (
+              <button
+                type="button"
+                onClick={onOpenConnector}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>Connector</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleCheckConnectivity(false)}
+              disabled={isCheckingLink || isSyncing}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+            >
+              <Activity className="w-3 h-3" />
+              <span>Check Link</span>
+            </button>
             <button
               type="button"
               onClick={() => void handleSyncNow(false)}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1 rounded-lg bg-[#115e38] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d4d2e] disabled:opacity-50 cursor-pointer"
             >
-              <RefreshCw className="w-3 h-3" />
-              <span>Retry</span>
+              <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>Retry Sync</span>
             </button>
             <button
               type="button"
@@ -670,6 +852,34 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
           </div>
         </div>
       )}
+
+      {liveStatus === 'degraded' &&
+        snapshot.partialWarnings &&
+        snapshot.partialWarnings.length > 0 &&
+        (!syncDiagnostic || syncDiagnostic.ok) && (
+          <div
+            role="status"
+            data-testid="tally-data-degraded-banner"
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-950"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-[11px] leading-snug">
+                <span className="font-bold">Partial TallyPrime sync:</span>{' '}
+                {snapshot.partialWarnings.join(' · ')}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleSyncNow(false)}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>Retry Full Sync</span>
+            </button>
+          </div>
+        )}
 
       {/* Main Data Panel: Tabs + Search/Date/Voucher Filter Bar + High-Density Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
@@ -783,6 +993,8 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({ cloudConfig, onNot
             <p className="text-sm font-semibold text-slate-800">
               {hasActiveFilters
                 ? 'No matching Tally records for active filters'
+                : connectivityDisplay.state === 'online'
+                ? `Connected to ${activeCompanyName} (${activeServerUrl.replace(/^https?:\/\//, '')}) — ready to sync`
                 : 'No TallyPrime records synced yet'}
             </p>
             <div className="mt-3 flex items-center justify-center gap-2">

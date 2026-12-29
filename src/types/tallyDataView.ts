@@ -100,6 +100,7 @@ export interface TallyDataSnapshot {
   outstandingBills: TallyOutstandingBillItem[];
   stockSummary: TallyStockSummaryItem[];
   costCenters: TallyCostCenterItem[];
+  partialWarnings?: string[];
 }
 
 export interface TallyDataFilterCriteria {

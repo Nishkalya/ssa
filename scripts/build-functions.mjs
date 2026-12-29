@@ -57,6 +57,7 @@ async function bundleApiFunctions() {
     platform: 'browser',
     format: 'esm',
     target: 'es2022',
+    external: ['cloudflare:sockets'],
   });
 
   // 5. Prevent Cloudflare Workers static assets upload from exposing server/worker/function bundles publicly

@@ -732,5 +732,144 @@ export function createEmptyTallyDataSnapshot(params?: {
     outstandingBills: [],
     stockSummary: [],
     costCenters: [],
+    partialWarnings: [],
   };
 }
+
+export type LiveSystemConnectivityState =
+  | 'checking'
+  | 'syncing'
+  | 'online'
+  | 'degraded'
+  | 'offline'
+  | 'standby';
+
+export interface SystemConnectivityDisplay {
+  state: LiveSystemConnectivityState;
+  label: string;
+  latencyLabel: string;
+  isReachable: boolean;
+}
+
+/**
+ * Pure presentation resolver for the Tally Data View "System Connectivity" card.
+ * Prevents stale cached "Online" badges or misleading raw timeout durations (e.g. "8001 ms")
+ * from appearing as healthy ping latency when TallyPrime is offline.
+ */
+export function resolveSystemConnectivityDisplay(params: {
+  isSyncing: boolean;
+  isCheckingLink: boolean;
+  liveStatus: 'checking' | 'online' | 'degraded' | 'offline' | 'standby';
+  liveLatencyMs: number | null;
+  diagnosticCode?: string | null;
+  timeoutSec?: number;
+}): SystemConnectivityDisplay {
+  const {
+    isSyncing,
+    isCheckingLink,
+    liveStatus,
+    liveLatencyMs,
+    diagnosticCode,
+    timeoutSec = 8,
+  } = params;
+
+  if (isSyncing) {
+    return {
+      state: 'syncing',
+      label: 'Syncing...',
+      latencyLabel:
+        liveLatencyMs && liveLatencyMs > 0 && liveStatus === 'online'
+          ? `${Math.round(liveLatencyMs)} ms`
+          : '…',
+      isReachable: liveStatus === 'online' || liveStatus === 'degraded',
+    };
+  }
+
+  if (isCheckingLink || liveStatus === 'checking') {
+    return {
+      state: 'checking',
+      label: 'Checking...',
+      latencyLabel: '…',
+      isReachable: false,
+    };
+  }
+
+  if (liveStatus === 'online') {
+    return {
+      state: 'online',
+      label: 'Online',
+      latencyLabel:
+        liveLatencyMs && liveLatencyMs > 0 ? `${Math.round(liveLatencyMs)} ms` : 'Connected',
+      isReachable: true,
+    };
+  }
+
+  if (liveStatus === 'degraded') {
+    if (diagnosticCode === 'TALLY_MODAL_BLOCKED') {
+      return {
+        state: 'degraded',
+        label: 'Modal Blocked',
+        latencyLabel:
+          liveLatencyMs && liveLatencyMs > 0 ? `${Math.round(liveLatencyMs)} ms · Lock` : 'Popup lock',
+        isReachable: true,
+      };
+    }
+    if (diagnosticCode === 'TALLY_COMPANY_NOT_LOADED') {
+      return {
+        state: 'degraded',
+        label: 'Company Closed',
+        latencyLabel:
+          liveLatencyMs && liveLatencyMs > 0 ? `${Math.round(liveLatencyMs)} ms` : 'No company',
+        isReachable: true,
+      };
+    }
+    return {
+      state: 'degraded',
+      label: 'Degraded',
+      latencyLabel:
+        liveLatencyMs && liveLatencyMs > 0 ? `${Math.round(liveLatencyMs)} ms` : 'Partial',
+      isReachable: true,
+    };
+  }
+
+  if (liveStatus === 'offline') {
+    if (diagnosticCode === 'TALLY_MODAL_BLOCKED') {
+      return {
+        state: 'degraded',
+        label: 'Modal Blocked',
+        latencyLabel: 'Popup lock',
+        isReachable: true,
+      };
+    }
+    if (diagnosticCode === 'TALLY_COMPANY_NOT_LOADED') {
+      return {
+        state: 'degraded',
+        label: 'Company Closed',
+        latencyLabel: 'No company',
+        isReachable: true,
+      };
+    }
+    let latencyLabel = 'Unreachable';
+    if (diagnosticCode === 'TALLY_TIMEOUT' || diagnosticCode === 'TIMEOUT') {
+      latencyLabel = `Timeout (${timeoutSec}s)`;
+    } else if (diagnosticCode === 'TALLY_EMPTY_RESPONSE') {
+      latencyLabel = 'Empty reply';
+    } else if (diagnosticCode === 'TALLY_CONN_REFUSED') {
+      latencyLabel = 'Port closed';
+    }
+    return {
+      state: 'offline',
+      label: 'Offline',
+      latencyLabel,
+      isReachable: false,
+    };
+  }
+
+  return {
+    state: 'standby',
+    label: 'Standby',
+    latencyLabel: '—',
+    isReachable: false,
+  };
+}
+

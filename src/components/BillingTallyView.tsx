@@ -7,6 +7,7 @@ import {
   CloudOff,
   Code2,
   Download,
+  ExternalLink,
   FileCode2,
   Link2,
   RefreshCw,
@@ -43,7 +44,9 @@ import {
   reconcileLocalWithCloudErp,
 } from '../utils/billingTally';
 import {
+  isTallyCloudWebPortalUrl,
   migrateLegacyShobhitConfig,
+  normalizeConnectorUrlInput,
   SHOBHIT_ENTERPRISES_TALLY_PROFILE,
 } from '../utils/tallyConnector';
 import {
@@ -165,31 +168,36 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   const isPushingRef = useRef(false);
   const isTestingRef = useRef(false);
 
+  const effectiveCloudConfig = useMemo(
+    () => migrateLegacyShobhitConfig(cloudConfig).config,
+    [cloudConfig]
+  );
+
   // Cloud ERP & TallyPrime Connector Modal state
   const [showConnectorModal, setShowConnectorModal] = useState(false);
   const [providerInput, setProviderInput] = useState(
-    cloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName
+    effectiveCloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName
   );
   const [endpointInput, setEndpointInput] = useState(
-    cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl
+    effectiveCloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl
   );
   const [companyInput, setCompanyInput] = useState(
-    cloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
+    effectiveCloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
   );
   const [tallyEndpointInput, setTallyEndpointInput] = useState(
-    cloudConfig.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
+    effectiveCloudConfig.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
   );
   const [serverNameInput, setServerNameInput] = useState(
-    cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
+    effectiveCloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
   );
   const [gatewayInput, setGatewayInput] = useState(
-    cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
+    effectiveCloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
   );
   const [dataPathInput, setDataPathInput] = useState(
-    cloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || ''
+    effectiveCloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || ''
   );
   const [syncSourceInput, setSyncSourceInput] = useState<CloudSyncSourceMode>(
-    cloudConfig.syncSource || 'tally-xml-9000'
+    effectiveCloudConfig.syncSource || 'tally-xml-9000'
   );
   const [cloudJsonInput, setCloudJsonInput] = useState('');
   const [connectorError, setConnectorError] = useState<string | null>(null);
@@ -209,23 +217,31 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   useEffect(() => {
     if (showConnectorModal) return;
-    setProviderInput(cloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName);
-    setEndpointInput(cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl);
+    setProviderInput(
+      effectiveCloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName
+    );
+    setEndpointInput(
+      effectiveCloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl
+    );
     setCompanyInput(
-      cloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
+      effectiveCloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
     );
     setTallyEndpointInput(
-      cloudConfig.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
+      effectiveCloudConfig.tallyEndpointUrl ||
+        SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
+        ''
     );
     setServerNameInput(
-      cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
+      effectiveCloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
     );
     setGatewayInput(
-      cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
+      effectiveCloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
     );
-    setDataPathInput(cloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || '');
-    setSyncSourceInput(cloudConfig.syncSource || 'tally-xml-9000');
-  }, [cloudConfig, showConnectorModal]);
+    setDataPathInput(
+      effectiveCloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || ''
+    );
+    setSyncSourceInput(effectiveCloudConfig.syncSource || 'tally-xml-9000');
+  }, [effectiveCloudConfig, showConnectorModal]);
 
   // Tally XML / JSON Preview Modal state
   const [previewPayload, setPreviewPayload] = useState<{
@@ -294,14 +310,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     [allRows]
   );
 
-  const effectiveCloudConfig = useMemo(
-    () => migrateLegacyShobhitConfig(cloudConfig).config,
-    [cloudConfig]
-  );
-
   const buildDraftConfigFromInputs = (): CloudErpConnectionConfig => {
     const trimmedTallyUrl =
-      tallyEndpointInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || '';
+      normalizeConnectorUrlInput(tallyEndpointInput, 'http:') ||
+      SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
+      '';
+    const trimmedCloudUrl = normalizeConnectorUrlInput(endpointInput, 'https:');
     let parsedIp =
       effectiveCloudConfig.serverIp || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverIp;
     let parsedPort =
@@ -317,7 +331,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       ...effectiveCloudConfig,
       connected: true,
       providerName: providerInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName,
-      endpointUrl: endpointInput.trim(),
+      endpointUrl: trimmedCloudUrl,
       tallyCompanyName:
         companyInput.trim() || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName,
       tallyEndpointUrl: trimmedTallyUrl,
@@ -341,15 +355,15 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     try {
       await onRefreshData();
       const hasConfiguredTarget = Boolean(
-        cloudConfig.tallyEndpointUrl?.trim() || cloudConfig.endpointUrl?.trim()
+        effectiveCloudConfig.tallyEndpointUrl?.trim() || effectiveCloudConfig.endpointUrl?.trim()
       );
-      if (cloudConfig.connected && hasConfiguredTarget) {
-        const result = await syncCloudOrTallyVouchers(cloudConfig);
+      if (effectiveCloudConfig.connected && hasConfiguredTarget) {
+        const result = await syncCloudOrTallyVouchers(effectiveCloudConfig);
         setSyncDiagnostic(result.diagnostic);
         if (result.diagnostic.ok && result.vouchers) {
           onUpdateCloudRecords(result.vouchers);
           onUpdateCloudConfig({
-            ...cloudConfig,
+            ...effectiveCloudConfig,
             lastSyncedAt: new Date().toISOString(),
             lastError: null,
             lastDiagnosticCode: 'OK',
@@ -358,7 +372,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         } else {
           // Preserve cached cloud snapshot without wiping existing records
           onUpdateCloudConfig({
-            ...cloudConfig,
+            ...effectiveCloudConfig,
             lastError: result.diagnostic.summary,
             lastDiagnosticCode: result.diagnostic.code,
           });
@@ -381,10 +395,10 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     isTestingRef.current = true;
     setIsTestingConnection(true);
     try {
-      const diag = await testTallyConnection(cloudConfig);
+      const diag = await testTallyConnection(effectiveCloudConfig);
       setSyncDiagnostic(diag);
       onUpdateCloudConfig({
-        ...cloudConfig,
+        ...effectiveCloudConfig,
         lastError: diag.ok ? null : diag.summary,
         lastDiagnosticCode: diag.code,
       });
@@ -396,22 +410,30 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   };
 
   const handleOpenConnector = () => {
-    setProviderInput(cloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName);
-    setEndpointInput(cloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl);
+    setProviderInput(
+      effectiveCloudConfig.providerName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.providerName
+    );
+    setEndpointInput(
+      effectiveCloudConfig.endpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl
+    );
     setCompanyInput(
-      cloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
+      effectiveCloudConfig.tallyCompanyName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyCompanyName
     );
     setTallyEndpointInput(
-      cloudConfig.tallyEndpointUrl || SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl || ''
+      effectiveCloudConfig.tallyEndpointUrl ||
+        SHOBHIT_ENTERPRISES_TALLY_PROFILE.tallyEndpointUrl ||
+        ''
     );
     setServerNameInput(
-      cloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
+      effectiveCloudConfig.serverName || SHOBHIT_ENTERPRISES_TALLY_PROFILE.serverName || ''
     );
     setGatewayInput(
-      cloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
+      effectiveCloudConfig.gatewayAddress || SHOBHIT_ENTERPRISES_TALLY_PROFILE.gatewayAddress || ''
     );
-    setDataPathInput(cloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || '');
-    setSyncSourceInput(cloudConfig.syncSource || 'tally-xml-9000');
+    setDataPathInput(
+      effectiveCloudConfig.dataPath || SHOBHIT_ENTERPRISES_TALLY_PROFILE.dataPath || ''
+    );
+    setSyncSourceInput(effectiveCloudConfig.syncSource || 'tally-xml-9000');
     setCloudJsonInput('');
     setConnectorError(null);
     setModalTestResult(null);
@@ -454,6 +476,9 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       if (draft.tallyEndpointUrl && draft.tallyEndpointUrl !== tallyEndpointInput.trim()) {
         setTallyEndpointInput(draft.tallyEndpointUrl);
       }
+      if (draft.endpointUrl && draft.endpointUrl !== endpointInput.trim()) {
+        setEndpointInput(draft.endpointUrl);
+      }
       if (draft.gatewayAddress && draft.gatewayAddress !== gatewayInput.trim()) {
         setGatewayInput(draft.gatewayAddress);
       }
@@ -467,6 +492,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   const handleSaveCloudConnector = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSyncingCloud || isSyncingRef.current) return;
     setConnectorError(null);
 
     const nextConfig = buildDraftConfigFromInputs();
@@ -489,6 +515,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         return;
       }
     } else if (nextConfig.tallyEndpointUrl || nextConfig.endpointUrl) {
+      isSyncingRef.current = true;
       setIsSyncingCloud(true);
       try {
         const result = await syncCloudOrTallyVouchers(nextConfig);
@@ -497,6 +524,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           nextRecords = result.vouchers;
         }
       } finally {
+        isSyncingRef.current = false;
         setIsSyncingCloud(false);
       }
     }
@@ -504,7 +532,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     onUpdateCloudConfig({
       ...nextConfig,
       lastSyncedAt:
-        nextRecords !== null ? new Date().toISOString() : cloudConfig.lastSyncedAt,
+        nextRecords !== null ? new Date().toISOString() : effectiveCloudConfig.lastSyncedAt,
       lastError: latestDiagnostic && !latestDiagnostic.ok ? latestDiagnostic.summary : null,
       lastDiagnosticCode: latestDiagnostic ? latestDiagnostic.code : 'OK',
     });
@@ -537,7 +565,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   const handleDisconnectCloud = () => {
     onUpdateCloudConfig({
-      ...cloudConfig,
+      ...effectiveCloudConfig,
       connected: false,
       lastError: null,
       lastDiagnosticCode: null,
@@ -555,7 +583,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     if (format === 'json') {
       const json = generateTallyJsonPackage(
         [row],
-        cloudConfig.tallyCompanyName,
+        effectiveCloudConfig.tallyCompanyName,
         currentUser.name
       );
       triggerFileDownload(
@@ -567,11 +595,11 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       return;
     }
 
-    const xml = generateTallyPrimeXml([row], cloudConfig.tallyCompanyName);
+    const xml = generateTallyPrimeXml([row], effectiveCloudConfig.tallyCompanyName);
     const shouldTryLivePush =
-      cloudConfig.connected &&
+      effectiveCloudConfig.connected &&
       Boolean(
-        cloudConfig.tallyEndpointUrl?.trim() || serverProxyInfo?.profile?.tallyEndpointUrl
+        effectiveCloudConfig.tallyEndpointUrl?.trim() || serverProxyInfo?.profile?.tallyEndpointUrl
       );
 
     if (shouldTryLivePush) {
@@ -579,7 +607,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       isPushingRef.current = true;
       setIsPushingTally(true);
       try {
-        const pushResult = await pushXmlToTallyServer(cloudConfig, xml);
+        const pushResult = await pushXmlToTallyServer(effectiveCloudConfig, xml);
         setSyncDiagnostic(pushResult);
         if (pushResult.ok) {
           onPunchVouchers([row], 'xml');
@@ -618,12 +646,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       return;
     }
     const stamp = new Date().toISOString().slice(0, 10);
-    const xml = generateTallyPrimeXml(verifiedReadyRows, cloudConfig.tallyCompanyName);
+    const xml = generateTallyPrimeXml(verifiedReadyRows, effectiveCloudConfig.tallyCompanyName);
 
     const shouldTryLivePush =
-      cloudConfig.connected &&
+      effectiveCloudConfig.connected &&
       Boolean(
-        cloudConfig.tallyEndpointUrl?.trim() || serverProxyInfo?.profile?.tallyEndpointUrl
+        effectiveCloudConfig.tallyEndpointUrl?.trim() || serverProxyInfo?.profile?.tallyEndpointUrl
       );
 
     if (shouldTryLivePush) {
@@ -631,7 +659,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
       isPushingRef.current = true;
       setIsPushingTally(true);
       try {
-        const pushResult = await pushXmlToTallyServer(cloudConfig, xml);
+        const pushResult = await pushXmlToTallyServer(effectiveCloudConfig, xml);
         setSyncDiagnostic(pushResult);
         if (pushResult.ok) {
           onPunchVouchers(verifiedReadyRows, 'xml');
@@ -670,7 +698,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     }
     const stamp = new Date().toISOString().slice(0, 10);
     if (format === 'xml') {
-      const xml = generateTallyPrimeXml(filteredRows, cloudConfig.tallyCompanyName);
+      const xml = generateTallyPrimeXml(filteredRows, effectiveCloudConfig.tallyCompanyName);
       triggerFileDownload(
         `tallyprime-vouchers-${stamp}.xml`,
         xml,
@@ -683,7 +711,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     } else {
       const json = generateTallyJsonPackage(
         filteredRows,
-        cloudConfig.tallyCompanyName,
+        effectiveCloudConfig.tallyCompanyName,
         currentUser.name
       );
       triggerFileDownload(
@@ -699,7 +727,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   };
 
   const handlePreviewRowXml = (row: BillingReconciliationRow) => {
-    const xml = generateTallyPrimeXml([row], cloudConfig.tallyCompanyName);
+    const xml = generateTallyPrimeXml([row], effectiveCloudConfig.tallyCompanyName);
     setPreviewPayload({
       title: `TallyPrime XML · ${row.local.voucherNo}`,
       format: 'xml',
@@ -1523,26 +1551,44 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
             <form
               onSubmit={(e) => void handleSaveCloudConnector(e)}
-              className="p-5 space-y-4 overflow-y-auto flex-1"
+              className="flex flex-col flex-1 min-h-0 overflow-hidden"
             >
+              <div className="p-5 space-y-4 overflow-y-auto flex-1">
               {/* Quick Profile Selector: Shobhit Enterprises TallyCloud */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                <div className="min-w-0">
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-bold text-[#115e38]">
-                    Shobhit Enterprises · TallyCloud Server Profile
+                    Shobhit Enterprises · TallyPrime 7.2 Silver (TallyCloud)
                   </div>
-                  <div className="text-[11px] font-mono text-emerald-900/80 truncate mt-0.5">
-                    WIN-1RM12NA6Q6E · 103.49.124.156:9472 · GW 103.49.124.155:20210 · shobhit.tallycloud.in
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <a
+                      href={
+                        normalizeConnectorUrlInput(
+                          endpointInput || SHOBHIT_ENTERPRISES_TALLY_PROFILE.endpointUrl,
+                          'https:'
+                        ) || 'https://shobhit.tallycloud.in'
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Open TallyCloud remote desktop login portal in a new tab"
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-50 text-[#115e38] text-[11px] font-semibold shadow-2xs"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Portal</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleApplyShobhitProfile}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-[11px] font-semibold cursor-pointer shadow-2xs"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Apply Shobhit Profile</span>
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleApplyShobhitProfile}
-                  className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-[11px] font-semibold shrink-0 cursor-pointer shadow-2xs"
-                >
-                  <Zap className="w-3.5 h-3.5" />
-                  <span>Apply Shobhit Profile</span>
-                </button>
+                <div className="text-[11px] font-mono text-emerald-900/85 break-words leading-relaxed">
+                  WIN-1RM12NA6Q6E · 103.49.124.156:9472 · GW 103.49.124.155:20210 · shobhit.tallycloud.in
+                </div>
               </div>
 
               {connectorError && (
@@ -1570,7 +1616,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
                 <div>
                   <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Active Sync Source
+                    Active Sync Engine
                   </label>
                   <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 border border-slate-200">
                     <button
@@ -1582,7 +1628,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Tally XML :9472
+                      Tally XML :9472 (Live)
                     </button>
                     <button
                       type="button"
@@ -1593,11 +1639,38 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Cloud JSON API
+                      External JSON Feed
                     </button>
                   </div>
                 </div>
               </div>
+
+              {syncSourceInput === 'cloud-json-api' && isTallyCloudWebPortalUrl(endpointInput) && (
+                <div
+                  role="status"
+                  data-testid="tallycloud-portal-warning"
+                  className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                >
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="leading-snug">
+                      <span className="font-bold">shobhit.tallycloud.in is a browser remote desktop portal, not a JSON API.</span>{' '}
+                      Use <span className="font-mono font-semibold">Tally XML :9472 (Live)</span> to sync directly with TallyPrime on{' '}
+                      <span className="font-mono">103.49.124.156:9472</span>.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSyncSourceInput('tally-xml-9000');
+                      setModalTestResult(null);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-[11px] font-semibold shrink-0 cursor-pointer"
+                  >
+                    Use Tally XML :9472
+                  </button>
+                </div>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1656,14 +1729,20 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                     htmlFor="connector-cloud-url-input"
                     className="block text-[11px] font-semibold text-slate-700 mb-1"
                   >
-                    TallyCloud Portal / JSON API URL
+                    {syncSourceInput === 'tally-xml-9000'
+                      ? 'TallyCloud Browser Portal (Shortcut Only)'
+                      : 'External Cloud JSON API URL'}
                   </label>
                   <input
                     id="connector-cloud-url-input"
-                    type="url"
+                    type="text"
                     value={endpointInput}
                     onChange={(e) => setEndpointInput(e.target.value)}
-                    placeholder="https://shobhit.tallycloud.in"
+                    placeholder={
+                      syncSourceInput === 'tally-xml-9000'
+                        ? 'https://shobhit.tallycloud.in'
+                        : 'https://api.example.com/vouchers.json'
+                    }
                     className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
                   />
                 </div>
@@ -1726,7 +1805,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
               {modalTestResult && (
                 <div
                   data-testid="modal-test-diagnostic"
-                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                  className={`p-3 rounded-xl border text-xs space-y-1.5 ${
                     modalTestResult.ok
                       ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                       : 'bg-amber-50 border-amber-200 text-amber-950'
@@ -1738,7 +1817,48 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                       {modalTestResult.code}
                     </span>
                   </div>
-                  <div className="text-[11px] opacity-90">{modalTestResult.actionHint}</div>
+                  {(modalTestResult.targetUrl ||
+                    typeof modalTestResult.elapsedMs === 'number' ||
+                    typeof modalTestResult.listenerAlive === 'boolean') && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] font-mono opacity-85">
+                      {typeof modalTestResult.listenerAlive === 'boolean' && (
+                        <span>
+                          Stage 1 (Port 9472):{' '}
+                          <strong className={modalTestResult.listenerAlive ? 'text-emerald-800' : 'text-rose-800'}>
+                            {modalTestResult.listenerAlive ? 'Running' : 'Unreachable'}
+                          </strong>
+                        </span>
+                      )}
+                      {typeof modalTestResult.listenerAlive === 'boolean' && (
+                        <span>
+                          Stage 2 (XML Engine):{' '}
+                          <strong className={modalTestResult.ok ? 'text-emerald-800' : 'text-amber-900'}>
+                            {modalTestResult.ok
+                              ? 'Ready'
+                              : modalTestResult.code === 'TALLY_MODAL_BLOCKED'
+                              ? 'Blocked by Modal / EDU'
+                              : modalTestResult.code === 'TALLY_COMPANY_NOT_LOADED'
+                              ? 'Company Not Loaded'
+                              : 'Not Ready'}
+                          </strong>
+                        </span>
+                      )}
+                      {modalTestResult.targetUrl && <span>Target: {modalTestResult.targetUrl}</span>}
+                      {typeof modalTestResult.elapsedMs === 'number' && (
+                        <span>Latency: {modalTestResult.elapsedMs} ms</span>
+                      )}
+                      <span>
+                        Route: {TALLY_PROXY_ENDPOINT}
+                        {modalTestResult.transport === 'cloudflare-sockets' ? ' (TCP Socket)' : ''}
+                      </span>
+                    </div>
+                  )}
+                  {modalTestResult.loadedCompanies && modalTestResult.loadedCompanies.length > 0 && (
+                    <div className="text-[10px] font-mono opacity-80">
+                      Open Companies: {modalTestResult.loadedCompanies.join(', ')}
+                    </div>
+                  )}
+                  <div className="text-[11px] opacity-90 leading-snug">{modalTestResult.actionHint}</div>
                 </div>
               )}
 
@@ -1754,8 +1874,9 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                   className="w-full px-3 py-2 text-[11px] font-mono border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
                 />
               </div>
+              </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50/70 shrink-0">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -1771,7 +1892,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                     <span>{isTestingConnection ? 'Testing...' : 'Test Connection'}</span>
                   </button>
 
-                  {cloudConfig.connected && (
+                  {effectiveCloudConfig.connected && (
                     <button
                       type="button"
                       onClick={handleDisconnectCloud}

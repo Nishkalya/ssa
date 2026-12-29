@@ -125,7 +125,13 @@ export function isLegacyShobhitXmlUrl(rawUrl?: string | null): boolean {
     normalized === '103.49.124.155:9472' ||
     normalized === 'http://103.49.124.155' ||
     normalized === 'https://103.49.124.155' ||
-    normalized === '103.49.124.155'
+    normalized === '103.49.124.155' ||
+    normalized === 'http://103.49.124.156:9000' ||
+    normalized === 'https://103.49.124.156:9000' ||
+    normalized === '103.49.124.156:9000' ||
+    normalized === 'http://103.49.124.156' ||
+    normalized === 'https://103.49.124.156' ||
+    normalized === '103.49.124.156'
   );
 }
 

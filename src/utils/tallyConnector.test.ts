@@ -11,7 +11,9 @@ import {
   buildTallyVoucherExportRequestXml,
   diagnoseBrowserSyncFailure,
   isHtmlPortalResponse,
+  isTallyCloudWebPortalUrl,
   migrateLegacyShobhitConfig,
+  normalizeConnectorUrlInput,
   parseTallyImportResponse,
   parseTallyXmlVouchers,
   validateCloudJsonResponse,
@@ -145,6 +147,45 @@ describe('TallyProxySecurity SSRF, Env Config & Allowlist Guard', () => {
       }).targetUrl,
       'http://103.49.124.156:9472'
     );
+
+    const wrongPortOn156 = migrateLegacyShobhitConfig({
+      tallyEndpointUrl: 'http://103.49.124.156:9000/',
+    });
+    assert.equal(wrongPortOn156.migrated, true);
+    assert.equal(wrongPortOn156.config.tallyEndpointUrl, 'http://103.49.124.156:9472');
+
+    const bare156 = migrateLegacyShobhitConfig({
+      tallyEndpointUrl: '103.49.124.156',
+    });
+    assert.equal(bare156.migrated, true);
+    assert.equal(bare156.config.tallyEndpointUrl, 'http://103.49.124.156:9472');
+
+    const serverUpgraded156 = resolveServerTallyConfig({
+      TALLY_XML_SERVER_URL: 'http://103.49.124.156:9000',
+    });
+    assert.equal(serverUpgraded156.tallyXmlServerUrl, 'http://103.49.124.156:9472');
+
+    assert.equal(normalizeConnectorUrlInput('103.49.124.156:9472', 'http:'), 'http://103.49.124.156:9472');
+    assert.equal(normalizeConnectorUrlInput('shobhit.tallycloud.in/', 'https:'), 'https://shobhit.tallycloud.in');
+    assert.equal(isTallyCloudWebPortalUrl('https://shobhit.tallycloud.in'), true);
+    assert.equal(isTallyCloudWebPortalUrl('https://shobhit.tallycloud.in/software/html5.html'), true);
+    assert.equal(isTallyCloudWebPortalUrl('https://api.tallycloud.in/v1/vouchers'), false);
+
+    const portalAsJson = migrateLegacyShobhitConfig({
+      endpointUrl: 'https://shobhit.tallycloud.in',
+      tallyEndpointUrl: 'http://103.49.124.156:9472',
+      syncSource: 'cloud-json-api',
+    });
+    assert.equal(portalAsJson.migrated, true);
+    assert.equal(portalAsJson.config.syncSource, 'tally-xml-9000');
+
+    const customJsonApi = migrateLegacyShobhitConfig({
+      endpointUrl: 'https://api.tallycloud.in/v1/vouchers',
+      tallyEndpointUrl: 'http://103.49.124.156:9472',
+      syncSource: 'cloud-json-api',
+    });
+    assert.equal(customJsonApi.migrated, false);
+    assert.equal(customJsonApi.config.syncSource, 'cloud-json-api');
 
     const clean = migrateLegacyShobhitConfig({
       tallyEndpointUrl: 'http://103.49.124.156:9472',

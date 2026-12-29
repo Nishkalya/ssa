@@ -1,4 +1,8 @@
-import { handleWebFetchRequest } from './src/server/tallyProxyCore';
+import { handleWebFetchRequest, ProxyFetchImpl } from './src/server/tallyProxyCore';
+import {
+  CloudflareSocketConnectFn,
+  createCloudflareAwareFetch,
+} from './src/server/cloudflareSocketFetch';
 
 interface CloudflareAssetsBinding {
   fetch: (request: Request | string, init?: RequestInit) => Promise<Response>;
@@ -7,6 +11,23 @@ interface CloudflareAssetsBinding {
 interface CloudflareWorkerEnv {
   ASSETS?: CloudflareAssetsBinding;
   [key: string]: unknown;
+}
+
+let cachedSocketConnect: CloudflareSocketConnectFn | null | undefined;
+
+async function resolveCloudflareSocketConnect(): Promise<CloudflareSocketConnectFn | null> {
+  if (cachedSocketConnect !== undefined) {
+    return cachedSocketConnect;
+  }
+  try {
+    const mod = (await import('cloudflare:sockets')) as {
+      connect?: CloudflareSocketConnectFn;
+    };
+    cachedSocketConnect = typeof mod?.connect === 'function' ? mod.connect : null;
+  } catch {
+    cachedSocketConnect = null;
+  }
+  return cachedSocketConnect;
 }
 
 function extractStringEnv(env: CloudflareWorkerEnv | undefined): Record<string, string | undefined> {
@@ -23,15 +44,27 @@ function extractStringEnv(env: CloudflareWorkerEnv | undefined): Record<string, 
 /**
  * Cloudflare Worker entry point.
  * Handles /api/tallyProxy, /api/TallyProxy, and /api/tally/* directly with the
- * Web Fetch handler (GET, POST, OPTIONS) and serves built frontend assets via env.ASSETS.
+ * Web Fetch handler (GET, POST, OPTIONS), routing non-standard HTTP ports like :9472
+ * over `cloudflare:sockets` TCP so Cloudflare fetch() never strips port 9472.
  */
 export default {
-  async fetch(request: Request, env: CloudflareWorkerEnv = {}): Promise<Response> {
+  async fetch(
+    request: Request,
+    env: CloudflareWorkerEnv = {},
+    _ctx?: unknown,
+    customFetchImpl?: ProxyFetchImpl
+  ): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '').toLowerCase();
 
     if (path === '/api' || path.startsWith('/api/')) {
-      return handleWebFetchRequest(request, extractStringEnv(env));
+      const stringEnv = extractStringEnv(env);
+      const connectFn = customFetchImpl ? null : await resolveCloudflareSocketConnect();
+      const effectiveFetch = customFetchImpl || createCloudflareAwareFetch(connectFn, fetch);
+      if (connectFn) {
+        stringEnv.__TALLY_PROXY_TRANSPORT = 'cloudflare-sockets';
+      }
+      return handleWebFetchRequest(request, stringEnv, effectiveFetch);
     }
 
     if (env.ASSETS && typeof env.ASSETS.fetch === 'function') {
