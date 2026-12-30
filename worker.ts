@@ -1,4 +1,8 @@
-import { handleWebFetchRequest, ProxyFetchImpl } from './src/server/tallyProxyCore';
+import {
+  buildSafeCorsHeaders,
+  handleWebFetchRequest,
+  ProxyFetchImpl,
+} from './src/server/tallyProxyCore';
 import {
   CloudflareSocketConnectFn,
   createCloudflareAwareFetch,
@@ -60,6 +64,45 @@ export default {
 
     if (path === '/api' || path.startsWith('/api/')) {
       const stringEnv = extractStringEnv(env);
+      const isTallyRoute =
+        path === '/api/tallyproxy' ||
+        path === '/api/tally/health' ||
+        path === '/api/tally/test' ||
+        path === '/api/tally/sync' ||
+        path === '/api/tally/push' ||
+        path === '/api/tally/data';
+
+      if (!isTallyRoute) {
+        const reqHeaders: Record<string, string> = {};
+        request.headers.forEach((value, key) => {
+          reqHeaders[key] = value;
+        });
+        const corsHeaders = buildSafeCorsHeaders(reqHeaders, stringEnv);
+        if (request.method.toUpperCase() === 'OPTIONS') {
+          return new Response(null, { status: 204, headers: corsHeaders });
+        }
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            code: 'API_ROUTE_NOT_FOUND',
+            via: 'server-proxy',
+            method: request.method.toUpperCase(),
+            path,
+            error: `API route "${path}" is not available on this deployment.`,
+            summary: `API route "${path}" was not found.`,
+            actionHint:
+              'Use /api/tallyProxy, /api/TallyProxy, or /api/tally/{health|test|sync|push|data}.',
+          }),
+          {
+            status: 404,
+            headers: {
+              ...corsHeaders,
+              'Content-Type': 'application/json; charset=utf-8',
+            },
+          }
+        );
+      }
+
       if (!stringEnv.TALLY_XML_SERVER_URL) {
         stringEnv.TALLY_XML_SERVER_URL = 'http://103.49.124.156:9472';
       }

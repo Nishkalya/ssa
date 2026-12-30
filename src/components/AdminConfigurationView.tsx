@@ -29,6 +29,7 @@ import {
 import {
   addAdminManagedUser,
   fetchAdminConfigState,
+  normalizeAdminConfigState,
   retryAdminQueuedEmails,
   saveAdminConfigSettings,
   sendAdminTestEmail,
@@ -68,11 +69,67 @@ function formatDateTime(iso: string | null): string {
   });
 }
 
+interface AdminTabErrorBoundaryProps {
+  tabLabel: string;
+  children: React.ReactNode;
+}
+
+interface AdminTabErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class AdminTabErrorBoundary extends React.Component<
+  AdminTabErrorBoundaryProps,
+  AdminTabErrorBoundaryState
+> {
+  constructor(props: AdminTabErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: Error): AdminTabErrorBoundaryState {
+    return {
+      hasError: true,
+      errorMessage: error?.message || 'Unexpected error while rendering this tab.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="font-bold">Could not display {this.props.tabLabel}</h3>
+              <p className="text-xs text-rose-800 mt-1">{this.state.errorMessage}</p>
+              <p className="text-xs text-rose-700 mt-1">
+                Other Admin Configuration tabs remain available.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => this.setState({ hasError: false, errorMessage: '' })}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-rose-300 bg-white text-rose-800 hover:bg-rose-100"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry Tab
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
   currentUser,
   onShowToast,
 }) => {
-  const isAdmin = canAccessDeveloperConfig(currentUser);
+  const hasUserDetails = Boolean(currentUser && (currentUser.id || currentUser.userId));
+  const isAdmin = hasUserDetails && canAccessDeveloperConfig(currentUser);
 
   const [section, setSection] = useState<AdminSectionKey>('tally');
   const [state, setState] = useState<AdminConfigStateResponse | null>(null);
@@ -104,13 +161,19 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
   const [auditSearch, setAuditSearch] = useState('');
 
   const hydrateDraft = useCallback((nextState: AdminConfigStateResponse) => {
-    setState(nextState);
-    setDraft(nextState.settings);
-    setRecipientsText(nextState.settings.email.recipients.join(', '));
+    const normalized = normalizeAdminConfigState(nextState);
+    setState(normalized);
+    setDraft(normalized.settings);
+    setRecipientsText((normalized.settings?.email?.recipients ?? []).join(', '));
     setSmtpPasswordInput('');
   }, []);
 
   const loadState = useCallback(async () => {
+    if (!hasUserDetails) {
+      setLoading(false);
+      setErrorBanner('Could not load user details. Please sign in again.');
+      return;
+    }
     if (!isAdmin) {
       setLoading(false);
       return;
@@ -125,7 +188,7 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [currentUser, hydrateDraft, isAdmin]);
+  }, [currentUser, hasUserDetails, hydrateDraft, isAdmin]);
 
   useEffect(() => {
     void loadState();
@@ -136,15 +199,33 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
   };
 
   const filteredAuditLogs = useMemo(() => {
-    if (!state) return [];
+    const logs = Array.isArray(state?.auditLogs) ? state.auditLogs : [];
     const q = auditSearch.trim().toLowerCase();
-    if (!q) return state.auditLogs;
-    return state.auditLogs.filter((row) =>
+    if (!q) return logs;
+    return logs.filter((row) =>
       `${row.actor} ${row.action} ${row.entity} ${row.oldValue || ''} ${row.newValue || ''}`
         .toLowerCase()
         .includes(q)
     );
   }, [state, auditSearch]);
+
+  if (!hasUserDetails) {
+    return (
+      <div className="bg-white border border-amber-200 rounded-xl p-8 max-w-xl mx-auto mt-6 shadow-sm">
+        <div className="flex items-start gap-4">
+          <div className="w-11 h-11 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-5 h-5 text-amber-600" />
+          </div>
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">Sign In Required</h2>
+            <p className="text-sm text-slate-600 mt-1">
+              Could not load user details. Please sign in again.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!isAdmin) {
     return (
@@ -314,21 +395,23 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
         .split(/[\n,;]+/)
         .map((r) => r.trim())
         .filter(Boolean);
+      const emailDraft = draft?.email;
+      const smtpDraft = emailDraft?.smtp;
       const updated = await saveAdminConfigSettings(
         {
           email: {
-            enabled: draft.email.enabled,
-            mode: draft.email.mode,
-            maxRetries: draft.email.maxRetries,
+            enabled: emailDraft?.enabled ?? false,
+            mode: emailDraft?.mode === 'digest-15m' ? 'digest-15m' : 'per-change',
+            maxRetries: emailDraft?.maxRetries ?? 5,
             recipients,
-            erpBaseUrl: draft.email.erpBaseUrl,
+            erpBaseUrl: emailDraft?.erpBaseUrl ?? '',
             smtp: {
-              host: draft.email.smtp.host,
-              port: draft.email.smtp.port,
-              username: draft.email.smtp.username,
-              senderName: draft.email.smtp.senderName,
-              senderAddress: draft.email.smtp.senderAddress,
-              tls: draft.email.smtp.tls,
+              host: smtpDraft?.host ?? '',
+              port: smtpDraft?.port ?? 587,
+              username: smtpDraft?.username ?? '',
+              senderName: smtpDraft?.senderName ?? '',
+              senderAddress: smtpDraft?.senderAddress ?? '',
+              tls: smtpDraft?.tls !== false,
               ...(smtpPasswordInput ? { password: smtpPasswordInput } : {}),
             },
           },
@@ -492,12 +575,39 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
         })}
       </div>
 
-      {loading || !draft || !state ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500">
+      {loading ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center text-sm text-slate-500 flex items-center justify-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-slate-400" />
           Loading Admin Configuration…
+        </div>
+      ) : !draft || !state ? (
+        <div className="bg-white border border-rose-200 rounded-xl p-8 text-center space-y-4">
+          <div className="inline-flex items-center justify-center w-11 h-11 rounded-full bg-rose-50 border border-rose-200 mx-auto">
+            <AlertTriangle className="w-5 h-5 text-rose-600" />
+          </div>
+          <div className="space-y-1 max-w-lg mx-auto">
+            <h2 className="text-base font-bold text-slate-900">
+              Could not load Admin Configuration
+            </h2>
+            <p className="text-sm text-slate-600">
+              {errorBanner || 'Could not load Admin Configuration. Please try again.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void loadState()}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800 min-h-[40px]"
+          >
+            <RefreshCw className="w-4 h-4" />
+            Retry
+          </button>
         </div>
       ) : (
         <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 shadow-sm">
+          <AdminTabErrorBoundary
+            key={section}
+            tabLabel={navItems.find((item) => item.key === section)?.label || 'this tab'}
+          >
           {/* A) TALLY CONNECTION */}
           {section === 'tally' && (
             <form onSubmit={handleSaveTally} className="space-y-5">
@@ -1063,9 +1173,15 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                 <label className="flex items-center gap-2.5 p-3 rounded-lg border border-slate-200">
                   <input
                     type="checkbox"
-                    checked={draft.email.enabled}
+                    checked={draft?.email?.enabled ?? false}
                     onChange={(e) =>
-                      setDraft({ ...draft, email: { ...draft.email, enabled: e.target.checked } })
+                      setDraft({
+                        ...draft,
+                        email: {
+                          ...draft?.email,
+                          enabled: e.target.checked,
+                        },
+                      })
                     }
                     className="w-4 h-4 accent-emerald-700"
                   />
@@ -1077,12 +1193,12 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                     Alert Delivery Mode
                   </label>
                   <select
-                    value={draft.email.mode}
+                    value={draft?.email?.mode ?? 'per-change'}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         email: {
-                          ...draft.email,
+                          ...draft?.email,
                           mode: e.target.value === 'digest-15m' ? 'digest-15m' : 'per-change',
                         },
                       })
@@ -1102,11 +1218,11 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                     type="number"
                     min={1}
                     max={10}
-                    value={draft.email.maxRetries}
+                    value={draft?.email?.maxRetries ?? 5}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
-                        email: { ...draft.email, maxRetries: Number(e.target.value) },
+                        email: { ...draft?.email, maxRetries: Number(e.target.value) },
                       })
                     }
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg"
@@ -1119,13 +1235,13 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                   </label>
                   <input
                     type="text"
-                    value={draft.email.smtp.host}
+                    value={draft?.email?.smtp?.host ?? ''}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         email: {
-                          ...draft.email,
-                          smtp: { ...draft.email.smtp, host: e.target.value },
+                          ...draft?.email,
+                          smtp: { ...draft?.email?.smtp, host: e.target.value },
                         },
                       })
                     }
@@ -1142,13 +1258,13 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                     type="number"
                     min={1}
                     max={65535}
-                    value={draft.email.smtp.port}
+                    value={draft?.email?.smtp?.port ?? 587}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         email: {
-                          ...draft.email,
-                          smtp: { ...draft.email.smtp, port: Number(e.target.value) },
+                          ...draft?.email,
+                          smtp: { ...draft?.email?.smtp, port: Number(e.target.value) },
                         },
                       })
                     }
@@ -1162,13 +1278,13 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                   </label>
                   <input
                     type="text"
-                    value={draft.email.smtp.username}
+                    value={draft?.email?.smtp?.username ?? ''}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         email: {
-                          ...draft.email,
-                          smtp: { ...draft.email.smtp, username: e.target.value },
+                          ...draft?.email,
+                          smtp: { ...draft?.email?.smtp, username: e.target.value },
                         },
                       })
                     }
@@ -1180,7 +1296,7 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     SMTP Password{' '}
-                    {draft.email.smtp.hasPassword && (
+                    {draft?.email?.smtp?.hasPassword && (
                       <span className="text-emerald-700 font-semibold">(Saved & Encrypted)</span>
                     )}
                   </label>
@@ -1190,7 +1306,7 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                     value={smtpPasswordInput}
                     onChange={(e) => setSmtpPasswordInput(e.target.value)}
                     placeholder={
-                      draft.email.smtp.hasPassword
+                      draft?.email?.smtp?.hasPassword
                         ? '•••••••••••• (leave blank to keep)'
                         : 'Enter SMTP / App Password'
                     }
@@ -1204,13 +1320,13 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                   </label>
                   <input
                     type="text"
-                    value={draft.email.smtp.senderName}
+                    value={draft?.email?.smtp?.senderName ?? ''}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         email: {
-                          ...draft.email,
-                          smtp: { ...draft.email.smtp, senderName: e.target.value },
+                          ...draft?.email,
+                          smtp: { ...draft?.email?.smtp, senderName: e.target.value },
                         },
                       })
                     }
@@ -1224,13 +1340,13 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                   </label>
                   <input
                     type="email"
-                    value={draft.email.smtp.senderAddress}
+                    value={draft?.email?.smtp?.senderAddress ?? ''}
                     onChange={(e) =>
                       setDraft({
                         ...draft,
                         email: {
-                          ...draft.email,
-                          smtp: { ...draft.email.smtp, senderAddress: e.target.value },
+                          ...draft?.email,
+                          smtp: { ...draft?.email?.smtp, senderAddress: e.target.value },
                         },
                       })
                     }
@@ -1257,13 +1373,13 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                   <label className="flex items-center gap-2.5">
                     <input
                       type="checkbox"
-                      checked={draft.email.smtp.tls}
+                      checked={draft?.email?.smtp?.tls !== false}
                       onChange={(e) =>
                         setDraft({
                           ...draft,
                           email: {
-                            ...draft.email,
-                            smtp: { ...draft.email.smtp, tls: e.target.checked },
+                            ...draft?.email,
+                            smtp: { ...draft?.email?.smtp, tls: e.target.checked },
                           },
                         })
                       }
@@ -1513,17 +1629,17 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                     </span>
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
-                    Company: {state.health.openCompanyName || state.settings.tally.companyName}
+                    Company: {state?.health?.openCompanyName || state?.settings?.tally?.companyName || '—'}
                   </div>
                 </div>
 
                 <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60">
                   <div className="text-xs font-semibold uppercase text-slate-500">Last Sync Time</div>
                   <div className="mt-1.5 text-base font-bold text-slate-900">
-                    {formatDateTime(state.health.lastSyncAt)}
+                    {formatDateTime(state?.health?.lastSyncAt ?? null)}
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
-                    Sales Orders Sync: {formatDateTime(state.health.lastSalesOrderSyncAt)}
+                    Sales Orders Sync: {formatDateTime(state?.health?.lastSalesOrderSyncAt ?? null)}
                   </div>
                 </div>
 
@@ -1532,10 +1648,10 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                     Pending Email Queue
                   </div>
                   <div className="mt-1.5 text-lg font-bold text-slate-900">
-                    {state.health.pendingEmailQueueCount}
+                    {state?.health?.pendingEmailQueueCount ?? 0}
                   </div>
                   <div className="text-xs text-slate-600 mt-1">
-                    Max retries configured: {state.settings.email.maxRetries}
+                    Max retries configured: {state?.settings?.email?.maxRetries ?? 5}
                   </div>
                 </div>
 
@@ -1577,6 +1693,7 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
               </div>
             </div>
           )}
+          </AdminTabErrorBoundary>
         </div>
       )}
 
@@ -1599,7 +1716,7 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
                 </h3>
                 <p className="text-sm text-slate-600 mt-1">
                   You are changing Tally Sales Order numbering mode from{' '}
-                  <strong>{state?.settings.numbering.mode}</strong> to{' '}
+                  <strong>{state?.settings?.numbering?.mode ?? 'MANUAL'}</strong> to{' '}
                   <strong>{pendingModeConfirm}</strong>. This affects how ERP and Tally share order
                   numbers and will be recorded in the Audit Log.
                 </p>
@@ -1609,7 +1726,7 @@ export const AdminConfigurationView: React.FC<AdminConfigurationViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (draft && state) {
+                  if (draft && state?.settings?.numbering?.mode) {
                     setDraft({
                       ...draft,
                       numbering: { ...draft.numbering, mode: state.settings.numbering.mode },

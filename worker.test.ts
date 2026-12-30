@@ -224,3 +224,29 @@ test('Cloudflare Worker strictly routes XML over TCP sockets to 103.49.124.156:9
   assert.equal(closedJson.code, 'TALLY_COMPANY_NOT_LOADED');
   assert.deepEqual(closedStages, ['GET /', 'List of Companies']);
 });
+
+test('Cloudflare Worker returns 404 API_ROUTE_NOT_FOUND for non-Tally /api/* routes like /api/admin-config/state', async () => {
+  const env = {
+    TALLY_XML_SERVER_URL: 'http://103.49.124.156:9472',
+    TALLY_PORTAL_URL: 'https://shobhit.tallycloud.in',
+  };
+
+  const optRes = await worker.fetch(
+    new Request('https://ssa.workers.dev/api/admin-config/state', {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://ssa.workers.dev' },
+    }),
+    env
+  );
+  assert.equal(optRes.status, 204);
+
+  const getRes = await worker.fetch(
+    new Request('https://ssa.workers.dev/api/admin-config/state', { method: 'GET' }),
+    env
+  );
+  assert.equal(getRes.status, 404);
+  const body = (await getRes.json()) as Record<string, unknown>;
+  assert.equal(body.ok, false);
+  assert.equal(body.code, 'API_ROUTE_NOT_FOUND');
+  assert.equal(body.proxy, undefined);
+});
