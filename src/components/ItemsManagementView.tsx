@@ -7,6 +7,7 @@ import {
   Pencil,
   Trash2,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { ItemRecord, ItemFilterTab } from '../types/itemManagement';
 import {
@@ -16,20 +17,26 @@ import {
   updateItem,
   deleteItem,
 } from '../utils/itemManagement';
+import { scanAndImportTallyMasters } from '../utils/tallyMasterScanClient';
+import { TallyMasterScanListSummary } from '../utils/tallyMasterScanEngine';
 
 interface ItemsManagementViewProps {
   items: ItemRecord[];
+  actorName?: string;
   onBackToDashboard: () => void;
   onToggleStatus: (id: string) => void;
   onUpdateItems: (newItems: ItemRecord[]) => void;
-  onNotify?: (message: string) => void;
+  onCommitScannedItems?: (newItems: ItemRecord[]) => void;
+  onNotify?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
   items,
+  actorName,
   onBackToDashboard,
   onToggleStatus,
   onUpdateItems,
+  onCommitScannedItems,
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<ItemFilterTab>('All');
@@ -39,6 +46,53 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<ItemRecord | null>(null);
   const [deletingItem, setDeletingItem] = useState<ItemRecord | null>(null);
+
+  // Tally Import states
+  const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  const [importStatusText, setImportStatusText] = useState('');
+  const [importSummary, setImportSummary] = useState<TallyMasterScanListSummary | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const handleImportFromTally = async () => {
+    setIsImporting(true);
+    setImportProgress(10);
+    setImportStatusText('Connecting to Tally (read-only)...');
+    setImportError(null);
+    setImportSummary(null);
+
+    const result = await scanAndImportTallyMasters({
+      scope: 'items',
+      currentItems: items,
+      currentParties: [],
+      actor: actorName || 'Admin',
+      onProgress: (prog, text) => {
+        setImportProgress(prog);
+        setImportStatusText(text);
+      },
+    });
+
+    setIsImporting(false);
+    if (!result.ok || result.error) {
+      const errMsg =
+        result.error || 'Tally not reachable. Open the company in Tally and try again.';
+      setImportError(errMsg);
+      onNotify?.(errMsg, 'error');
+      return;
+    }
+
+    if (result.itemsSaved) {
+      if (onCommitScannedItems) {
+        onCommitScannedItems(result.updatedItems);
+      } else {
+        onUpdateItems(result.updatedItems);
+      }
+    }
+    setImportSummary(result.itemsSummary);
+    onNotify?.(
+      `Tally stock import completed: ${result.itemsSummary.found} found, ${result.itemsSummary.created} created, ${result.itemsSummary.updated} updated, ${result.itemsSummary.errors} errors.`
+    );
+  };
 
   // Form states
   const [formCode, setFormCode] = useState('');
@@ -132,14 +186,74 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
             Items Management
           </h1>
 
-          <button
-            onClick={handleOpenAdd}
-            className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add Item</span>
-          </button>
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <button
+              onClick={handleImportFromTally}
+              disabled={isImporting}
+              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${isImporting ? 'animate-spin text-[#115e38]' : ''}`} />
+              <span>{isImporting ? 'Scanning Tally...' : 'Import from Tally'}</span>
+            </button>
+            <button
+              onClick={handleOpenAdd}
+              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add Item</span>
+            </button>
+          </div>
         </div>
+
+        {/* Progress bar banner */}
+        {isImporting && (
+          <div
+            role="progressbar"
+            aria-valuenow={importProgress}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl space-y-1.5 mt-3"
+          >
+            <div className="flex justify-between text-xs font-semibold text-emerald-900">
+              <span>{importStatusText}</span>
+              <span>{importProgress}%</span>
+            </div>
+            <div className="w-full bg-emerald-200 h-2 rounded-full overflow-hidden">
+              <div className="bg-[#115e38] h-full transition-all duration-300" style={{ width: `${importProgress}%` }} />
+            </div>
+          </div>
+        )}
+
+        {/* Error banner */}
+        {importError && (
+          <div role="alert" className="bg-red-50 border border-red-200 p-3 rounded-xl flex items-center justify-between gap-3 text-xs text-red-800 mt-3">
+            <span>{importError}</span>
+            <button type="button" onClick={() => setImportError(null)} className="font-bold shrink-0 cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Summary banner */}
+        {importSummary && (
+          <div className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl space-y-1 text-xs text-emerald-900 mt-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <strong>Tally Stock Import Summary:</strong> Found: {importSummary.found} · Created: {importSummary.created} · Updated: {importSummary.updated} · Errors: {importSummary.errors}
+              </div>
+              <button type="button" onClick={() => setImportSummary(null)} className="font-bold text-[#115e38] shrink-0 cursor-pointer">
+                Close
+              </button>
+            </div>
+            {importSummary.errorDetails.length > 0 && (
+              <ul className="text-[11px] text-red-700 list-disc pl-4 pt-1">
+                {importSummary.errorDetails.slice(0, 10).map((detail, idx) => (
+                  <li key={idx}>{detail}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main Directory Card */}
@@ -195,7 +309,7 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by code, name, size, categor..."
+              placeholder="Search by code, name, size, group..."
               className="w-full pl-9 pr-8 py-1.5 text-xs bg-white border border-[#e2e8f0] rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] transition-all"
             />
             {searchQuery && (
@@ -217,7 +331,7 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
               <tr className="border-b border-[#e2e8f0] bg-slate-50/70 text-slate-500 font-semibold tracking-wider text-[11px]">
                 <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Code</th>
                 <th className="py-2.5 px-4 sm:px-5 whitespace-nowrap">Name / Size</th>
-                <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Category</th>
+                <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Group</th>
                 <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">UoM</th>
                 <th className="py-2.5 px-4 sm:px-5 w-28 whitespace-nowrap">Last updated</th>
                 <th className="py-2.5 px-4 sm:px-5 w-44 whitespace-nowrap">Status (Click to Toggle)</th>
@@ -409,7 +523,7 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Category
+                    Group
                   </label>
                   <input
                     type="text"
@@ -513,7 +627,7 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    Category
+                    Group
                   </label>
                   <input
                     type="text"

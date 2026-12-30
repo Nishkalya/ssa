@@ -373,7 +373,7 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
 
                 <div className="col-span-2">
                   <label htmlFor="p-item-category" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Category
+                    Group
                   </label>
                   <select
                     id="p-item-category"
@@ -482,7 +482,7 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
                   <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
                     <th className="py-2.5 px-4">Code</th>
                     <th className="py-2.5 px-4">Item Name</th>
-                    <th className="py-2.5 px-4">Category / Unit</th>
+                    <th className="py-2.5 px-4">Group / Unit</th>
                     <th className="py-2.5 px-4 text-right">Purchase Rate</th>
                     <th className="py-2.5 px-4 text-right">Sale Rate</th>
                     <th className="py-2.5 px-4 text-right">Opening</th>

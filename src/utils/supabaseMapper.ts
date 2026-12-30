@@ -70,6 +70,8 @@ export interface SupabaseItemRow {
   uom: string;
   last_updated: string;
   status: string;
+  tally_guid?: string | null;
+  source?: string | null;
   updated_at: string;
 }
 
@@ -81,6 +83,10 @@ export interface SupabasePartyRow {
   gst_number: string | null;
   phone_number: string | null;
   address: string | null;
+  email?: string | null;
+  parent_group?: string | null;
+  tally_guid?: string | null;
+  source?: string | null;
   last_updated: string;
   status: string;
   updated_at: string;
@@ -422,7 +428,7 @@ export function mapItemRecordToRow(
   record: Partial<ItemRecord> & Record<string, any>,
   nowIso: string
 ): SupabaseItemRow {
-  return {
+  const row: SupabaseItemRow = {
     id: String(record.id || `item-${record.code || Math.random().toString(36).slice(2, 9)}`),
     code: String(record.code || ''),
     name: String(record.name || ''),
@@ -433,13 +439,16 @@ export function mapItemRecordToRow(
     status: String(record.status || 'Active'),
     updated_at: nowIso,
   };
+  if (record.tallyGuid) row.tally_guid = String(record.tallyGuid);
+  if (record.source) row.source = String(record.source);
+  return row;
 }
 
 export function mapPartyRecordToRow(
   record: Partial<PartyRecord> & Record<string, any>,
   nowIso: string
 ): SupabasePartyRow {
-  return {
+  const row: SupabasePartyRow = {
     id: String(record.id || `party-${record.code || Math.random().toString(36).slice(2, 9)}`),
     code: String(record.code || ''),
     name: String(record.name || ''),
@@ -451,6 +460,11 @@ export function mapPartyRecordToRow(
     status: String(record.status || 'Active'),
     updated_at: nowIso,
   };
+  if (record.email) row.email = String(record.email);
+  if (record.parentGroup) row.parent_group = String(record.parentGroup);
+  if (record.tallyGuid) row.tally_guid = String(record.tallyGuid);
+  if (record.source) row.source = String(record.source);
+  return row;
 }
 
 export function mapPurchaseOrderToRow(
@@ -821,15 +835,20 @@ export function mapRowToMasterRecord(row: Record<string, any>): MasterRecord {
 }
 
 export function mapRowToItemRecord(row: Record<string, any>): ItemRecord {
+  const rawSource = row.source ? String(row.source) : undefined;
+  const source: ItemRecord['source'] =
+    rawSource === 'tally_import' || rawSource === 'manual' ? rawSource : undefined;
   return {
     id: String(row.id || ''),
     code: String(row.code || ''),
     name: String(row.name || ''),
     size: String(row.size || ''),
-    category: String(row.category || ''),
-    uom: String(row.uom || 'ROLL'),
+    category: String(row.category || row.stock_group || ''),
+    uom: String(row.uom || row.unit || 'ROLL'),
     lastUpdated: String(row.last_updated || 'Today'),
     status: String(row.status || 'Active') === 'Inactive' ? 'Inactive' : 'Active',
+    tallyGuid: row.tally_guid ? String(row.tally_guid) : undefined,
+    source,
   };
 }
 
@@ -837,6 +856,9 @@ export function mapRowToPartyRecord(row: Record<string, any>): PartyRecord {
   const rawPartyType = String(row.party_type || 'Vendor');
   const partyType: PartyRecord['partyType'] =
     rawPartyType === 'Customer' || rawPartyType === 'Both' ? rawPartyType : 'Vendor';
+  const rawSource = row.source ? String(row.source) : undefined;
+  const source: PartyRecord['source'] =
+    rawSource === 'tally_import' || rawSource === 'manual' ? rawSource : undefined;
   return {
     id: String(row.id || ''),
     code: String(row.code || ''),
@@ -845,8 +867,12 @@ export function mapRowToPartyRecord(row: Record<string, any>): PartyRecord {
     gstNumber: row.gst_number ? String(row.gst_number) : undefined,
     phoneNumber: row.phone_number ? String(row.phone_number) : undefined,
     address: row.address ? String(row.address) : undefined,
+    email: row.email ? String(row.email) : undefined,
+    parentGroup: row.parent_group ? String(row.parent_group) : undefined,
     lastUpdated: String(row.last_updated || 'Today'),
     status: String(row.status || 'Active') === 'Inactive' ? 'Inactive' : 'Active',
+    tallyGuid: row.tally_guid ? String(row.tally_guid) : undefined,
+    source,
   };
 }
 
@@ -1261,6 +1287,7 @@ export function mergeHydratedRecords<T extends Record<string, any>>(
   }
 
   const seenIds = new Set<string>();
+  const seenTallyGuids = new Set<string>();
   const merged: T[] = [];
 
   for (const rel of relationalRecords) {
@@ -1287,7 +1314,7 @@ export function mergeHydratedRecords<T extends Record<string, any>>(
     ) {
       nextRecord = { ...nextRecord, passwordHash: snapshot.passwordHash };
     }
-    // Preserve GRN delivery details & receiving photo from snapshot if relational DB lacks the newer columns
+    // Preserve GRN delivery details, receiving photo, and Tally master metadata from snapshot if relational DB lacks newer columns
     if (snapshot) {
       if (!nextRecord.deliveryPersonName && typeof snapshot.deliveryPersonName === 'string' && snapshot.deliveryPersonName) {
         nextRecord = { ...nextRecord, deliveryPersonName: snapshot.deliveryPersonName };
@@ -1301,14 +1328,35 @@ export function mergeHydratedRecords<T extends Record<string, any>>(
       if (!nextRecord.receivingPhoto && snapshot.receivingPhoto && typeof snapshot.receivingPhoto === 'object') {
         nextRecord = { ...nextRecord, receivingPhoto: snapshot.receivingPhoto };
       }
+      if (!nextRecord.tallyGuid && typeof snapshot.tallyGuid === 'string' && snapshot.tallyGuid) {
+        nextRecord = { ...nextRecord, tallyGuid: snapshot.tallyGuid };
+      }
+      if (!nextRecord.source && typeof snapshot.source === 'string' && snapshot.source) {
+        nextRecord = { ...nextRecord, source: snapshot.source };
+      }
+      if (!nextRecord.parentGroup && typeof snapshot.parentGroup === 'string' && snapshot.parentGroup) {
+        nextRecord = { ...nextRecord, parentGroup: snapshot.parentGroup };
+      }
+      if (!nextRecord.email && typeof snapshot.email === 'string' && snapshot.email) {
+        nextRecord = { ...nextRecord, email: snapshot.email };
+      }
+    }
+    if (typeof nextRecord.tallyGuid === 'string' && nextRecord.tallyGuid.trim()) {
+      seenTallyGuids.add(nextRecord.tallyGuid.trim().toLowerCase());
     }
     merged.push(nextRecord);
   }
 
   for (const snap of storeRecords) {
     const id = snap && typeof snap.id === 'string' ? snap.id : '';
+    const snapGuid =
+      snap && typeof snap.tallyGuid === 'string' && snap.tallyGuid.trim()
+        ? snap.tallyGuid.trim().toLowerCase()
+        : '';
     if (id && seenIds.has(id)) continue;
+    if (snapGuid && seenTallyGuids.has(snapGuid)) continue;
     if (id) seenIds.add(id);
+    if (snapGuid) seenTallyGuids.add(snapGuid);
     merged.push(snap);
   }
 

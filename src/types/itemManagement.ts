@@ -10,6 +10,7 @@ export interface ItemRecord {
   lastUpdated: string;
   status: ItemStatus;
   tallyGuid?: string;
+  source?: 'manual' | 'tally_import';
 }
 
 export type ItemFilterTab = 'All' | 'Active' | 'Inactive';

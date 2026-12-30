@@ -484,7 +484,7 @@ export function buildInventoryItemAuditTrail(
     category: 'master',
     docNumber: item.code,
     title: `${item.name} (${item.size || 'Standard'})`,
-    description: `Category: ${item.category} · Base UoM: ${item.uom} · Status: ${item.status} · Reorder threshold: ${DEFAULT_REORDER_LEVEL} ${item.uom}.`,
+    description: `Group: ${item.category} · Base UoM: ${item.uom} · Status: ${item.status} · Reorder threshold: ${DEFAULT_REORDER_LEVEL} ${item.uom}.`,
     statusText: item.status,
   });
 
@@ -780,7 +780,7 @@ export function buildInventoryItemAuditTrail(
     metadata: [
       { label: 'SKU Code', value: item.code, mono: true },
       { label: 'Size / Spec', value: item.size || '—' },
-      { label: 'Category', value: item.category || 'Uncategorized' },
+      { label: 'Group', value: item.category || 'Ungrouped' },
       { label: 'Base UoM', value: item.uom, mono: true },
       { label: 'Catalog Status', value: item.status },
       { label: 'Last Master Update', value: item.lastUpdated || '—', mono: true },

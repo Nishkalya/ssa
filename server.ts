@@ -13,6 +13,7 @@ import { createAdminConfigRouter } from './src/server/adminConfigRoutes';
 import { createSalesOrderSyncRouter } from './src/server/salesOrderSyncRoutes';
 import { startSalesOrderSyncScheduler } from './src/server/salesOrderSyncService';
 import { adminConfigService } from './src/server/adminConfigService';
+import { createTallyMasterScanRouter } from './src/server/tallyMasterScanService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -127,6 +128,9 @@ async function startServer() {
     }
     return next(err);
   });
+
+  // Read-only Tally Master Scan (Stock Items + Sundry Debtors/Creditors Parties) & live DB counts
+  app.use('/api/tally', createTallyMasterScanRouter());
 
   // Register unified TallyPrime & Cloud ERP backend routes (case-insensitive paths; core enforces GET/POST/OPTIONS and returns 405 + Allow for other methods)
   const tallyRoutePaths = [

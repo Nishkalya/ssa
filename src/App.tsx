@@ -484,11 +484,11 @@ export default function App() {
     useSupabaseCollection<MasterRecord>('ssa_master_records', INITIAL_MASTER_RECORDS);
 
   // Items list state
-  const [itemsList, setItemsList, hydrateItemsList] =
+  const [itemsList, setItemsList, hydrateItemsList, setItemsListLocalOnly] =
     useSupabaseCollection<ItemRecord>('ssa_items_list', INITIAL_ITEMS);
 
   // Party list state
-  const [partyList, setPartyList, hydratePartyList] =
+  const [partyList, setPartyList, hydratePartyList, setPartyListLocalOnly] =
     useSupabaseCollection<PartyRecord>('ssa_parties_list', INITIAL_PARTIES);
 
   // Base Units & Unit Converters state
@@ -2035,7 +2035,7 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
-  const addToast = useCallback((type: 'success' | 'warning' | 'info', message: string) => {
+  const addToast = useCallback((type: 'success' | 'warning' | 'info' | 'error', message: string) => {
     const id = `${Date.now()}-${Math.random()}`;
     setToasts((prev) => [...prev, { id, type, message }]);
     setTimeout(() => {
@@ -3207,10 +3207,12 @@ export default function App() {
               masterSubView === 'items' ? (
                 <ItemsManagementView
                   items={itemsList}
+                  actorName={currentUser.name}
                   onBackToDashboard={() => setMasterSubView('dashboard')}
                   onToggleStatus={handleToggleItemStatus}
                   onUpdateItems={setItemsList}
-                  onNotify={(msg) => addToast('success', msg)}
+                  onCommitScannedItems={setItemsListLocalOnly}
+                  onNotify={(msg, type = 'success') => addToast(type, msg)}
                 />
               ) : masterSubView === 'party' ? (
                 <PartyManagementView
@@ -3232,9 +3234,17 @@ export default function App() {
               ) : (
                 <MasterCreationDashboard
                   records={unifiedMasterRecords}
+                  items={itemsList}
+                  parties={partyList}
+                  actorName={currentUser.name}
+                  onUpdateItems={setItemsList}
+                  onUpdateParties={setPartyList}
+                  onCommitScannedItems={setItemsListLocalOnly}
+                  onCommitScannedParties={setPartyListLocalOnly}
                   onToggleStatus={handleToggleMasterStatus}
                   onUpdateRecord={handleUpdateMasterRecord}
                   onDeleteRecord={handleDeleteMasterRecord}
+                  onNotify={(msg, type = 'success') => addToast(type, msg)}
                   onOpenItemsView={() => {
                     void loadItemsView();
                     setMasterSubView('items');

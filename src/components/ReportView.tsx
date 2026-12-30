@@ -450,7 +450,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
           'Item Code',
           'Item Name',
           'Size',
-          'Category',
+          'Group',
           'UoM',
           'On-Hand Qty',
           'Reorder Level',
@@ -1502,17 +1502,17 @@ export const ReportView: React.FC<ReportViewProps> = ({
                   aria-label="Search inventory items"
                   value={globalFilters.search}
                   onChange={(e) => setGlobalFilters((p) => ({ ...p, search: e.target.value }))}
-                  placeholder="Search SKU code, item name, category..."
+                  placeholder="Search SKU code, item name, group..."
                   className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
                 />
               </div>
               <select
-                aria-label="Filter by category"
+                aria-label="Filter by group"
                 value={invCategoryFilter}
                 onChange={(e) => setInvCategoryFilter(e.target.value)}
                 className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
               >
-                <option value="ALL">All Categories</option>
+                <option value="ALL">All Groups</option>
                 {invCategories.map((c) => (
                   <option key={c} value={c}>
                     {c}
@@ -1561,7 +1561,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
                   <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-semibold text-slate-500">
                     <th className="py-2.5 px-4">Item Code</th>
                     <th className="py-2.5 px-4">Item Name &amp; Size</th>
-                    <th className="py-2.5 px-4">Category</th>
+                    <th className="py-2.5 px-4">Group</th>
                     <th className="py-2.5 px-4">UoM</th>
                     <th className="py-2.5 px-4 text-right">On-Hand</th>
                     <th className="py-2.5 px-4">Reorder Health</th>

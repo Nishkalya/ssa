@@ -964,7 +964,8 @@ class AdminConfigService {
   }
 
   public async postXmlToConfiguredTally(
-    xmlBody: string
+    xmlBody: string,
+    options?: { maxRetries?: number; timeoutMs?: number }
   ): Promise<{ ok: true; text: string; elapsedMs: number } | { ok: false; error: string; elapsedMs: number }> {
     const targetUrl = this.getTallyBaseUrl();
     const envCfg = resolveServerTallyConfig(process.env);
@@ -985,9 +986,15 @@ class AdminConfigService {
       };
     }
 
-    const retries = Math.max(0, Math.min(5, this.store.settings.tally.retryCount));
+    const retries =
+      typeof options?.maxRetries === 'number'
+        ? Math.max(0, Math.min(5, options.maxRetries))
+        : Math.max(0, Math.min(5, this.store.settings.tally.retryCount));
     const retryDelayMs = Math.max(200, Math.min(5000, this.store.settings.tally.retryDelayMs));
-    const timeoutMs = Math.max(1500, Math.min(15000, this.store.settings.tally.timeoutMs));
+    const timeoutMs =
+      typeof options?.timeoutMs === 'number'
+        ? Math.max(1500, Math.min(15000, options.timeoutMs))
+        : Math.max(1500, Math.min(15000, this.store.settings.tally.timeoutMs));
 
     const started = Date.now();
     let lastError = 'Tally unreachable';
@@ -1032,9 +1039,12 @@ class AdminConfigService {
     return { ok: false, error: lastError, elapsedMs: Date.now() - started };
   }
 
-  public async testTallyConnection(actor: string): Promise<TallyTestConnectionResult> {
+  public async testTallyConnection(
+    actor: string,
+    options?: { maxRetries?: number; timeoutMs?: number }
+  ): Promise<TallyTestConnectionResult> {
     const targetUrl = this.getTallyBaseUrl();
-    const res = await this.postXmlToConfiguredTally(buildTallyPingRequestXml());
+    const res = await this.postXmlToConfiguredTally(buildTallyPingRequestXml(), options);
     const nowIso = new Date().toISOString();
 
     if (!res.ok) {

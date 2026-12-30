@@ -34,11 +34,11 @@ export function buildUnifiedMasterRecords({
   const seenIds = new Set<string>();
   const seenTypeCode = new Set<string>();
 
-  const register = (record: MasterRecord) => {
+  const register = (record: MasterRecord, dedupeByCode = false) => {
     const idKey = record.id ? record.id.trim() : '';
     const typeCodeKey = `${record.type}::${record.code.trim().toUpperCase()}`;
     if (idKey && seenIds.has(idKey)) return;
-    if (record.code.trim() && seenTypeCode.has(typeCodeKey)) return;
+    if ((dedupeByCode || !idKey) && record.code.trim() && seenTypeCode.has(typeCodeKey)) return;
     if (idKey) seenIds.add(idKey);
     if (record.code.trim()) seenTypeCode.add(typeCodeKey);
     unified.push(record);
@@ -107,7 +107,7 @@ export function buildUnifiedMasterRecords({
   }
 
   for (const record of masterRecords) {
-    register(record);
+    register(record, true);
   }
 
   return unified;

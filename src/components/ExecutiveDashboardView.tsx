@@ -443,14 +443,14 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
 
         {/* STOCK BY CATEGORY (INDIGO VALUATION CARD) */}
         <section
-          aria-label="Stock by Category"
+          aria-label="Stock by Group"
           className="bg-gradient-to-br from-[#4f46e5] via-[#483fd9] to-[#4338ca] text-white rounded-2xl p-4 sm:p-5 shadow-sm"
         >
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2 min-w-0">
               <FileBarChart2 className="w-4 h-4 text-indigo-200 shrink-0" />
               <h2 className="text-xs font-bold tracking-wider uppercase text-white truncate">
-                Stock by Category
+                Stock by Group
               </h2>
             </div>
             <span className="text-[11px] font-bold tracking-wider uppercase text-indigo-100/90 whitespace-nowrap">
@@ -486,7 +486,7 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
             </div>
           ) : (
             <div className="mt-4 rounded-xl bg-white/10 px-4 py-5 text-center text-xs text-indigo-100">
-              No categorized inventory valuation data yet.
+              No grouped inventory valuation data yet.
             </div>
           )}
 

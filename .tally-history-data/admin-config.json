@@ -1,0 +1,262 @@
+{
+  "version": 1,
+  "settings": {
+    "tally": {
+      "host": "103.49.124.156",
+      "port": 9472,
+      "companyName": "SHOBHIT SALES AGENCIES",
+      "timeoutMs": 8000,
+      "retryCount": 2,
+      "retryDelayMs": 1500
+    },
+    "sync": {
+      "intervalMinutes": 3,
+      "mastersSyncEnabled": true,
+      "vouchersSyncEnabled": true,
+      "salesOrderSyncEnabled": true,
+      "hourlyDeletionReconcileEnabled": true,
+      "reconcileIntervalMinutes": 60
+    },
+    "numbering": {
+      "mode": "MANUAL",
+      "prefix": "SO-",
+      "nextNumber": 1001,
+      "padLength": 4
+    },
+    "history": {
+      "retentionYears": 2,
+      "snapshotStorageMode": "changed-only",
+      "captureEditLogEnabled": true
+    },
+    "highRisk": {
+      "amountThreshold": 100000,
+      "editAgeThresholdDays": 30,
+      "alwaysFlagDeletions": true
+    },
+    "email": {
+      "enabled": true,
+      "mode": "per-change",
+      "digestIntervalMinutes": 15,
+      "maxRetries": 5,
+      "recipients": [],
+      "erpBaseUrl": "https://ais-dev-vpu5brmgalvizydqgidyzt-455495272811.asia-east1.run.app",
+      "smtp": {
+        "host": "",
+        "port": 587,
+        "username": "",
+        "hasPassword": false,
+        "encryptedPassword": "",
+        "senderName": "Shobhit Sales Agencies ERP",
+        "senderAddress": "",
+        "tls": true
+      }
+    }
+  },
+  "settingMeta": {
+    "tally.host": {
+      "updated_by": "system",
+      "updated_at": "2026-12-30T20:07:26.557Z"
+    },
+    "tally.port": {
+      "updated_by": "system",
+      "updated_at": "2026-12-30T20:07:26.557Z"
+    },
+    "tally.company_name": {
+      "updated_by": "system",
+      "updated_at": "2026-12-30T20:07:26.557Z"
+    },
+    "numbering.mode": {
+      "updated_by": "system",
+      "updated_at": "2026-12-30T20:07:26.557Z"
+    }
+  },
+  "users": [
+    {
+      "id": "user-1",
+      "name": "Vishal",
+      "userId": "Vishal",
+      "role": "Admin",
+      "status": "Active",
+      "createdAt": "2024-01-15T00:00:00.000Z",
+      "updatedAt": "2026-12-30T20:07:26.557Z"
+    },
+    {
+      "id": "user-op-1",
+      "name": "Ramu",
+      "userId": "ramu.ops",
+      "role": "Operator",
+      "status": "Active",
+      "createdAt": "2026-12-30T20:07:26.557Z",
+      "updatedAt": "2026-12-30T20:07:26.557Z"
+    },
+    {
+      "id": "user-view-1",
+      "name": "Priya Audit",
+      "userId": "priya.view",
+      "role": "Viewer",
+      "status": "Active",
+      "createdAt": "2026-12-30T20:07:26.557Z",
+      "updatedAt": "2026-12-30T20:07:26.557Z"
+    }
+  ],
+  "auditLogs": [
+    {
+      "id": "6baf57f4-1a25-4939-a820-f7925b80cb7b",
+      "actor": "Vishal",
+      "action": "tally.test_connection",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": null,
+      "newValue": "Offline (Connection timed out (5000 ms))",
+      "createdAt": "2026-12-30T21:18:04.047Z"
+    },
+    {
+      "id": "5b15c4c0-1cd9-498c-97f3-52ee3ca810dc",
+      "actor": "Vishal",
+      "action": "tally.test_connection",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": null,
+      "newValue": "Offline (Connection timed out (5000 ms))",
+      "createdAt": "2026-12-30T21:17:56.945Z"
+    },
+    {
+      "id": "f5cd6666-2d6f-43a6-80b1-e0a9a2cc2878",
+      "actor": "Vishal",
+      "action": "tally.test_connection",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": null,
+      "newValue": "Offline (Connection timed out (8000 ms))",
+      "createdAt": "2026-12-30T21:14:12.241Z"
+    },
+    {
+      "id": "64229989-20dd-479a-875f-b593494a8314",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:13:48.941Z"
+    },
+    {
+      "id": "f87efa4d-a309-47f9-804c-d079dbe6f9e5",
+      "actor": "Vishal",
+      "action": "tally.test_connection",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": null,
+      "newValue": "Offline (Connection timed out (8000 ms))",
+      "createdAt": "2026-12-30T21:13:42.480Z"
+    },
+    {
+      "id": "e084f0fb-8ef4-4579-979d-032f1ada814a",
+      "actor": "Admin",
+      "action": "tally.test_connection",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": null,
+      "newValue": "Offline (Connection timed out (8000 ms))",
+      "createdAt": "2026-12-30T21:10:56.099Z"
+    },
+    {
+      "id": "67a072a9-dbe1-485b-b823-44f64a5b97c5",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:10:18.717Z"
+    },
+    {
+      "id": "43faff6a-85cf-4cda-a8dd-500fe3bf1e6e",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:07:18.716Z"
+    },
+    {
+      "id": "b5ad2587-f3a8-4f0b-8ccc-d5098d50fde6",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:04:18.717Z"
+    },
+    {
+      "id": "36d92c65-a937-43bb-a5a8-887bcd19b726",
+      "actor": "Vishal",
+      "action": "auth.login",
+      "entity": "user:Vishal",
+      "oldValue": null,
+      "newValue": "Signed in as Admin",
+      "createdAt": "2026-12-30T20:50:56.252Z"
+    },
+    {
+      "id": "296dc6e4-4a23-4692-ae32-fe529840694f",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:37:16.840Z"
+    },
+    {
+      "id": "54eaad5a-09ca-496e-9668-34dde450eeee",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:34:16.842Z"
+    },
+    {
+      "id": "a6ff621c-5322-4c7f-8044-95b4d7958bc3",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:27:49.365Z"
+    },
+    {
+      "id": "aa4f4a5a-7846-4476-9a8d-86deb25ca689",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:23:44.164Z"
+    },
+    {
+      "id": "621fe38c-9018-4bcc-8cb2-6f40aa8824c7",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:20:44.168Z"
+    },
+    {
+      "id": "0616e5c1-3db2-49f8-8f4c-fa8a970cb8c2",
+      "actor": "scheduler",
+      "action": "sync.alter_id_offline",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": "AlterID 4118",
+      "newValue": "Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:11:01.158Z"
+    },
+    {
+      "id": "aud-init-1798661246558",
+      "actor": "system",
+      "action": "settings.initialized",
+      "entity": "settings",
+      "oldValue": null,
+      "newValue": "Tally 103.49.124.156:9472, Numbering MANUAL, Retention 2y",
+      "createdAt": "2026-12-30T20:07:26.557Z"
+    }
+  ],
+  "lastConnectionCheck": {
+    "online": false,
+    "openCompanyName": null,
+    "checkedAt": "2026-12-30T21:18:04.046Z"
+  }
+}

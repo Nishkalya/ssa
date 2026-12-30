@@ -496,7 +496,7 @@ export function generatePaymentLedgerCsv(
 ): string {
   const headers = [
     'Invoice / Voucher',
-    'Document Category',
+    'Document Group',
     ...(includeTypeColumn ? ['Type'] : []),
     'Date',
     'Party (Vendor / Customer)',

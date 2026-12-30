@@ -1,9 +1,9 @@
 import React, { useEffect } from 'react';
-import { CheckCircle2, AlertTriangle, X } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, AlertCircle, X } from 'lucide-react';
 
 export interface ToastMessage {
   id: string;
-  type: 'success' | 'warning' | 'info';
+  type: 'success' | 'warning' | 'info' | 'error';
   message: string;
 }
 
@@ -21,6 +21,8 @@ export const Toast: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
           className={`pointer-events-auto p-3.5 rounded-xl border shadow-lg flex items-start gap-3 transition-all animate-in slide-in-from-bottom-2 ${
             toast.type === 'success'
               ? 'bg-white border-emerald-200 text-slate-800'
+              : toast.type === 'error'
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
               : toast.type === 'warning'
               ? 'bg-white border-amber-200 text-slate-800'
               : 'bg-white border-slate-200 text-slate-800'
@@ -28,6 +30,8 @@ export const Toast: React.FC<ToastProps> = ({ toasts, onDismiss }) => {
         >
           {toast.type === 'success' ? (
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+          ) : toast.type === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
           ) : (
             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
           )}

@@ -111,7 +111,7 @@ const REPORT_DEFS: ReportDef[] = [
     number: 9,
     label: 'Expense Report',
     shortLabel: '9. Expenses',
-    description: 'Category-wise operating expenses and cash payouts recorded in Private Expenses',
+    description: 'Group-wise operating expenses and cash payouts recorded in Private Expenses',
     icon: Wallet,
   },
   {
@@ -211,7 +211,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
 
     switch (activeReport) {
       case 'cash-in':
-        headers = ['Date', 'Received From', 'Category', 'Mode', 'Reference', 'Description', 'Amount'];
+        headers = ['Date', 'Received From', 'Group', 'Mode', 'Reference', 'Description', 'Amount'];
         rows = cashInRows.map((c) => [
           c.entryDate,
           c.partyName,
@@ -223,7 +223,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
         ]);
         break;
       case 'cash-out':
-        headers = ['Date', 'Paid To', 'Category', 'Mode', 'Reference', 'Description', 'Amount'];
+        headers = ['Date', 'Paid To', 'Group', 'Mode', 'Reference', 'Description', 'Amount'];
         rows = cashOutRows.map((c) => [
           c.entryDate,
           c.partyName,
@@ -282,7 +282,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
         headers = [
           'Item Code',
           'Item Name',
-          'Category',
+          'Group',
           'Unit',
           'Opening Stock',
           'Purchased Qty',
@@ -358,7 +358,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
         ]);
         break;
       case 'expense':
-        headers = ['Date', 'Paid To', 'Category', 'Mode', 'Reference', 'Description', 'Amount'];
+        headers = ['Date', 'Paid To', 'Group', 'Mode', 'Reference', 'Description', 'Amount'];
         rows = expenseRows.map((e) => [
           e.expenseDate,
           e.paidTo,
@@ -498,7 +498,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Date</th>
                   <th className="py-2.5 px-4">Received From</th>
-                  <th className="py-2.5 px-4">Category</th>
+                  <th className="py-2.5 px-4">Group</th>
                   <th className="py-2.5 px-4">Mode</th>
                   <th className="py-2.5 px-4">Ref No</th>
                   <th className="py-2.5 px-4">Description</th>
@@ -549,7 +549,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Date</th>
                   <th className="py-2.5 px-4">Paid To</th>
-                  <th className="py-2.5 px-4">Category</th>
+                  <th className="py-2.5 px-4">Group</th>
                   <th className="py-2.5 px-4">Mode</th>
                   <th className="py-2.5 px-4">Ref No</th>
                   <th className="py-2.5 px-4">Description</th>
@@ -955,7 +955,7 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase text-slate-600">
                   <th className="py-2.5 px-4">Date</th>
                   <th className="py-2.5 px-4">Paid To</th>
-                  <th className="py-2.5 px-4">Expense Category</th>
+                  <th className="py-2.5 px-4">Expense Group</th>
                   <th className="py-2.5 px-4">Mode</th>
                   <th className="py-2.5 px-4">Reference</th>
                   <th className="py-2.5 px-4">Description</th>

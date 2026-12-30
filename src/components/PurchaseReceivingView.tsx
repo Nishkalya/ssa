@@ -1807,7 +1807,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         {/* Horizontal Single-Line Scrollable Card-Shaped Tabs */}
         <div
           role="tablist"
-          aria-label="Purchase Receiving categories"
+          aria-label="Purchase Receiving groups"
           className="flex items-center gap-2 flex-nowrap overflow-x-auto scroll-smooth pb-1 lg:pb-0 min-w-0"
         >
           <button

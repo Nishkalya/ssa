@@ -367,7 +367,7 @@ export const TallyDataTableContent: React.FC<TallyDataTableContentProps> = ({
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
               <th scope="col" className="py-2.5 px-3.5">Cost Centre</th>
-              <th scope="col" className="py-2.5 px-3">Category</th>
+              <th scope="col" className="py-2.5 px-3">Group</th>
               <th scope="col" className="py-2.5 px-3">Parent</th>
               <th scope="col" className="py-2.5 px-3 text-right">Vouchers</th>
               <th scope="col" className="py-2.5 px-3 text-right">Revenue</th>

@@ -1165,7 +1165,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             <div
               className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shrink-0"
               role="group"
-              aria-label="GST category filter"
+              aria-label="GST group filter"
             >
               {(['ALL', 'Tax Ledger', 'GSTIN Party'] as GstCategoryFilter[]).map((cat) => (
                 <button

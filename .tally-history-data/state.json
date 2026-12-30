@@ -1,0 +1,1205 @@
+{
+  "version": 1,
+  "changes": [
+    {
+      "id": "seed-ch-7",
+      "guid": "tally-guid-sj-014",
+      "timestamp": "2026-12-30T19:38:08.777Z",
+      "changeType": "EDIT",
+      "voucherType": "Stock Journal",
+      "voucherNumber": "SJ-014",
+      "voucherDate": "2026-12-30",
+      "partyName": "Main Godown Transfer",
+      "alterId": 4118,
+      "changedBy": "Ramu",
+      "amountBefore": 18000,
+      "amountAfter": 22500,
+      "amountChanged": 4500,
+      "shortSummary": "Amount 18,000 → 22,500",
+      "isHighRisk": false,
+      "highRiskReasons": [],
+      "tags": [
+        "Amount changed",
+        "Stock item changed"
+      ],
+      "diffs": [
+        {
+          "field": "Voucher / Record Type",
+          "fieldKey": "voucherType",
+          "before": "Stock Journal",
+          "after": "Stock Journal",
+          "changed": false
+        },
+        {
+          "field": "Voucher / Master No.",
+          "fieldKey": "voucherNumber",
+          "before": "SJ-014",
+          "after": "SJ-014",
+          "changed": false
+        },
+        {
+          "field": "Date",
+          "fieldKey": "date",
+          "before": "2026-12-30",
+          "after": "2026-12-30",
+          "changed": false
+        },
+        {
+          "field": "Party Name",
+          "fieldKey": "partyName",
+          "before": "Main Godown Transfer",
+          "after": "Main Godown Transfer",
+          "changed": false
+        },
+        {
+          "field": "Amount",
+          "fieldKey": "amount",
+          "before": "₹18,000.00",
+          "after": "₹22,500.00",
+          "changed": true
+        },
+        {
+          "field": "Stock Items",
+          "fieldKey": "stockItems",
+          "before": "GI Elbow 1 Inch (200 PCS @ ₹90)",
+          "after": "GI Elbow 1 Inch (250 PCS @ ₹90)",
+          "changed": true
+        },
+        {
+          "field": "Narration",
+          "fieldKey": "narration",
+          "before": "Repacked into 20-piece cartons",
+          "after": "Repacked into 20-piece cartons",
+          "changed": false
+        }
+      ],
+      "stockImpact": [
+        {
+          "itemName": "GI Elbow 1 Inch",
+          "unit": "PCS",
+          "qtyBefore": 200,
+          "qtyAfter": 250,
+          "stockChange": 50
+        }
+      ],
+      "partyImpact": {
+        "partyName": "Main Godown Transfer",
+        "outstandingBefore": 0,
+        "outstandingAfter": 4500,
+        "difference": 4500
+      },
+      "oldSnapshot": {
+        "guid": "tally-guid-sj-014",
+        "alterId": 4088,
+        "recordKind": "voucher",
+        "voucherType": "Stock Journal",
+        "voucherNumber": "SJ-014",
+        "date": "2026-12-30",
+        "partyName": "Main Godown Transfer",
+        "amount": 18000,
+        "narration": "Repacked into 20-piece cartons",
+        "stockItems": [
+          {
+            "itemName": "GI Elbow 1 Inch",
+            "quantity": 200,
+            "unit": "PCS",
+            "rate": 90,
+            "amount": 18000
+          }
+        ],
+        "changedBy": "Ramu"
+      },
+      "newSnapshot": {
+        "guid": "tally-guid-sj-014",
+        "alterId": 4118,
+        "recordKind": "voucher",
+        "voucherType": "Stock Journal",
+        "voucherNumber": "SJ-014",
+        "date": "2026-12-30",
+        "partyName": "Main Godown Transfer",
+        "amount": 22500,
+        "narration": "Repacked into 20-piece cartons",
+        "stockItems": [
+          {
+            "itemName": "GI Elbow 1 Inch",
+            "quantity": 250,
+            "unit": "PCS",
+            "rate": 90,
+            "amount": 22500
+          }
+        ],
+        "changedBy": "Ramu"
+      },
+      "archived": false,
+      "source": "seed"
+    },
+    {
+      "id": "seed-ch-6",
+      "guid": "tally-guid-ledger-mahadev",
+      "timestamp": "2026-12-30T19:25:08.777Z",
+      "changeType": "EDIT",
+      "voucherType": "Party Master",
+      "voucherNumber": "LED-108",
+      "voucherDate": "2026-12-30",
+      "partyName": "Mahadev Traders (Kanpur)",
+      "alterId": 4115,
+      "changedBy": "Vishal",
+      "amountBefore": 120000,
+      "amountAfter": 135000,
+      "amountChanged": 15000,
+      "shortSummary": "Amount 1,20,000 → 1,35,000 · Party Mahadev Traders → Mahadev Traders (Kanpur)",
+      "isHighRisk": true,
+      "highRiskReasons": [
+        "Amount exceeds ₹1,00,000"
+      ],
+      "tags": [
+        "Amount changed",
+        "Party changed"
+      ],
+      "diffs": [
+        {
+          "field": "Voucher / Record Type",
+          "fieldKey": "voucherType",
+          "before": "Party Master",
+          "after": "Party Master",
+          "changed": false
+        },
+        {
+          "field": "Voucher / Master No.",
+          "fieldKey": "voucherNumber",
+          "before": "LED-108",
+          "after": "LED-108",
+          "changed": false
+        },
+        {
+          "field": "Date",
+          "fieldKey": "date",
+          "before": "2026-12-30",
+          "after": "2026-12-30",
+          "changed": false
+        },
+        {
+          "field": "Party Name",
+          "fieldKey": "partyName",
+          "before": "Mahadev Traders",
+          "after": "Mahadev Traders (Kanpur)",
+          "changed": true
+        },
+        {
+          "field": "Closing Balance",
+          "fieldKey": "amount",
+          "before": "₹1,20,000.00",
+          "after": "₹1,35,000.00",
+          "changed": true
+        },
+        {
+          "field": "Group",
+          "fieldKey": "parentGroup",
+          "before": "Sundry Debtors",
+          "after": "Sundry Debtors",
+          "changed": false
+        },
+        {
+          "field": "GSTIN",
+          "fieldKey": "gstin",
+          "before": "09AABCM1234F1Z2",
+          "after": "09AABCM1234F1Z2",
+          "changed": false
+        }
+      ],
+      "stockImpact": [],
+      "partyImpact": {
+        "partyName": "Mahadev Traders (Kanpur)",
+        "outstandingBefore": 120000,
+        "outstandingAfter": 135000,
+        "difference": 15000
+      },
+      "oldSnapshot": {
+        "guid": "tally-guid-ledger-mahadev",
+        "alterId": 4010,
+        "recordKind": "party_master",
+        "voucherType": "Party Master",
+        "voucherNumber": "LED-108",
+        "date": "2026-12-30",
+        "partyName": "Mahadev Traders",
+        "amount": 120000,
+        "partyClosingBalance": 120000,
+        "parentGroup": "Sundry Debtors",
+        "gstin": "09AABCM1234F1Z2",
+        "changedBy": "Vishal"
+      },
+      "newSnapshot": {
+        "guid": "tally-guid-ledger-mahadev",
+        "alterId": 4115,
+        "recordKind": "party_master",
+        "voucherType": "Party Master",
+        "voucherNumber": "LED-108",
+        "date": "2026-12-30",
+        "partyName": "Mahadev Traders (Kanpur)",
+        "amount": 135000,
+        "partyClosingBalance": 135000,
+        "parentGroup": "Sundry Debtors",
+        "gstin": "09AABCM1234F1Z2",
+        "changedBy": "Vishal"
+      },
+      "archived": false,
+      "source": "seed"
+    },
+    {
+      "id": "seed-ch-5",
+      "guid": "tally-guid-rcpt-310",
+      "timestamp": "2026-12-30T19:08:08.777Z",
+      "changeType": "NEW",
+      "voucherType": "Receipt",
+      "voucherNumber": "RCPT-310",
+      "voucherDate": "2026-12-30",
+      "partyName": "Shree Ganesh Hardware",
+      "alterId": 4111,
+      "changedBy": "",
+      "amountBefore": 0,
+      "amountAfter": 42000,
+      "amountChanged": 42000,
+      "shortSummary": "New Receipt · ₹42,000",
+      "isHighRisk": false,
+      "highRiskReasons": [],
+      "tags": [],
+      "diffs": [
+        {
+          "field": "Voucher / Record Type",
+          "fieldKey": "voucherType",
+          "before": "",
+          "after": "Receipt",
+          "changed": true
+        },
+        {
+          "field": "Voucher / Master No.",
+          "fieldKey": "voucherNumber",
+          "before": "",
+          "after": "RCPT-310",
+          "changed": true
+        },
+        {
+          "field": "Date",
+          "fieldKey": "date",
+          "before": "",
+          "after": "2026-12-30",
+          "changed": true
+        },
+        {
+          "field": "Party Name",
+          "fieldKey": "partyName",
+          "before": "",
+          "after": "Shree Ganesh Hardware",
+          "changed": true
+        },
+        {
+          "field": "Amount",
+          "fieldKey": "amount",
+          "before": "",
+          "after": "₹42,000.00",
+          "changed": true
+        },
+        {
+          "field": "Narration",
+          "fieldKey": "narration",
+          "before": "",
+          "after": "NEFT collection against Inv 118",
+          "changed": true
+        }
+      ],
+      "stockImpact": [],
+      "partyImpact": {
+        "partyName": "Shree Ganesh Hardware",
+        "outstandingBefore": 0,
+        "outstandingAfter": 18500,
+        "difference": 18500
+      },
+      "oldSnapshot": null,
+      "newSnapshot": {
+        "guid": "tally-guid-rcpt-310",
+        "alterId": 4111,
+        "recordKind": "voucher",
+        "voucherType": "Receipt",
+        "voucherNumber": "RCPT-310",
+        "date": "2026-12-30",
+        "partyName": "Shree Ganesh Hardware",
+        "amount": 42000,
+        "narration": "NEFT collection against Inv 118",
+        "partyClosingBalance": 18500,
+        "changedBy": ""
+      },
+      "archived": false,
+      "source": "seed"
+    },
+    {
+      "id": "seed-ch-4",
+      "guid": "tally-guid-dn-042",
+      "timestamp": "2026-12-30T18:40:08.777Z",
+      "changeType": "DELETE",
+      "voucherType": "Debit Note",
+      "voucherNumber": "DN-042",
+      "voucherDate": "2026-12-30",
+      "partyName": "National Pipes & Fittings",
+      "alterId": 4050,
+      "changedBy": "Priya",
+      "amountBefore": 28400,
+      "amountAfter": 0,
+      "amountChanged": 28400,
+      "shortSummary": "Deleted Debit Note · ₹28,400",
+      "isHighRisk": true,
+      "highRiskReasons": [
+        "Deleted voucher/record"
+      ],
+      "tags": [],
+      "diffs": [
+        {
+          "field": "Voucher / Record Type",
+          "fieldKey": "voucherType",
+          "before": "Debit Note",
+          "after": "",
+          "changed": true
+        },
+        {
+          "field": "Voucher / Master No.",
+          "fieldKey": "voucherNumber",
+          "before": "DN-042",
+          "after": "",
+          "changed": true
+        },
+        {
+          "field": "Date",
+          "fieldKey": "date",
+          "before": "2026-12-30",
+          "after": "",
+          "changed": true
+        },
+        {
+          "field": "Party Name",
+          "fieldKey": "partyName",
+          "before": "National Pipes & Fittings",
+          "after": "",
+          "changed": true
+        },
+        {
+          "field": "Amount",
+          "fieldKey": "amount",
+          "before": "₹28,400.00",
+          "after": "",
+          "changed": true
+        },
+        {
+          "field": "Narration",
+          "fieldKey": "narration",
+          "before": "Damaged batch return claim",
+          "after": "",
+          "changed": true
+        }
+      ],
+      "stockImpact": [],
+      "partyImpact": {
+        "partyName": "National Pipes & Fittings",
+        "outstandingBefore": 84400,
+        "outstandingAfter": 56000,
+        "difference": -28400
+      },
+      "oldSnapshot": {
+        "guid": "tally-guid-dn-042",
+        "alterId": 4050,
+        "recordKind": "voucher",
+        "voucherType": "Debit Note",
+        "voucherNumber": "DN-042",
+        "date": "2026-12-30",
+        "partyName": "National Pipes & Fittings",
+        "amount": 28400,
+        "narration": "Damaged batch return claim",
+        "partyClosingBalance": 84400,
+        "changedBy": "Priya"
+      },
+      "newSnapshot": null,
+      "archived": false,
+      "source": "seed"
+    },
+    {
+      "id": "seed-ch-3",
+      "guid": "tally-guid-purchase-89",
+      "timestamp": "2026-12-30T18:00:08.777Z",
+      "changeType": "EDIT",
+      "voucherType": "Purchase",
+      "voucherNumber": "PUR-089",
+      "voucherDate": "2026-11-15",
+      "partyName": "Apex Sanitary Works Pvt Ltd",
+      "alterId": 4108,
+      "changedBy": "Suresh",
+      "amountBefore": 145000,
+      "amountAfter": 162500,
+      "amountChanged": 17500,
+      "shortSummary": "Amount 1,45,000 → 1,62,500",
+      "isHighRisk": true,
+      "highRiskReasons": [
+        "Amount exceeds ₹1,00,000",
+        "Backdated edit (45 days old > 30 days)"
+      ],
+      "tags": [
+        "Amount changed",
+        "Stock item changed",
+        "Narration changed"
+      ],
+      "diffs": [
+        {
+          "field": "Voucher / Record Type",
+          "fieldKey": "voucherType",
+          "before": "Purchase",
+          "after": "Purchase",
+          "changed": false
+        },
+        {
+          "field": "Voucher / Master No.",
+          "fieldKey": "voucherNumber",
+          "before": "PUR-089",
+          "after": "PUR-089",
+          "changed": false
+        },
+        {
+          "field": "Date",
+          "fieldKey": "date",
+          "before": "2026-11-15",
+          "after": "2026-11-15",
+          "changed": false
+        },
+        {
+          "field": "Party Name",
+          "fieldKey": "partyName",
+          "before": "Apex Sanitary Works Pvt Ltd",
+          "after": "Apex Sanitary Works Pvt Ltd",
+          "changed": false
+        },
+        {
+          "field": "Amount",
+          "fieldKey": "amount",
+          "before": "₹1,45,000.00",
+          "after": "₹1,62,500.00",
+          "changed": true
+        },
+        {
+          "field": "Stock Items",
+          "fieldKey": "stockItems",
+          "before": "CP Brass Angle Valve (500 PCS @ ₹290)",
+          "after": "CP Brass Angle Valve (500 PCS @ ₹325)",
+          "changed": true
+        },
+        {
+          "field": "Narration",
+          "fieldKey": "narration",
+          "before": "Bulk sanitary fittings lot #4",
+          "after": "Bulk sanitary fittings lot #4 — rate revised after debit adjustment",
+          "changed": true
+        }
+      ],
+      "stockImpact": [
+        {
+          "itemName": "CP Brass Angle Valve",
+          "unit": "PCS",
+          "qtyBefore": 500,
+          "qtyAfter": 500,
+          "stockChange": 0
+        }
+      ],
+      "partyImpact": {
+        "partyName": "Apex Sanitary Works Pvt Ltd",
+        "outstandingBefore": 290000,
+        "outstandingAfter": 307500,
+        "difference": 17500
+      },
+      "oldSnapshot": {
+        "guid": "tally-guid-purchase-89",
+        "alterId": 3902,
+        "recordKind": "voucher",
+        "voucherType": "Purchase",
+        "voucherNumber": "PUR-089",
+        "date": "2026-11-15",
+        "partyName": "Apex Sanitary Works Pvt Ltd",
+        "amount": 145000,
+        "narration": "Bulk sanitary fittings lot #4",
+        "partyClosingBalance": 290000,
+        "stockItems": [
+          {
+            "itemName": "CP Brass Angle Valve",
+            "quantity": 500,
+            "unit": "PCS",
+            "rate": 290,
+            "amount": 145000
+          }
+        ],
+        "changedBy": "Suresh"
+      },
+      "newSnapshot": {
+        "guid": "tally-guid-purchase-89",
+        "alterId": 4108,
+        "recordKind": "voucher",
+        "voucherType": "Purchase",
+        "voucherNumber": "PUR-089",
+        "date": "2026-11-15",
+        "partyName": "Apex Sanitary Works Pvt Ltd",
+        "amount": 162500,
+        "narration": "Bulk sanitary fittings lot #4 — rate revised after debit adjustment",
+        "partyClosingBalance": 307500,
+        "stockItems": [
+          {
+            "itemName": "CP Brass Angle Valve",
+            "quantity": 500,
+            "unit": "PCS",
+            "rate": 325,
+            "amount": 162500
+          }
+        ],
+        "changedBy": "Suresh"
+      },
+      "archived": false,
+      "source": "seed"
+    },
+    {
+      "id": "seed-ch-2",
+      "guid": "tally-guid-sales-125",
+      "timestamp": "2026-12-30T17:35:08.777Z",
+      "changeType": "EDIT",
+      "voucherType": "Sales",
+      "voucherNumber": "125",
+      "voucherDate": "2026-12-30",
+      "partyName": "Mahadev Traders",
+      "alterId": 4104,
+      "changedBy": "Ramu",
+      "amountBefore": 50000,
+      "amountAfter": 65000,
+      "amountChanged": 15000,
+      "shortSummary": "Amount 50,000 → 65,000",
+      "isHighRisk": false,
+      "highRiskReasons": [],
+      "tags": [
+        "Amount changed",
+        "Stock item changed"
+      ],
+      "diffs": [
+        {
+          "field": "Voucher / Record Type",
+          "fieldKey": "voucherType",
+          "before": "Sales",
+          "after": "Sales",
+          "changed": false
+        },
+        {
+          "field": "Voucher / Master No.",
+          "fieldKey": "voucherNumber",
+          "before": "125",
+          "after": "125",
+          "changed": false
+        },
+        {
+          "field": "Date",
+          "fieldKey": "date",
+          "before": "2026-12-30",
+          "after": "2026-12-30",
+          "changed": false
+        },
+        {
+          "field": "Party Name",
+          "fieldKey": "partyName",
+          "before": "Mahadev Traders",
+          "after": "Mahadev Traders",
+          "changed": false
+        },
+        {
+          "field": "Amount",
+          "fieldKey": "amount",
+          "before": "₹50,000.00",
+          "after": "₹65,000.00",
+          "changed": true
+        },
+        {
+          "field": "Stock Items",
+          "fieldKey": "stockItems",
+          "before": "UPVC Pipe 2 Inch (100 NOS @ ₹500)",
+          "after": "UPVC Pipe 2 Inch (130 NOS @ ₹500)",
+          "changed": true
+        },
+        {
+          "field": "Narration",
+          "fieldKey": "narration",
+          "before": "Regular hardware supply dispatch",
+          "after": "Regular hardware supply dispatch",
+          "changed": false
+        }
+      ],
+      "stockImpact": [
+        {
+          "itemName": "UPVC Pipe 2 Inch",
+          "unit": "NOS",
+          "qtyBefore": 100,
+          "qtyAfter": 130,
+          "stockChange": -30
+        }
+      ],
+      "partyImpact": {
+        "partyName": "Mahadev Traders",
+        "outstandingBefore": 120000,
+        "outstandingAfter": 135000,
+        "difference": 15000
+      },
+      "oldSnapshot": {
+        "guid": "tally-guid-sales-125",
+        "alterId": 4101,
+        "recordKind": "voucher",
+        "voucherType": "Sales",
+        "voucherNumber": "125",
+        "date": "2026-12-30",
+        "partyName": "Mahadev Traders",
+        "amount": 50000,
+        "narration": "Regular hardware supply dispatch",
+        "partyClosingBalance": 120000,
+        "stockItems": [
+          {
+            "itemName": "UPVC Pipe 2 Inch",
+            "quantity": 100,
+            "unit": "NOS",
+            "rate": 500,
+            "amount": 50000
+          }
+        ],
+        "changedBy": "Ramu"
+      },
+      "newSnapshot": {
+        "guid": "tally-guid-sales-125",
+        "alterId": 4104,
+        "recordKind": "voucher",
+        "voucherType": "Sales",
+        "voucherNumber": "125",
+        "date": "2026-12-30",
+        "partyName": "Mahadev Traders",
+        "amount": 65000,
+        "narration": "Regular hardware supply dispatch",
+        "partyClosingBalance": 135000,
+        "stockItems": [
+          {
+            "itemName": "UPVC Pipe 2 Inch",
+            "quantity": 130,
+            "unit": "NOS",
+            "rate": 500,
+            "amount": 65000
+          }
+        ],
+        "changedBy": "Ramu"
+      },
+      "archived": false,
+      "source": "seed"
+    },
+    {
+      "id": "seed-ch-1",
+      "guid": "tally-guid-sales-125",
+      "timestamp": "2026-12-30T16:10:08.777Z",
+      "changeType": "NEW",
+      "voucherType": "Sales",
+      "voucherNumber": "125",
+      "voucherDate": "2026-12-30",
+      "partyName": "Mahadev Traders",
+      "alterId": 4101,
+      "changedBy": "Ramu",
+      "amountBefore": 0,
+      "amountAfter": 50000,
+      "amountChanged": 50000,
+      "shortSummary": "New Sales · ₹50,000",
+      "isHighRisk": false,
+      "highRiskReasons": [],
+      "tags": [],
+      "diffs": [
+        {
+          "field": "Voucher / Record Type",
+          "fieldKey": "voucherType",
+          "before": "",
+          "after": "Sales",
+          "changed": true
+        },
+        {
+          "field": "Voucher / Master No.",
+          "fieldKey": "voucherNumber",
+          "before": "",
+          "after": "125",
+          "changed": true
+        },
+        {
+          "field": "Date",
+          "fieldKey": "date",
+          "before": "",
+          "after": "2026-12-30",
+          "changed": true
+        },
+        {
+          "field": "Party Name",
+          "fieldKey": "partyName",
+          "before": "",
+          "after": "Mahadev Traders",
+          "changed": true
+        },
+        {
+          "field": "Amount",
+          "fieldKey": "amount",
+          "before": "",
+          "after": "₹50,000.00",
+          "changed": true
+        },
+        {
+          "field": "Stock Items",
+          "fieldKey": "stockItems",
+          "before": "",
+          "after": "UPVC Pipe 2 Inch (100 NOS @ ₹500)",
+          "changed": true
+        },
+        {
+          "field": "Narration",
+          "fieldKey": "narration",
+          "before": "",
+          "after": "Regular hardware supply dispatch",
+          "changed": true
+        }
+      ],
+      "stockImpact": [
+        {
+          "itemName": "UPVC Pipe 2 Inch",
+          "unit": "NOS",
+          "qtyBefore": 0,
+          "qtyAfter": 100,
+          "stockChange": -100
+        }
+      ],
+      "partyImpact": {
+        "partyName": "Mahadev Traders",
+        "outstandingBefore": 70000,
+        "outstandingAfter": 120000,
+        "difference": 50000
+      },
+      "oldSnapshot": null,
+      "newSnapshot": {
+        "guid": "tally-guid-sales-125",
+        "alterId": 4101,
+        "recordKind": "voucher",
+        "voucherType": "Sales",
+        "voucherNumber": "125",
+        "date": "2026-12-30",
+        "partyName": "Mahadev Traders",
+        "amount": 50000,
+        "narration": "Regular hardware supply dispatch",
+        "partyClosingBalance": 120000,
+        "stockItems": [
+          {
+            "itemName": "UPVC Pipe 2 Inch",
+            "quantity": 100,
+            "unit": "NOS",
+            "rate": 500,
+            "amount": 50000
+          }
+        ],
+        "changedBy": "Ramu"
+      },
+      "archived": false,
+      "source": "seed"
+    }
+  ],
+  "archivedChanges": [],
+  "trackedByGuid": {
+    "tally-guid-sales-125": {
+      "guid": "tally-guid-sales-125",
+      "alterId": 4104,
+      "recordKind": "voucher",
+      "voucherType": "Sales",
+      "voucherNumber": "125",
+      "date": "2026-12-30",
+      "partyName": "Mahadev Traders",
+      "amount": 65000,
+      "narration": "Regular hardware supply dispatch",
+      "partyClosingBalance": 135000,
+      "stockItems": [
+        {
+          "itemName": "UPVC Pipe 2 Inch",
+          "quantity": 130,
+          "unit": "NOS",
+          "rate": 500,
+          "amount": 65000
+        }
+      ],
+      "changedBy": "Ramu"
+    },
+    "tally-guid-purchase-89": {
+      "guid": "tally-guid-purchase-89",
+      "alterId": 4108,
+      "recordKind": "voucher",
+      "voucherType": "Purchase",
+      "voucherNumber": "PUR-089",
+      "date": "2026-11-15",
+      "partyName": "Apex Sanitary Works Pvt Ltd",
+      "amount": 162500,
+      "narration": "Bulk sanitary fittings lot #4 — rate revised after debit adjustment",
+      "partyClosingBalance": 307500,
+      "stockItems": [
+        {
+          "itemName": "CP Brass Angle Valve",
+          "quantity": 500,
+          "unit": "PCS",
+          "rate": 325,
+          "amount": 162500
+        }
+      ],
+      "changedBy": "Suresh"
+    },
+    "tally-guid-rcpt-310": {
+      "guid": "tally-guid-rcpt-310",
+      "alterId": 4111,
+      "recordKind": "voucher",
+      "voucherType": "Receipt",
+      "voucherNumber": "RCPT-310",
+      "date": "2026-12-30",
+      "partyName": "Shree Ganesh Hardware",
+      "amount": 42000,
+      "narration": "NEFT collection against Inv 118",
+      "partyClosingBalance": 18500,
+      "changedBy": ""
+    },
+    "tally-guid-ledger-mahadev": {
+      "guid": "tally-guid-ledger-mahadev",
+      "alterId": 4115,
+      "recordKind": "party_master",
+      "voucherType": "Party Master",
+      "voucherNumber": "LED-108",
+      "date": "2026-12-30",
+      "partyName": "Mahadev Traders (Kanpur)",
+      "amount": 135000,
+      "partyClosingBalance": 135000,
+      "parentGroup": "Sundry Debtors",
+      "gstin": "09AABCM1234F1Z2",
+      "changedBy": "Vishal"
+    },
+    "tally-guid-sj-014": {
+      "guid": "tally-guid-sj-014",
+      "alterId": 4118,
+      "recordKind": "voucher",
+      "voucherType": "Stock Journal",
+      "voucherNumber": "SJ-014",
+      "date": "2026-12-30",
+      "partyName": "Main Godown Transfer",
+      "amount": 22500,
+      "narration": "Repacked into 20-piece cartons",
+      "stockItems": [
+        {
+          "itemName": "GI Elbow 1 Inch",
+          "quantity": 250,
+          "unit": "PCS",
+          "rate": 90,
+          "amount": 22500
+        }
+      ],
+      "changedBy": "Ramu"
+    }
+  },
+  "connection": {
+    "online": false,
+    "statusLabel": "Offline",
+    "lastSyncAt": "2026-12-30T19:48:09.637Z",
+    "lastReconcileAt": null,
+    "lastAlterId": 4118,
+    "lastError": "Connection timed out (8000 ms)",
+    "consecutiveFailures": 14,
+    "editLogDetected": true
+  },
+  "syncLogs": [
+    {
+      "id": "sync-1798665228941",
+      "startedAt": "2026-12-30T21:13:22.937Z",
+      "finishedAt": "2026-12-30T21:13:48.941Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798665018716",
+      "startedAt": "2026-12-30T21:09:52.712Z",
+      "finishedAt": "2026-12-30T21:10:18.716Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798664838715",
+      "startedAt": "2026-12-30T21:06:52.712Z",
+      "finishedAt": "2026-12-30T21:07:18.715Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798664658715",
+      "startedAt": "2026-12-30T21:03:52.712Z",
+      "finishedAt": "2026-12-30T21:04:18.715Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "rec-1798664530251",
+      "startedAt": "2026-12-30T21:01:44.234Z",
+      "finishedAt": "2026-12-30T21:02:10.251Z",
+      "runType": "guid-reconcile",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Skipped GUID deletion check because Tally is offline.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "rec-1798663608441",
+      "startedAt": "2026-12-30T20:46:22.431Z",
+      "finishedAt": "2026-12-30T20:46:48.441Z",
+      "runType": "guid-reconcile",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Skipped GUID deletion check because Tally is offline.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798663036839",
+      "startedAt": "2026-12-30T20:36:50.836Z",
+      "finishedAt": "2026-12-30T20:37:16.839Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798662856840",
+      "startedAt": "2026-12-30T20:33:50.835Z",
+      "finishedAt": "2026-12-30T20:34:16.840Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798662469364",
+      "startedAt": "2026-12-30T20:27:23.361Z",
+      "finishedAt": "2026-12-30T20:27:49.364Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798662224163",
+      "startedAt": "2026-12-30T20:23:18.162Z",
+      "finishedAt": "2026-12-30T20:23:44.163Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798662044167",
+      "startedAt": "2026-12-30T20:20:18.162Z",
+      "finishedAt": "2026-12-30T20:20:44.167Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798661461157",
+      "startedAt": "2026-12-30T20:10:35.149Z",
+      "finishedAt": "2026-12-30T20:11:01.157Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Connection timed out (8000 ms)"
+    },
+    {
+      "id": "sync-1798660961772",
+      "startedAt": "2026-12-30T20:02:35.771Z",
+      "finishedAt": "2026-12-30T20:02:41.772Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Tally connection timed out."
+    },
+    {
+      "id": "sync-1798660781771",
+      "startedAt": "2026-12-30T19:59:35.770Z",
+      "finishedAt": "2026-12-30T19:59:41.771Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Tally connection timed out."
+    },
+    {
+      "id": "sync-1798660601772",
+      "startedAt": "2026-12-30T19:56:35.770Z",
+      "finishedAt": "2026-12-30T19:56:41.772Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Tally connection timed out."
+    },
+    {
+      "id": "rec-1798660567658",
+      "startedAt": "2026-12-30T19:56:01.652Z",
+      "finishedAt": "2026-12-30T19:56:07.658Z",
+      "runType": "guid-reconcile",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Skipped GUID deletion check because Tally is offline.",
+      "error": "Tally connection timed out."
+    },
+    {
+      "id": "sync-1798660396099",
+      "startedAt": "2026-12-30T19:53:10.096Z",
+      "finishedAt": "2026-12-30T19:53:16.099Z",
+      "runType": "alter-id-poll",
+      "status": "offline",
+      "lastAlterIdBefore": 4118,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 0,
+      "newCount": 0,
+      "editCount": 0,
+      "deleteCount": 0,
+      "message": "Tally offline (http://103.49.124.156:9472). Will retry automatically on next interval.",
+      "error": "Tally connection timed out."
+    },
+    {
+      "id": "sync-init-1798660208837",
+      "startedAt": "2026-12-30T19:48:08.837Z",
+      "finishedAt": "2026-12-30T19:48:09.637Z",
+      "runType": "alter-id-poll",
+      "status": "success",
+      "lastAlterIdBefore": 4000,
+      "lastAlterIdAfter": 4118,
+      "changesDetected": 7,
+      "newCount": 2,
+      "editCount": 4,
+      "deleteCount": 1,
+      "message": "Initial history baseline loaded (7 tracked changes up to Alter ID 4118)."
+    }
+  ],
+  "emailLogs": [],
+  "queuedChangeEmails": [],
+  "pendingDigestChangeIds": [],
+  "settings": {
+    "syncIntervalMinutes": 3,
+    "reconcileIntervalMinutes": 60,
+    "highRiskAmountThreshold": 100000,
+    "highRiskOlderThanDays": 30,
+    "emailEnabled": true,
+    "emailMode": "per-change",
+    "digestIntervalMinutes": 15,
+    "recipients": [],
+    "erpBaseUrl": "https://ais-dev-vpu5brmgalvizydqgidyzt-455495272811.asia-east1.run.app",
+    "smtp": {
+      "host": "",
+      "port": 587,
+      "username": "",
+      "hasPassword": false,
+      "senderName": "Shobhit Sales Agencies ERP",
+      "senderAddress": "",
+      "tls": true,
+      "encryptedPassword": ""
+    }
+  }
+}

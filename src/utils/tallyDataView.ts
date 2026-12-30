@@ -213,7 +213,7 @@ export function buildTallyLedgersRequestXml(
         <TDLMESSAGE>
           <COLLECTION NAME="ERPTallyLedgers" ISMODIFY="No">
             <TYPE>Ledger</TYPE>
-            <FETCH>NAME, PARENT, PARTYGSTIN, OPENINGBALANCE, CLOSINGBALANCE, TDEBITTOTAL, TCREDITTOTAL, LASTVOUCHERDATE</FETCH>
+            <FETCH>GUID, NAME, PARENT, PARTYGSTIN, LEDGERPHONE, LEDGERMOBILE, EMAIL, ADDRESS.LIST, OPENINGBALANCE, CLOSINGBALANCE, TDEBITTOTAL, TCREDITTOTAL, LASTVOUCHERDATE</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -279,7 +279,7 @@ export function buildTallyStockSummaryRequestXml(
         <TDLMESSAGE>
           <COLLECTION NAME="ERPTallyStockSummary" ISMODIFY="No">
             <TYPE>StockItem</TYPE>
-            <FETCH>NAME, PARENT, BASEUNITS, GODOWNNAME, OPENINGBALANCE, INWARDQTY, OUTWARDQTY, CLOSINGBALANCE, CLOSINGRATE, CLOSINGVALUE</FETCH>
+            <FETCH>GUID, NAME, PARENT, BASEUNITS, GODOWNNAME, OPENINGBALANCE, INWARDQTY, OUTWARDQTY, CLOSINGBALANCE, CLOSINGRATE, CLOSINGVALUE</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -372,8 +372,19 @@ export function parseTallyLedgersXml(xmlText: string): TallyLedgerItem[] {
     const name = extractXmlAttr(openAttrs, 'NAME') || extractXmlTag(block, 'NAME');
     if (!name) continue;
 
+    const tallyGuid = extractXmlTag(block, 'GUID') || undefined;
     const parentGroup = extractXmlTag(block, 'PARENT') || 'Primary';
     const gstin = extractXmlTag(block, 'PARTYGSTIN') || undefined;
+    const phone =
+      extractXmlTag(block, 'LEDGERMOBILE') ||
+      extractXmlTag(block, 'LEDGERPHONE') ||
+      undefined;
+    const email = extractXmlTag(block, 'EMAIL') || undefined;
+    const addressMatches = block.match(/<ADDRESS(?:\s[^>]*)?>([\s\S]*?)<\/ADDRESS>/gi) || [];
+    const addressLines = addressMatches
+      .map((line) => decodeXmlEntities(line.replace(/<[^>]+>/g, '').trim()))
+      .filter(Boolean);
+    const address = addressLines.length > 0 ? addressLines.join(', ') : undefined;
     const openingRaw = parseTallyNumber(extractXmlTag(block, 'OPENINGBALANCE'));
     const closingRaw = parseTallyNumber(extractXmlTag(block, 'CLOSINGBALANCE'));
     const debitRaw = Math.abs(parseTallyNumber(extractXmlTag(block, 'TDEBITTOTAL')));
@@ -387,9 +398,13 @@ export function parseTallyLedgersXml(xmlText: string): TallyLedgerItem[] {
 
     results.push({
       id: `ledger-${idx}-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      tallyGuid,
       name,
       parentGroup,
       gstin,
+      phone,
+      email,
+      address,
       openingBalance: round2(Math.abs(openingRaw)),
       debitTotal: round2(debitRaw),
       creditTotal: round2(creditRaw),
@@ -480,6 +495,7 @@ export function parseTallyStockSummaryXml(xmlText: string): TallyStockSummaryIte
     const itemName = extractXmlAttr(openAttrs, 'NAME') || extractXmlTag(block, 'NAME');
     if (!itemName) continue;
 
+    const tallyGuid = extractXmlTag(block, 'GUID') || undefined;
     const itemGroup = extractXmlTag(block, 'PARENT') || 'Primary';
     const godown = extractXmlTag(block, 'GODOWNNAME') || 'Main Location';
     const rawClosingQty = extractXmlTag(block, 'CLOSINGBALANCE');
@@ -498,6 +514,7 @@ export function parseTallyStockSummaryXml(xmlText: string): TallyStockSummaryIte
 
     results.push({
       id: `stock-${idx}-${itemName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+      tallyGuid,
       itemName,
       itemGroup,
       godown,
@@ -996,7 +1013,7 @@ export function exportTallyTabToCsv(
   if (tab === 'cost-centers') {
     const header = [
       'Cost Centre',
-      'Category',
+      'Group',
       'Parent',
       'Revenue',
       'Expense',
@@ -1049,7 +1066,7 @@ export function exportTallyTabToCsv(
     return [header.join(','), ...rows].join('\n');
   }
 
-  const header = ['Name', 'Category', 'Tax Head', 'GSTIN', 'Group', 'Total Debit', 'Total Credit', 'Net Balance', 'Dr/Cr'];
+  const header = ['Name', 'Group', 'Tax Head', 'GSTIN', 'Account Group', 'Total Debit', 'Total Credit', 'Net Balance', 'Dr/Cr'];
   const rows = (data.gstReports || []).map((r) =>
     [r.name, r.category, r.taxHead, r.gstin || '', r.parentGroup, r.debitTotal, r.creditTotal, r.netBalance, r.balanceType]
       .map(escapeCsvCell)

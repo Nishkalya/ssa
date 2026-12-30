@@ -717,7 +717,7 @@ export const TaskManagementView: React.FC<TaskManagementViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
-          aria-label="Task category filter tabs"
+          aria-label="Task group filter tabs"
           className="flex flex-wrap items-center gap-2"
         >
           {(

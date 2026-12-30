@@ -1225,7 +1225,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             <div
               className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-white border border-slate-200"
               role="group"
-              aria-label="Voucher category filter"
+              aria-label="Voucher group filter"
             >
               {CATEGORY_TABS.map((cat) => {
                 const active = categoryFilter === cat;
@@ -1553,7 +1553,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             </div>
             <div className="text-xs text-slate-500 mt-1">
               {hasActiveFilters
-                ? 'Reset stage, category, date, or search filters to view all finalized invoices.'
+                ? 'Reset stage, group, date, or search filters to view all finalized invoices.'
                 : 'Finalized Purchase Bills, fulfilled Sales Invoices, and posted Debit Notes route here automatically.'}
             </div>
             {hasActiveFilters && (

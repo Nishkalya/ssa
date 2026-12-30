@@ -146,6 +146,34 @@ function isMissingColumnError(error: { message?: string; code?: string } | null)
   );
 }
 
+const omittedColumnsByTable = new Map<string, Set<string>>();
+
+function extractMissingColumnName(errorMessage?: string): string | null {
+  if (!errorMessage) return null;
+  const pgrstMatch = errorMessage.match(/Could not find the ['"]([^'"]+)['"] column/i);
+  if (pgrstMatch) return pgrstMatch[1];
+  const pgMatch = errorMessage.match(/column ["']?([a-zA-Z0-9_]+)["']? of relation/i);
+  if (pgMatch) return pgMatch[1];
+  return null;
+}
+
+function stripColumnsFromRows(rows: unknown[], columnsToStrip: Set<string>): Record<string, any>[] {
+  if (columnsToStrip.size === 0) return rows as Record<string, any>[];
+  return rows.map((row) => {
+    const next: Record<string, any> = { ...(row as Record<string, any>) };
+    for (const col of columnsToStrip) {
+      delete next[col];
+    }
+    return next;
+  });
+}
+
+function getOptionalMasterColumns(tableName: string): string[] {
+  if (tableName === 'ssa_items') return ['tally_guid', 'source'];
+  if (tableName === 'ssa_parties') return ['tally_guid', 'source', 'email', 'parent_group'];
+  return [];
+}
+
 /**
  * Disabled no-op: startup data wipes are permanently disabled so cloud and local business data
  * remain intact across fresh browser sessions and reloads.
@@ -576,10 +604,40 @@ export async function syncErpStoreToSupabase<T>(
               legacyGrnSchemaMissingDeliveryPhotoColumns
             ) {
               payloadChunk = toLegacyGrnRows(chunk);
+            } else if (omittedColumnsByTable.has(mapped.tableName)) {
+              payloadChunk = stripColumnsFromRows(chunk, omittedColumnsByTable.get(mapped.tableName)!);
             }
             let { error, status } = await client
               .from(mapped.tableName)
               .upsert(payloadChunk, { onConflict: 'id' });
+
+            // Backward compatibility: if ssa_items or ssa_parties lacks optional extended columns (e.g. source, parent_group, email, tally_guid),
+            // omit only the missing column(s) and retry so existing columns (such as tally_guid) are still written relationally,
+            // while preserving every field inside ssa_erp_store snapshot.
+            if (
+              (mapped.tableName === 'ssa_items' || mapped.tableName === 'ssa_parties') &&
+              error &&
+              isMissingColumnError(error)
+            ) {
+              const optionalCols = getOptionalMasterColumns(mapped.tableName);
+              const omitSet = omittedColumnsByTable.get(mapped.tableName) || new Set<string>();
+              omittedColumnsByTable.set(mapped.tableName, omitSet);
+
+              for (let attempt = 0; attempt < optionalCols.length + 1 && error && isMissingColumnError(error); attempt++) {
+                const missingCol = extractMissingColumnName(error.message);
+                if (missingCol && optionalCols.includes(missingCol) && !omitSet.has(missingCol)) {
+                  omitSet.add(missingCol);
+                } else {
+                  for (const col of optionalCols) omitSet.add(col);
+                }
+                payloadChunk = stripColumnsFromRows(chunk, omitSet);
+                const retryRes = await client
+                  .from(mapped.tableName)
+                  .upsert(payloadChunk, { onConflict: 'id' });
+                error = retryRes.error;
+                status = retryRes.status;
+              }
+            }
 
             // Backward compatibility: if connected DB has not yet run ALTER TABLE for ssa_erp_users.password_hash,
             // retry without password_hash column while keeping credential hash inside permissions JSONB.
@@ -902,10 +960,37 @@ export async function syncAllLocalDataToSupabase(): Promise<MigrationRunSummary>
             legacyGrnSchemaMissingDeliveryPhotoColumns
           ) {
             payloadChunk = toLegacyGrnRows(chunk);
+          } else if (omittedColumnsByTable.has(tableName)) {
+            payloadChunk = stripColumnsFromRows(chunk, omittedColumnsByTable.get(tableName)!);
           }
           let { error, status } = await liveClient
             .from(tableName)
             .upsert(payloadChunk, { onConflict: 'id' });
+
+          if (
+            (tableName === 'ssa_items' || tableName === 'ssa_parties') &&
+            error &&
+            isMissingColumnError(error)
+          ) {
+            const optionalCols = getOptionalMasterColumns(tableName);
+            const omitSet = omittedColumnsByTable.get(tableName) || new Set<string>();
+            omittedColumnsByTable.set(tableName, omitSet);
+
+            for (let attempt = 0; attempt < optionalCols.length + 1 && error && isMissingColumnError(error); attempt++) {
+              const missingCol = extractMissingColumnName(error.message);
+              if (missingCol && optionalCols.includes(missingCol) && !omitSet.has(missingCol)) {
+                omitSet.add(missingCol);
+              } else {
+                for (const col of optionalCols) omitSet.add(col);
+              }
+              payloadChunk = stripColumnsFromRows(chunk, omitSet);
+              const retryRes = await liveClient
+                .from(tableName)
+                .upsert(payloadChunk, { onConflict: 'id' });
+              error = retryRes.error;
+              status = retryRes.status;
+            }
+          }
 
           if (
             tableName === 'ssa_erp_users' &&

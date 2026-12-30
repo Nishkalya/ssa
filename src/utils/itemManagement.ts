@@ -1,4 +1,9 @@
 import { ItemRecord, ItemCounts, ItemFilterTab } from '../types/itemManagement';
+import {
+  TALLY_OFFLINE_MESSAGE,
+  TallyMasterScanResponse,
+  mergeTallyStockItemsByGuid,
+} from './tallyMasterScanEngine';
 
 export const INITIAL_ITEMS: ItemRecord[] = [];
 
@@ -85,3 +90,53 @@ export function updateItem(
 export function deleteItem(items: ItemRecord[], id: string): ItemRecord[] {
   return items.filter((item) => item.id !== id);
 }
+
+export async function scanAndImportTallyStockItems(
+  currentItems: ItemRecord[],
+  onProgress?: (progress: number, statusText: string) => void
+): Promise<{
+  updatedItems: ItemRecord[];
+  summary: { found: number; created: number; updated: number; errors: number; errorDetails: string[] };
+  error?: string;
+}> {
+  onProgress?.(15, 'Connecting to TallyPrime server (read-only)...');
+  let scanData: TallyMasterScanResponse | null = null;
+  try {
+    const res = await fetch('/api/tally/scan-masters', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'items' }),
+    });
+    if (!res.ok) {
+      return {
+        updatedItems: currentItems,
+        summary: { found: 0, created: 0, updated: 0, errors: 0, errorDetails: [] },
+        error: TALLY_OFFLINE_MESSAGE,
+      };
+    }
+    scanData = (await res.json()) as TallyMasterScanResponse;
+  } catch {
+    return {
+      updatedItems: currentItems,
+      summary: { found: 0, created: 0, updated: 0, errors: 0, errorDetails: [] },
+      error: TALLY_OFFLINE_MESSAGE,
+    };
+  }
+
+  if (!scanData || !scanData.ok || scanData.offline) {
+    return {
+      updatedItems: currentItems,
+      summary: { found: 0, created: 0, updated: 0, errors: 0, errorDetails: [] },
+      error: scanData?.error || TALLY_OFFLINE_MESSAGE,
+    };
+  }
+
+  onProgress?.(60, `Matching ${scanData.stockItems.length} stock item(s) by Tally GUID...`);
+  const merged = mergeTallyStockItemsByGuid(currentItems, scanData.stockItems || []);
+  onProgress?.(100, 'Import completed successfully.');
+  return {
+    updatedItems: merged.nextItems,
+    summary: merged.summary,
+  };
+}
+

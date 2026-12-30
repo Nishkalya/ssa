@@ -299,7 +299,7 @@ export const PrivateCashBookTab: React.FC<PrivateCashBookTabProps> = ({
               {entryMode === 'CASH_OUT' && (
                 <div>
                   <label htmlFor="pcash-category" className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Expense Category
+                    Expense Group
                   </label>
                   <select
                     id="pcash-category"
@@ -454,7 +454,7 @@ export const PrivateCashBookTab: React.FC<PrivateCashBookTabProps> = ({
                 <th className="py-2.5 px-4">Date</th>
                 <th className="py-2.5 px-4">Type</th>
                 <th className="py-2.5 px-4">Party / Particulars</th>
-                <th className="py-2.5 px-4">Category</th>
+                <th className="py-2.5 px-4">Group</th>
                 <th className="py-2.5 px-4">Mode / Ref</th>
                 <th className="py-2.5 px-4 text-right">Amount</th>
               </tr>

@@ -10,6 +10,7 @@ import {
   Pencil,
   Trash2,
   AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import {
   MasterRecord,
@@ -21,15 +22,27 @@ import {
   calculateMasterCounts,
   filterMasterRecords,
 } from '../utils/masterCreation';
+import { ItemRecord } from '../types/itemManagement';
+import { PartyRecord } from '../types/partyManagement';
+import { scanAndImportTallyMasters } from '../utils/tallyMasterScanClient';
+import { TallyMasterScanListSummary } from '../utils/tallyMasterScanEngine';
 
 interface MasterCreationDashboardProps {
   records: MasterRecord[];
+  items?: ItemRecord[];
+  parties?: PartyRecord[];
+  actorName?: string;
+  onUpdateItems?: (items: ItemRecord[]) => void;
+  onUpdateParties?: (parties: PartyRecord[]) => void;
+  onCommitScannedItems?: (items: ItemRecord[]) => void;
+  onCommitScannedParties?: (parties: PartyRecord[]) => void;
   onToggleStatus: (id: string) => void;
   onUpdateRecord?: (
     id: string,
     updates: Partial<Pick<MasterRecord, 'code' | 'name' | 'subText' | 'type' | 'status'>>
   ) => void;
   onDeleteRecord?: (id: string) => void;
+  onNotify?: (msg: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
   onOpenItemsView?: () => void;
   onOpenPartyView?: () => void;
   onOpenUomView?: () => void;
@@ -37,15 +50,88 @@ interface MasterCreationDashboardProps {
 
 export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = ({
   records,
+  items = [],
+  parties = [],
+  actorName,
+  onUpdateItems,
+  onUpdateParties,
+  onCommitScannedItems,
+  onCommitScannedParties,
   onToggleStatus,
   onUpdateRecord,
   onDeleteRecord,
+  onNotify,
   onOpenItemsView,
   onOpenPartyView,
   onOpenUomView,
 }) => {
   const [activeTab, setActiveTab] = useState<MasterFilterTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
+
+  // Tally Scan states (Stock Items + Sundry Debtors & Creditors Parties)
+  const [isScanning, setIsScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState(0);
+  const [scanStatusText, setScanStatusText] = useState('');
+  const [scanSummary, setScanSummary] = useState<{
+    items: TallyMasterScanListSummary;
+    parties: TallyMasterScanListSummary;
+    combined: TallyMasterScanListSummary;
+    companyName?: string;
+  } | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+
+  const handleTallyScan = async () => {
+    setIsScanning(true);
+    setScanProgress(10);
+    setScanStatusText('Connecting to Tally (read-only)...');
+    setScanError(null);
+    setScanSummary(null);
+
+    const result = await scanAndImportTallyMasters({
+      scope: 'both',
+      currentItems: items,
+      currentParties: parties,
+      actor: actorName || 'Admin',
+      onProgress: (prog, text) => {
+        setScanProgress(prog);
+        setScanStatusText(text);
+      },
+    });
+
+    setIsScanning(false);
+    if (!result.ok || result.error) {
+      const errMsg =
+        result.error || 'Tally not reachable. Open the company in Tally and try again.';
+      setScanError(errMsg);
+      onNotify?.(errMsg, 'error');
+      return;
+    }
+
+    if (result.itemsSaved) {
+      if (onCommitScannedItems) {
+        onCommitScannedItems(result.updatedItems);
+      } else {
+        onUpdateItems?.(result.updatedItems);
+      }
+    }
+    if (result.partiesSaved) {
+      if (onCommitScannedParties) {
+        onCommitScannedParties(result.updatedParties);
+      } else {
+        onUpdateParties?.(result.updatedParties);
+      }
+    }
+
+    setScanSummary({
+      items: result.itemsSummary,
+      parties: result.partiesSummary,
+      combined: result.combinedSummary,
+      companyName: result.companyName,
+    });
+    onNotify?.(
+      `Tally scan completed: ${result.combinedSummary.found} found, ${result.combinedSummary.created} created, ${result.combinedSummary.updated} updated, ${result.combinedSummary.errors} errors.`
+    );
+  };
 
   // Edit & Delete modal states
   const [editingRecord, setEditingRecord] = useState<MasterRecord | null>(null);
@@ -136,6 +222,78 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
           </div>
         </div>
       </div>
+
+      {/* Tally Scan Action & Banners */}
+      <div className="flex items-center gap-3 flex-wrap">
+        <button
+          type="button"
+          onClick={handleTallyScan}
+          disabled={isScanning}
+          className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold transition-all shadow-2xs cursor-pointer disabled:opacity-60"
+        >
+          <RefreshCw className={`w-4 h-4 ${isScanning ? 'animate-spin text-[#115e38]' : ''}`} />
+          <span>{isScanning ? 'Scanning Tally...' : 'Tally Scan Data'}</span>
+        </button>
+        <span className="text-[11px] text-slate-500">
+          Imports Stock Items &amp; Parties (Sundry Debtors &amp; Creditors) read-only from Tally, matched by GUID
+        </span>
+      </div>
+
+      {isScanning && (
+        <div
+          role="progressbar"
+          aria-valuenow={scanProgress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="bg-emerald-50 border border-emerald-200 p-3 rounded-xl space-y-1.5"
+        >
+          <div className="flex justify-between text-xs font-semibold text-emerald-900">
+            <span>{scanStatusText}</span>
+            <span>{scanProgress}%</span>
+          </div>
+          <div className="w-full bg-emerald-200 h-2 rounded-full overflow-hidden">
+            <div className="bg-[#115e38] h-full transition-all duration-300" style={{ width: `${scanProgress}%` }} />
+          </div>
+        </div>
+      )}
+
+      {scanError && (
+        <div role="alert" className="bg-red-50 border border-red-200 p-3 rounded-xl flex items-center justify-between gap-3 text-xs text-red-800">
+          <span>{scanError}</span>
+          <button type="button" onClick={() => setScanError(null)} className="font-bold shrink-0 cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {scanSummary && (
+        <div className="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl space-y-1.5 text-xs text-emerald-900">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <strong>Tally Scan Summary{scanSummary.companyName ? ` (${scanSummary.companyName})` : ''}:</strong>{' '}
+              Found: {scanSummary.combined.found} · Created: {scanSummary.combined.created} · Updated: {scanSummary.combined.updated} · Errors: {scanSummary.combined.errors}
+            </div>
+            <button type="button" onClick={() => setScanSummary(null)} className="font-bold text-[#115e38] shrink-0 cursor-pointer">
+              Close
+            </button>
+          </div>
+          <div className="text-[11px] text-emerald-800 flex flex-wrap gap-x-4 gap-y-1">
+            <span>
+              <strong>Stock Items:</strong> Found {scanSummary.items.found} · Created {scanSummary.items.created} · Updated {scanSummary.items.updated} · Errors {scanSummary.items.errors}
+            </span>
+            <span>
+              <strong>Parties (Debtors &amp; Creditors):</strong> Found {scanSummary.parties.found} · Created {scanSummary.parties.created} · Updated {scanSummary.parties.updated} · Errors {scanSummary.parties.errors}
+            </span>
+          </div>
+          {scanSummary.combined.errorDetails.length > 0 && (
+            <ul className="text-[11px] text-red-700 list-disc pl-4 pt-1">
+              {scanSummary.combined.errorDetails.slice(0, 10).map((detail, idx) => (
+                <li key={idx}>{detail}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* 2. Horizontal 4-Card Row */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
@@ -241,7 +399,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
             </div>
             <div className="min-w-0">
               <div className="text-sm font-bold text-slate-900 truncate">
-                Category ({counts.category})
+                Group ({counts.category})
               </div>
               <div className="text-[11px] text-slate-400 font-normal truncate">
                 Taxonomy Folders
@@ -266,7 +424,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
                 All Master Records
               </h2>
               <p className="text-xs text-slate-500 font-normal mt-0.5">
-                Centralized master registry for products, parties, units, and categories
+                Centralized master registry for products, parties, units, and groups
               </p>
             </div>
 
@@ -347,7 +505,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
                             : 'bg-purple-50/60 text-purple-800 border-purple-200/60'
                         }`}
                       >
-                        {record.typeLabel}
+                        {record.typeLabel === 'Category' ? 'Group' : record.typeLabel}
                       </span>
                     </td>
 
@@ -419,7 +577,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
               No matching records found
             </h3>
             <p className="text-xs text-slate-400 mt-1 max-w-sm mx-auto">
-              No items match your current filter "{activeTab}" or search query "{searchQuery}".
+              No items match your current filter "{activeTab === 'Category' ? 'Group' : activeTab}" or search query "{searchQuery}".
             </p>
             <button
               onClick={() => {
@@ -532,7 +690,7 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
                     <option value="Items">Items</option>
                     <option value="Party">Party</option>
                     <option value="UoM">UoM</option>
-                    <option value="Category">Category</option>
+                    <option value="Category">Group</option>
                   </select>
                 </div>
 

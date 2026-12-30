@@ -36,9 +36,13 @@ export type TallyConnectivityState = 'online' | 'degraded' | 'offline';
 
 export interface TallyLedgerItem {
   id: string;
+  tallyGuid?: string;
   name: string;
   parentGroup: string;
   gstin?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
   openingBalance: number;
   debitTotal: number;
   creditTotal: number;
@@ -64,6 +68,7 @@ export interface TallyOutstandingBillItem {
 
 export interface TallyStockSummaryItem {
   id: string;
+  tallyGuid?: string;
   itemName: string;
   itemGroup: string;
   godown?: string;

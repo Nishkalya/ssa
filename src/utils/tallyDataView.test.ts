@@ -315,12 +315,12 @@ test('resolveSystemConnectivityDisplay distinguishes live online latency from of
   assert.equal(degraded.isReachable, true);
 });
 
-test('TALLY_DATA_MODULES exposes 8 unique Tally modules with unique keyboard shortcuts 1-8', () => {
-  assert.equal(TALLY_DATA_MODULES.length, 8);
+test('TALLY_DATA_MODULES exposes 9 unique Tally modules with unique keyboard shortcuts 1-9', () => {
+  assert.equal(TALLY_DATA_MODULES.length, 9);
   const ids = new Set(TALLY_DATA_MODULES.map((m) => m.id));
   const keys = new Set(TALLY_DATA_MODULES.map((m) => m.shortcutKey));
-  assert.equal(ids.size, 8);
-  assert.equal(keys.size, 8);
+  assert.equal(ids.size, 9);
+  assert.equal(keys.size, 9);
   assert.deepEqual(
     TALLY_DATA_MODULES.map((m) => m.id),
     [
@@ -332,6 +332,7 @@ test('TALLY_DATA_MODULES exposes 8 unique Tally modules with unique keyboard sho
       'trial-balance',
       'godown-stock',
       'gst-reports',
+      'history-changes',
     ]
   );
 });
@@ -497,7 +498,7 @@ test('parseTallyDayBookVouchersXml, getBillAgingBucket, and derived Tally report
       costCenters: [],
       gstReports: gstRows,
     }),
-    /^Name,Category,Tax Head,GSTIN/
+    /^Name,Group,Tax Head,GSTIN/
   );
 });
 

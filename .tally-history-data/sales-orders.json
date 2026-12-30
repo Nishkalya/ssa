@@ -1,0 +1,182 @@
+{
+  "version": 1,
+  "orders": [],
+  "syncLogs": [
+    {
+      "id": "05f94d97-e368-487d-a8d0-6441a654c69c",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:13:22.939Z"
+    },
+    {
+      "id": "7f1cc926-5f26-4f41-8b7a-51b597bdffad",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:09:52.718Z"
+    },
+    {
+      "id": "e401418a-9eb0-4635-9299-c38931d5e2f0",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:06:52.717Z"
+    },
+    {
+      "id": "7bcea15a-bf4b-42bd-8b92-06140449bb09",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T21:03:52.714Z"
+    },
+    {
+      "id": "5eb5b54f-8a0f-4dcc-8eb0-ae0feae37a60",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:36:50.840Z"
+    },
+    {
+      "id": "ac9f7425-a5b9-49d1-8617-5f76580ad6e6",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:33:50.840Z"
+    },
+    {
+      "id": "2b835584-ded2-4537-b124-de0d02b7df2f",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:27:23.364Z"
+    },
+    {
+      "id": "6242e345-de8f-4b32-8426-30e747841a72",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:23:18.163Z"
+    },
+    {
+      "id": "014c84ea-4918-4e75-91e2-12e2a22d1cf1",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:20:18.163Z"
+    },
+    {
+      "id": "6b3fc239-b651-4971-b861-e1502b2c1cb7",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:17:53.484Z"
+    },
+    {
+      "id": "96fc7991-75cd-4ac5-be3b-1be56e5b8940",
+      "direction": "tally_to_erp",
+      "orderNumber": "—",
+      "tallyGuid": null,
+      "status": "failed",
+      "errorMessage": "Tally offline: Connection timed out (8000 ms)",
+      "createdAt": "2026-12-30T20:10:35.163Z"
+    }
+  ],
+  "conflicts": [],
+  "parties": [
+    {
+      "id": "party-sharma-dist",
+      "name": "Sharma Distributors Pvt Ltd",
+      "tallyGuid": "tally-party-guid-sharma-001",
+      "gstin": "09AAACS1234F1Z5"
+    },
+    {
+      "id": "party-agarwal-mart",
+      "name": "Agarwal Super Mart",
+      "tallyGuid": "tally-party-guid-agarwal-002",
+      "gstin": "09BBBCA5678K1Z2"
+    },
+    {
+      "id": "party-gupta-traders",
+      "name": "Gupta Wholesale Traders",
+      "tallyGuid": "tally-party-guid-gupta-003",
+      "gstin": "09CCCGP9012M1Z8"
+    },
+    {
+      "id": "party-verma-stores",
+      "name": "Verma General Stores",
+      "tallyGuid": "tally-party-guid-verma-004",
+      "gstin": "09DDDVG3456P1Z1"
+    },
+    {
+      "id": "party-mahajan-enterprises",
+      "name": "Mahajan Enterprises",
+      "tallyGuid": "tally-party-guid-mahajan-005",
+      "gstin": "09EEEME7890R1Z4"
+    }
+  ],
+  "stockItems": [
+    {
+      "id": "item-fortune-oil-1l",
+      "name": "Fortune Sunlite Refined Oil 1L",
+      "tallyGuid": "tally-item-guid-fortune-1l-001",
+      "unit": "BOX",
+      "defaultRate": 1840
+    },
+    {
+      "id": "item-tata-salt-1kg",
+      "name": "Tata Salt Vacuum Evaporated 1Kg",
+      "tallyGuid": "tally-item-guid-tata-salt-002",
+      "unit": "BAG",
+      "defaultRate": 620
+    },
+    {
+      "id": "item-aashirvaad-atta-10kg",
+      "name": "Aashirvaad Whole Wheat Atta 10Kg",
+      "tallyGuid": "tally-item-guid-atta-10kg-003",
+      "unit": "BAG",
+      "defaultRate": 445
+    },
+    {
+      "id": "item-surf-excel-1kg",
+      "name": "Surf Excel Quick Wash 1Kg",
+      "tallyGuid": "tally-item-guid-surf-1kg-004",
+      "unit": "CTN",
+      "defaultRate": 2150
+    },
+    {
+      "id": "item-parle-g-800g",
+      "name": "Parle-G Gold Biscuits 800g",
+      "tallyGuid": "tally-item-guid-parleg-800g-005",
+      "unit": "CTN",
+      "defaultRate": 980
+    }
+  ],
+  "lastSalesOrderAlterId": 0,
+  "connection": {
+    "online": false,
+    "statusLabel": "Offline",
+    "lastSyncAt": null,
+    "lastError": "Connection timed out (8000 ms)"
+  }
+}

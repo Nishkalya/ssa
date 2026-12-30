@@ -9,10 +9,13 @@ export interface PartyRecord {
   partyType: PartyType;
   gstNumber?: string;
   phoneNumber?: string;
+  email?: string;
   address?: string;
+  parentGroup?: string;
   lastUpdated: string;
   status: PartyStatus;
   tallyGuid?: string;
+  source?: 'manual' | 'tally_import';
 }
 
 export type PartyFilterTab =

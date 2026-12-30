@@ -419,7 +419,7 @@ export function buildInventoryValuationReport(
       itemCode: item.code,
       itemName: item.name,
       itemSize: item.size || '—',
-      category: item.category || 'Uncategorized',
+      category: item.category || 'Ungrouped',
       uom: item.uom || 'PCS',
       status: item.status,
       onHandQty: Number(onHandQty.toFixed(2)),
