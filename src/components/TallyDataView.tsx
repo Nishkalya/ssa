@@ -70,12 +70,19 @@ import {
   TallyDataTableContent,
 } from './TallyDataTables';
 import { TallyHistoryChangesTab } from './TallyHistoryChangesTab';
+import { TallyDashboardTab } from './TallyDashboardTab';
 import { TallyChangeRecord } from '../types/tallyHistory';
 import { ERPUser } from '../types/erp';
 
 interface TallyDataViewProps {
   cloudConfig: CloudErpConnectionConfig;
   currentUser?: ERPUser | null;
+  saleOrders?: any[];
+  vendorBills?: any[];
+  purchaseOrders?: any[];
+  paymentTransactions?: any[];
+  partyList?: any[];
+  itemsList?: any[];
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
   onOpenConnector?: () => void;
 }
@@ -108,6 +115,7 @@ const MODULE_ICONS: Record<TallyDataTab, React.FC<{ className?: string }>> = {
   'godown-stock': Warehouse,
   'gst-reports': Landmark,
   'history-changes': History,
+  dashboard: Activity,
 };
 
 type BillScopeFilter = 'ALL' | 'Receivable' | 'Payable' | 'Overdue';
@@ -128,6 +136,12 @@ function formatSyncTime(iso: string): string {
 export const TallyDataView: React.FC<TallyDataViewProps> = ({
   cloudConfig,
   currentUser,
+  saleOrders = [],
+  vendorBills = [],
+  purchaseOrders = [],
+  paymentTransactions = [],
+  partyList = [],
+  itemsList = [],
   onNotify,
   onOpenConnector,
 }) => {
@@ -508,6 +522,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
       'godown-stock': filteredGodownStock.length,
       'gst-reports': filteredGstReports.length,
       'history-changes': historyChangeCount,
+      dashboard: 6,
     }),
     [
       filteredLedgers.length,
@@ -1088,7 +1103,20 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           </div>
         </div>
 
-        {activeTab === 'history-changes' ? (
+        {activeTab === 'dashboard' ? (
+          <TallyDashboardTab
+            snapshot={snapshot}
+            saleOrders={saleOrders}
+            vendorBills={vendorBills}
+            purchaseOrders={purchaseOrders}
+            paymentTransactions={paymentTransactions}
+            partyList={partyList}
+            itemsList={itemsList}
+            formatSyncTime={formatSyncTime}
+            onSyncNow={() => void handleSyncNow(false)}
+            onNotify={onNotify}
+          />
+        ) : activeTab === 'history-changes' ? (
           <TallyHistoryChangesTab
             currentUser={currentUser}
             initialChangeId={initialHistoryChangeId}

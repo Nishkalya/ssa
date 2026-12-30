@@ -103,6 +103,14 @@ export const TALLY_DATA_MODULES: TallyDataModuleDefinition[] = [
     shortcutKey: '9',
     group: 'reports',
   },
+  {
+    id: 'dashboard',
+    label: 'Dashboard',
+    shortLabel: 'Dashboard',
+    description: 'Tally vs ERP live comparison, metrics, sales by item/party, and today punching pending',
+    shortcutKey: '0',
+    group: 'reports',
+  },
 ];
 
 export const EMPTY_VOUCHER_BREAKDOWN: TallyVoucherBreakdown = {

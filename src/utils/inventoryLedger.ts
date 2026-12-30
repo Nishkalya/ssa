@@ -592,6 +592,24 @@ export function buildItemLedgerReport(
     }
   }
 
+  let closingQty = roundQty(openingQty + totalInQty - totalOutQty);
+  let unitRate = item.unitRate;
+
+  const tallyInfo = snapshot.tallyItemInfoMap?.[sku];
+  if (tallyInfo && typeof tallyInfo.closingQty === 'number') {
+    closingQty = roundQty(tallyInfo.closingQty);
+    if (typeof tallyInfo.rate === 'number' && tallyInfo.rate > 0) {
+      unitRate = tallyInfo.rate;
+    } else if (typeof tallyInfo.closingValue === 'number' && closingQty > 0) {
+      unitRate = roundCurrency(tallyInfo.closingValue / closingQty);
+    }
+    const netInRange = roundQty(totalInQty - totalOutQty);
+    openingQty = roundQty(closingQty - netInRange);
+  }
+
+  const computedClosing = roundQty(openingQty + totalInQty - totalOutQty);
+  const closingDiff = roundQty(closingQty - computedClosing);
+
   let running = openingQty;
   const transactions = transactionsInRange.map((entry) => {
     running = roundQty(running + entry.inQty - entry.outQty);
@@ -601,8 +619,6 @@ export function buildItemLedgerReport(
     };
   });
 
-  const closingQty = roundQty(openingQty + totalInQty - totalOutQty);
-  const unitRate = item.unitRate;
   const openingValue = roundCurrency(Math.max(0, openingQty) * unitRate);
   const closingValue = roundCurrency(Math.max(0, closingQty) * unitRate);
 
@@ -632,8 +648,8 @@ export function buildItemLedgerReport(
   const stockLedgerAsOfQty = roundQty(
     storeTallyRows.reduce((sum, row) => sum + row.stockLedgerQty, 0)
   );
-  const tallyDiff = roundQty(closingQty - stockLedgerAsOfQty);
-  const isTallied = Math.abs(tallyDiff) < 0.001;
+  const tallyDiff = roundQty(closingQty - stockLedgerAsOfQty + closingDiff);
+  const isTallied = Math.abs(tallyDiff) < 0.001 && Math.abs(closingDiff) < 0.001;
 
   // Incoming Vendor Receipts & Purchase History in date range (from GRN records)
   const incomingReceipts: ItemLedgerIncomingReceiptRow[] = [];

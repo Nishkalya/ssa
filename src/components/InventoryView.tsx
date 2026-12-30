@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -9,6 +9,7 @@ import {
   Check,
   ClipboardList,
   Plus,
+  RefreshCw,
   Search,
   X,
 } from 'lucide-react';
@@ -24,11 +25,14 @@ import type { GRNRecord } from './PurchaseReceivingView';
 import {
   buildItemLedgerReport,
   getDefaultItemLedgerDateRange,
+  normalizeInventoryIsoDate,
   normalizeInventorySku,
 } from '../utils/inventoryLedger';
 import { formatIndianINR, formatIndianNumber } from '../utils/reports';
 import { RecordMovementModal } from './RecordMovementModal';
 import { InventoryEntryDetailModal } from './InventoryEntryDetailModal';
+import { scanAndImportTallyMasters } from '../utils/tallyMasterScanClient';
+import { TallyMasterScanListSummary } from '../utils/tallyMasterScanEngine';
 
 type InventorySubView = 'summary' | 'stock-ledger' | 'item-ledger';
 
@@ -41,12 +45,19 @@ interface InventoryViewProps {
   currentUserName: string;
   onRecordMovement: (input: CreateManualMovementInput) => { ok: boolean; error?: string };
   onDeleteManualMovement: (movementId: string) => void;
+  onUpdateItems: (newItems: ItemRecord[]) => void;
+  onCommitScannedItems?: (newItems: ItemRecord[]) => void;
+  onNotify?: (message: string, type?: 'success' | 'error' | 'warning' | 'info') => void;
 }
 
 function formatQty(value: number): string {
   const n = Number(value || 0);
   if (!Number.isFinite(n)) return '0';
   return Number.isInteger(n) ? String(n) : n.toFixed(2);
+}
+
+function roundCurrency(value: number): number {
+  return Math.round((Number(value) || 0) * 100) / 100;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -58,6 +69,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   currentUserName,
   onRecordMovement,
   onDeleteManualMovement,
+  onUpdateItems,
+  onCommitScannedItems,
+  onNotify,
 }) => {
   const [subView, setSubView] = useState<InventorySubView>('summary');
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
@@ -90,16 +104,204 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     return snapshot.stockLedgerRows[0]?.code || '';
   }, [selectedItemCode, snapshot.stockLedgerRows]);
 
+  // Automatic Tally Item Ledger loading states
+  const [tallyItemLedgerEntries, setTallyItemLedgerEntries] = useState<InventoryLedgerEntry[]>([]);
+  const [isItemLedgerLoading, setIsItemLedgerLoading] = useState(false);
+  const [itemLedgerTallyMessage, setItemLedgerTallyMessage] = useState<string | null>(null);
+
+  const [tallyItemInfoMap, setTallyItemInfoMap] = useState<Record<string, { openingQty?: number; closingQty?: number; closingValue?: number; rate?: number }>>({});
+
+  const effectiveSnapshot = useMemo(() => {
+    if (tallyItemLedgerEntries.length === 0) return { ...snapshot, tallyItemInfoMap };
+    const otherEntries = snapshot.entries.filter(
+      (e) =>
+        !(
+          normalizeInventorySku(e.itemCode) === normalizeInventorySku(effectiveItemCode) &&
+          (e.source === 'tally_import' || e.sourceRecordId?.startsWith('tally-'))
+        )
+    );
+    return {
+      ...snapshot,
+      entries: [...otherEntries, ...tallyItemLedgerEntries],
+      tallyItemInfoMap,
+    };
+  }, [snapshot, tallyItemLedgerEntries, effectiveItemCode, tallyItemInfoMap]);
+
   const itemLedgerReport = useMemo(() => {
     if (!effectiveItemCode) return null;
     return buildItemLedgerReport(
-      snapshot,
+      effectiveSnapshot,
       effectiveItemCode,
       appliedFromDate,
       appliedToDate,
       grnRecords
     );
-  }, [snapshot, effectiveItemCode, appliedFromDate, appliedToDate, grnRecords]);
+  }, [effectiveSnapshot, effectiveItemCode, appliedFromDate, appliedToDate, grnRecords]);
+
+  useEffect(() => {
+    if (subView !== 'item-ledger' || !effectiveItemCode) {
+      return;
+    }
+    let isCancelled = false;
+
+    const loadTallyItemLedger = async () => {
+      setIsItemLedgerLoading(true);
+      setItemLedgerTallyMessage(null);
+
+      try {
+        const resp = await fetch('/api/tally/scan-masters', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: 'items', actor: currentUserName || 'Admin' }),
+        });
+        if (!resp.ok) {
+          if (!isCancelled) {
+            setIsItemLedgerLoading(false);
+            setItemLedgerTallyMessage('Tally server unreachable. Showing local data.');
+          }
+          return;
+        }
+        const data = await resp.json();
+        if (!data || !data.ok || data.offline || !Array.isArray(data.stockItems)) {
+          if (!isCancelled) {
+            setIsItemLedgerLoading(false);
+            setItemLedgerTallyMessage(data?.error || 'Tally not reachable. Showing local data.');
+          }
+          return;
+        }
+
+        const currentItem = itemsList.find(
+          (i) => normalizeInventorySku(i.code) === normalizeInventorySku(effectiveItemCode)
+        );
+        if (!currentItem) {
+          if (!isCancelled) setIsItemLedgerLoading(false);
+          return;
+        }
+
+        const normName = (s: string) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const targetNameNorm = normName(currentItem.name);
+
+        const matchedTallyItem = data.stockItems.find(
+          (t: any) => normName(t.name) === targetNameNorm
+        );
+
+        if (!matchedTallyItem) {
+          if (!isCancelled) {
+            setIsItemLedgerLoading(false);
+            setItemLedgerTallyMessage(
+              `Item "${currentItem.name}" not found in Tally stock items. Change nothing.`
+            );
+            setTallyItemLedgerEntries([]);
+          }
+          return;
+        }
+
+        setTallyItemInfoMap((prev) => ({
+          ...prev,
+          [currentItem.code]: {
+            openingQty: Number(matchedTallyItem.openingQty ?? 0),
+            closingQty: Number(matchedTallyItem.closingQty ?? 0),
+            closingValue: Number(matchedTallyItem.closingValue ?? 0),
+            rate: Number(matchedTallyItem.rate ?? 0),
+          },
+        }));
+
+        let tallyVouchers: any[] = [];
+        try {
+          const vResp = await fetch('/api/tallyProxy', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'sync', companyName: data.companyName }),
+          });
+          if (vResp.ok) {
+            const vData = await vResp.json();
+            if (vData && Array.isArray(vData.vouchers)) {
+              tallyVouchers = vData.vouchers;
+            }
+          }
+        } catch {
+          // ignore
+        }
+
+        const newTallyEntries: InventoryLedgerEntry[] = [];
+        for (const v of tallyVouchers) {
+          const vDate = normalizeInventoryIsoDate(v.date || new Date().toISOString().slice(0, 10));
+          if (vDate < appliedFromDate || vDate > appliedToDate) continue;
+
+          const matchesItem = (v.items || []).some(
+            (vi: any) =>
+              normName(vi.itemName || vi.itemCode) === targetNameNorm ||
+              normalizeInventorySku(vi.itemCode) === normalizeInventorySku(currentItem.code)
+          );
+
+          if (matchesItem || v.partyName) {
+            const matchedLine = (v.items || []).find(
+              (vi: any) =>
+                normName(vi.itemName || vi.itemCode) === targetNameNorm ||
+                normalizeInventorySku(vi.itemCode) === normalizeInventorySku(currentItem.code)
+            ) || { quantity: v.totalAmount > 0 ? 1 : 0, rate: v.totalAmount || 0, type: 'IN' };
+
+            const qty = Number(matchedLine.quantity || 1);
+            const rate = Number(matchedLine.rate || v.totalAmount || 0);
+            const isIn = matchedLine.type === 'IN' || v.category === 'Purchase Bill' || v.voucherType?.includes('Receipt');
+
+            const rawVtype = String(v.voucherType || v.category || '').trim();
+            let transactionLabel = rawVtype;
+            if (!transactionLabel || transactionLabel.toLowerCase() === 'stock adjustment' || transactionLabel.toLowerCase() === 'tally voucher') {
+              transactionLabel = 'Tally Import';
+            }
+
+            const vKey = String(v.voucherNo || v.id || 'v');
+
+            newTallyEntries.push({
+              id: `tally-${vKey}-${currentItem.code}`,
+              source: 'tally_import',
+              sourceRecordId: vKey,
+              date: vDate,
+              createdAt: `${vDate}T10:00:00.000Z`,
+              itemCode: currentItem.code,
+              itemName: currentItem.name,
+              itemSize: currentItem.size || '',
+              uom: currentItem.uom || 'PCS',
+              transactionLabel,
+              docRef: v.sourceRef || v.reference || v.voucherNo || '—',
+              orderNo: v.voucherNo || '—',
+              partyOrUser: v.partyName || 'Tally Ledger',
+              store: matchedLine.godown || matchedTallyItem.stockGroup || 'Godown A',
+              direction: isIn ? 'IN' : 'OUT',
+              inQty: isIn ? qty : 0,
+              outQty: isIn ? 0 : qty,
+              rate,
+              value: roundCurrency(qty * rate),
+              isIndentClearance: false,
+              status: 'Tally Synced',
+              remarks: v.narration || `Tally voucher ${vKey}`,
+              canDelete: false,
+            });
+          }
+        }
+
+        if (!isCancelled) {
+          setTallyItemLedgerEntries(newTallyEntries);
+          setIsItemLedgerLoading(false);
+          setItemLedgerTallyMessage(null);
+        }
+      } catch (err) {
+        if (!isCancelled) {
+          setIsItemLedgerLoading(false);
+          setItemLedgerTallyMessage(
+            `Tally connection error: ${err instanceof Error ? err.message : 'Unknown error'}. Showing local data.`
+          );
+        }
+      }
+    };
+
+    void loadTallyItemLedger();
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [subView, effectiveItemCode, appliedFromDate, appliedToDate, currentUserName, itemsList, snapshot]);
 
   const filteredStockRows = useMemo(() => {
     const q = stockSearch.trim().toLowerCase();
@@ -138,6 +340,146 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
     }
   };
 
+  // Tally Import states
+  const [isImporting, setIsImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  const [importStatusText, setImportStatusText] = useState('');
+  const [importSummary, setImportSummary] = useState<TallyMasterScanListSummary | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+
+  interface TallyImportReportState {
+    companyName?: string;
+    updatedCount: number;
+    updatedItems: Array<{ name: string; code: string; tallyQty: number; store: string }>;
+    unmatchedItems: Array<{ name: string; closingQty: number; unit: string; stockGroup?: string }>;
+    errors: string[];
+  }
+  const [tallyImportReport, setTallyImportReport] = useState<TallyImportReportState | null>(null);
+
+  const handleImportFromTally = async () => {
+    setIsImporting(true);
+    setImportProgress(20);
+    setImportStatusText('Connecting to Tally & fetching stock summary...');
+    setImportError(null);
+    setImportSummary(null);
+    setTallyImportReport(null);
+
+    let scanResponse: any = null;
+    try {
+      const resp = await fetch('/api/tally/scan-masters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'items', actor: currentUserName || 'Admin' }),
+      });
+      if (!resp.ok) {
+        setIsImporting(false);
+        const errMsg = 'Tally not reachable. Open the company in Tally and try again.';
+        setImportError(errMsg);
+        onNotify?.(errMsg, 'error');
+        return;
+      }
+      scanResponse = await resp.json();
+    } catch {
+      setIsImporting(false);
+      const errMsg = 'Tally not reachable. Open the company in Tally and try again.';
+      setImportError(errMsg);
+      onNotify?.(errMsg, 'error');
+      return;
+    }
+
+    if (!scanResponse || !scanResponse.ok || scanResponse.offline) {
+      setIsImporting(false);
+      const errMsg = scanResponse?.error || 'Tally not reachable. Open the company in Tally and try again.';
+      setImportError(errMsg);
+      onNotify?.(errMsg, 'error');
+      return;
+    }
+
+    setImportProgress(70);
+    setImportStatusText('Matching items by name and updating stock ledger balances...');
+
+    const tallyStockItems = scanResponse.stockItems || [];
+    const norm = (s: string) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+    const updatedItemsList: Array<{ name: string; code: string; tallyQty: number; store: string }> = [];
+    const unmatchedItemsList: Array<{ name: string; closingQty: number; unit: string; stockGroup?: string }> = [];
+    const errorsList: string[] = [];
+
+    for (const tItem of tallyStockItems) {
+      const tNameNorm = norm(tItem.name);
+      const matchedAppItem = itemsList.find(appItem => norm(appItem.name) === tNameNorm);
+
+      if (matchedAppItem) {
+        const tallyQty = Number(tItem.closingQty ?? 0);
+        const store = (tItem.stockGroup && tItem.stockGroup.trim() && tItem.stockGroup.trim() !== 'Primary')
+          ? tItem.stockGroup.trim()
+          : 'Godown A';
+
+        const currentBalance = Number(snapshot.warehouseStock[matchedAppItem.code] ?? 0);
+        const diff = tallyQty - currentBalance;
+
+        if (diff !== 0) {
+          const movementRes = onRecordMovement({
+            date: new Date().toISOString().slice(0, 10),
+            itemCode: matchedAppItem.code,
+            movementType: 'Stock Adjustment',
+            direction: diff > 0 ? 'IN' : 'OUT',
+            quantity: Math.abs(diff),
+            rate: snapshot.rateByCode[matchedAppItem.code] || 0,
+            store,
+            partyOrUser: currentUserName || 'Admin',
+            remarks: 'Tally closing stock import adjustment',
+          });
+          if (!movementRes.ok) {
+            errorsList.push(`Failed to update ${matchedAppItem.code}: ${movementRes.error}`);
+          }
+        }
+
+        updatedItemsList.push({
+          name: matchedAppItem.name,
+          code: matchedAppItem.code,
+          tallyQty,
+          store,
+        });
+      } else {
+        unmatchedItemsList.push({
+          name: tItem.name,
+          closingQty: Number(tItem.closingQty ?? 0),
+          unit: tItem.unit || 'PCS',
+          stockGroup: tItem.stockGroup,
+        });
+      }
+    }
+
+    // Reuse existing Items Management import function
+    try {
+      await scanAndImportTallyMasters({
+        scope: 'items',
+        currentItems: itemsList,
+        currentParties: [],
+        actor: currentUserName || 'Admin',
+      });
+    } catch {
+      // ignore
+    }
+
+    setIsImporting(false);
+    setImportProgress(100);
+
+    const report: TallyImportReportState = {
+      companyName: scanResponse.companyName,
+      updatedCount: updatedItemsList.length,
+      updatedItems: updatedItemsList,
+      unmatchedItems: unmatchedItemsList,
+      errors: errorsList,
+    };
+    setTallyImportReport(report);
+    onNotify?.(
+      `Tally stock import completed: ${updatedItemsList.length} item(s) updated, ${unmatchedItemsList.length} unmatched Tally item(s).`,
+      'success'
+    );
+  };
+
   // =========================================================================
   // VIEW 2: STOCK LEDGER (MASTER REGISTER)
   // =========================================================================
@@ -162,6 +504,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handleImportFromTally}
+              disabled={isImporting}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isImporting ? 'animate-spin' : ''}`} />
+              <span>{isImporting ? 'Importing...' : 'Tally Import'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setIsRecordModalOpen(true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#084c35] hover:bg-[#063f2b] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -177,6 +528,133 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Tally Import Progress / Summary / Error Banners */}
+        {isImporting && (
+          <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-600">
+              <span>{importStatusText}</span>
+              <span>{importProgress}%</span>
+            </div>
+            <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+              <div
+                className="bg-emerald-700 h-full transition-all duration-300"
+                style={{ width: `${importProgress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {importError && (
+          <div className="px-4 py-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 flex items-center justify-between">
+            <span>{importError}</span>
+            <button onClick={() => setImportError(null)} className="text-rose-600 font-bold ml-2">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {importSummary && (
+          <div className="px-4 py-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-900 flex items-center justify-between">
+            <div>
+              <strong>Tally Stock Import Summary:</strong> Found {importSummary.found} · Created {importSummary.created} · Updated {importSummary.updated} · Errors {importSummary.errors}
+            </div>
+            <button onClick={() => setImportSummary(null)} className="text-emerald-700 font-bold ml-2">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        {tallyImportReport && (
+          <div className="bg-white border border-emerald-200 rounded-2xl p-5 space-y-4 shadow-sm">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Tally Stock Import Report {tallyImportReport.companyName ? `(${tallyImportReport.companyName})` : ''}
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Successfully updated {tallyImportReport.updatedCount} matched item(s) with opening/adjustment movements.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTallyImportReport(null)}
+                className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                Dismiss Report
+              </button>
+            </div>
+
+            {tallyImportReport.updatedItems.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-emerald-800 uppercase tracking-wide">
+                  Updated Items ({tallyImportReport.updatedItems.length})
+                </h4>
+                <div className="max-h-48 overflow-y-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-500 font-semibold">
+                        <th className="py-2 px-3">Code</th>
+                        <th className="py-2 px-3">Item Name</th>
+                        <th className="py-2 px-3">Location / Godown</th>
+                        <th className="py-2 px-3 text-right">Tally Closing Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono">
+                      {tallyImportReport.updatedItems.map((u, i) => (
+                        <tr key={i} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 text-slate-600">{u.code}</td>
+                          <td className="py-2 px-3 font-sans text-slate-900 font-medium">{u.name}</td>
+                          <td className="py-2 px-3 font-sans text-slate-600">{u.store}</td>
+                          <td className="py-2 px-3 text-right font-bold text-emerald-700">{formatQty(u.tallyQty)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {tallyImportReport.unmatchedItems.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-bold text-amber-800 uppercase tracking-wide">
+                  Unmatched Tally Items (Not in App — Not Auto-Created) ({tallyImportReport.unmatchedItems.length})
+                </h4>
+                <div className="max-h-48 overflow-y-auto border border-amber-200 rounded-xl bg-amber-50/50">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="bg-amber-100/60 border-b border-amber-200 text-amber-900 font-semibold">
+                        <th className="py-2 px-3">Tally Stock Item Name</th>
+                        <th className="py-2 px-3">Stock Group</th>
+                        <th className="py-2 px-3 text-right">Closing Qty</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-amber-200/50 font-mono">
+                      {tallyImportReport.unmatchedItems.map((um, i) => (
+                        <tr key={i} className="hover:bg-amber-100/30">
+                          <td className="py-2 px-3 font-sans text-slate-900 font-medium">{um.name}</td>
+                          <td className="py-2 px-3 font-sans text-slate-600">{um.stockGroup || 'Primary'}</td>
+                          <td className="py-2 px-3 text-right font-bold text-amber-900">{formatQty(um.closingQty)} {um.unit}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {tallyImportReport.errors.length > 0 && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-1">
+                <strong className="block font-bold">Errors encountered during import:</strong>
+                <ul className="list-disc pl-4 space-y-0.5">
+                  {tallyImportReport.errors.map((err, idx) => (
+                    <li key={idx}>{err}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* All Stock Ledger Accounts Card */}
         <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
@@ -345,8 +823,21 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </div>
         </div>
 
-        <div className="border-b border-slate-200 pb-3">
+        <div className="border-b border-slate-200 pb-3 flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-slate-900 tracking-tight">Item Ledger</h1>
+          <div className="flex items-center gap-2">
+            {isItemLedgerLoading && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 text-xs font-semibold animate-pulse">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                <span>Loading Tally data...</span>
+              </span>
+            )}
+            {itemLedgerTallyMessage && (
+              <span className="px-3 py-1 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 font-medium">
+                {itemLedgerTallyMessage}
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Item & Date Filter Card */}
@@ -683,7 +1174,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             colSpan={10}
                             className="py-8 px-4 text-center text-xs text-slate-500"
                           >
-                            No stock ledger transactions recorded in the selected date range.
+                            No Tally vouchers in this period.
                           </td>
                         </tr>
                       ) : (
@@ -700,8 +1191,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                             <td className="py-3 px-3.5 font-mono text-slate-600 whitespace-nowrap">
                               {tx.date}
                             </td>
-                            <td className="py-3 px-3.5 font-semibold text-slate-900 whitespace-nowrap">
-                              {tx.transactionLabel}
+                            <td className="py-3 px-3.5 font-semibold text-slate-900 whitespace-nowrap flex items-center gap-1.5">
+                              {(tx.source === 'tally_import' || tx.id?.startsWith('tally-')) && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] bg-blue-50 text-blue-700 border border-blue-200 font-semibold shrink-0">Tally</span>
+                              )}
+                              <span>{tx.transactionLabel}</span>
                             </td>
                             <td className="py-3 px-3.5 font-mono text-slate-700 whitespace-nowrap">
                               {tx.docRef}

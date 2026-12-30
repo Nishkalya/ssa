@@ -101,6 +101,42 @@
   ],
   "auditLogs": [
     {
+      "id": "0e3b1124-c7e3-4c84-a315-ab51b51675e2",
+      "actor": "Vishal",
+      "action": "sales_order.sync_tally_to_erp",
+      "entity": "sales_orders",
+      "oldValue": "AlterID 0",
+      "newValue": "Imported 0, Conflicts 0",
+      "createdAt": "2026-12-30T22:45:57.503Z"
+    },
+    {
+      "id": "8a20eca4-b813-4b8b-8259-059f56843d1e",
+      "actor": "Vishal",
+      "action": "sales_order.sync_tally_to_erp",
+      "entity": "sales_orders",
+      "oldValue": "AlterID 0",
+      "newValue": "Imported 0, Conflicts 0",
+      "createdAt": "2026-12-30T22:45:11.727Z"
+    },
+    {
+      "id": "41a1d51a-1562-474f-9a59-0f30fcb39a12",
+      "actor": "Vishal",
+      "action": "sync.alter_id_completed",
+      "entity": "SHOBHIT SALES AGENCIES",
+      "oldValue": "AlterID 4118",
+      "newValue": "3255 changes (AlterID 16267)",
+      "createdAt": "2026-12-30T22:45:10.875Z"
+    },
+    {
+      "id": "ceee2aee-81ee-46fe-828b-f9728183dac5",
+      "actor": "Vishal",
+      "action": "tally.test_connection",
+      "entity": "http://103.49.124.156:9472",
+      "oldValue": null,
+      "newValue": "Online (Company: SHOBHIT SALES AGENCIES)",
+      "createdAt": "2026-12-30T22:45:01.602Z"
+    },
+    {
       "id": "6baf57f4-1a25-4939-a820-f7925b80cb7b",
       "actor": "Vishal",
       "action": "tally.test_connection",
@@ -255,8 +291,8 @@
     }
   ],
   "lastConnectionCheck": {
-    "online": false,
-    "openCompanyName": null,
-    "checkedAt": "2026-12-30T21:18:04.046Z"
+    "online": true,
+    "openCompanyName": "SHOBHIT SALES AGENCIES",
+    "checkedAt": "2026-12-30T22:45:01.601Z"
   }
 }

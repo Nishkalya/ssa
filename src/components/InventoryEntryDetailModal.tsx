@@ -23,6 +23,7 @@ const SOURCE_LABELS: Record<InventoryLedgerEntry['source'], string> = {
   'marketing-issue': 'Marketing Sales (Field Issue)',
   'marketing-return': 'Marketing Sales (Field Return)',
   manual: 'Manual Inventory Movement',
+  tally_import: 'Tally Imported Stock Voucher',
 };
 
 export const InventoryEntryDetailModal: React.FC<InventoryEntryDetailModalProps> = ({

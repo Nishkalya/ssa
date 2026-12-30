@@ -11,7 +11,8 @@ export type InventoryEntrySource =
   | 'sale-order'
   | 'marketing-issue'
   | 'marketing-return'
-  | 'manual';
+  | 'manual'
+  | 'tally_import';
 
 export interface ManualStockMovement {
   id: string;
@@ -110,6 +111,7 @@ export interface InventoryLedgerSnapshot {
   trackedItemsCount: number;
   totalMovementsCount: number;
   totalInventoryValue: number;
+  tallyItemInfoMap?: Record<string, { openingQty?: number; closingQty?: number; closingValue?: number; rate?: number }>;
 }
 
 export interface ItemLedgerStoreTallyRow {

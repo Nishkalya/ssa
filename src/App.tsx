@@ -3305,6 +3305,9 @@ export default function App() {
                 currentUserName={currentUser.name}
                 onRecordMovement={handleRecordManualMovement}
                 onDeleteManualMovement={handleDeleteManualMovement}
+                onUpdateItems={setItemsList}
+                onCommitScannedItems={setItemsListLocalOnly}
+                onNotify={(msg, type = 'success') => addToast(type, msg)}
               />
             ) : activeScreenId === 'purchase-orders' ? (
               <PurchaseOrdersView
@@ -3409,6 +3412,12 @@ export default function App() {
               <TallyDataView
                 cloudConfig={cloudErpConfig}
                 currentUser={currentUser}
+                saleOrders={saleOrders}
+                vendorBills={vendorBills}
+                purchaseOrders={purchaseOrders}
+                paymentTransactions={paymentTransactions}
+                partyList={partyList}
+                itemsList={itemsList}
                 onNotify={addToast}
                 onOpenConnector={
                   canAccessDeveloperConfig(currentUser)

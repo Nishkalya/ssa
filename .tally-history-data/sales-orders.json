@@ -174,9 +174,9 @@
   ],
   "lastSalesOrderAlterId": 0,
   "connection": {
-    "online": false,
-    "statusLabel": "Offline",
-    "lastSyncAt": null,
-    "lastError": "Connection timed out (8000 ms)"
+    "online": true,
+    "statusLabel": "Online",
+    "lastSyncAt": "2026-12-30T22:45:56.651Z",
+    "lastError": null
   }
 }
