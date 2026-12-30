@@ -1,7 +1,9 @@
 export type UserStatus = 'Active' | 'Locked' | 'Inactive';
 
-export type UserRole = 
+export type UserRole =
   | 'Admin'
+  | 'Operator'
+  | 'Viewer'
   | 'Staff'
   | 'Manager'
   | 'Accountant'

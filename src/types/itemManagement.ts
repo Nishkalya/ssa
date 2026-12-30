@@ -9,6 +9,7 @@ export interface ItemRecord {
   uom: string;
   lastUpdated: string;
   status: ItemStatus;
+  tallyGuid?: string;
 }
 
 export type ItemFilterTab = 'All' | 'Active' | 'Inactive';

@@ -111,6 +111,8 @@ const loadDebitCreditLedgerView = () => import('./components/DebitCreditLedgerVi
 const loadBillingTallyView = () => import('./components/BillingTallyView');
 const loadTallyDataView = () => import('./components/TallyDataView');
 const loadCompanyDetailView = () => import('./components/CompanyDetailView');
+const loadAdminConfigurationView = () => import('./components/AdminConfigurationView');
+const loadSalesOrderSyncView = () => import('./components/SalesOrderSyncView');
 
 const ItemsManagementView = lazy(() =>
   loadItemsView().then((m) => ({ default: m.ItemsManagementView }))
@@ -175,6 +177,12 @@ const TallyDataView = lazy(() =>
 const CompanyDetailView = lazy(() =>
   loadCompanyDetailView().then((m) => ({ default: m.CompanyDetailView }))
 );
+const AdminConfigurationView = lazy(() =>
+  loadAdminConfigurationView().then((m) => ({ default: m.AdminConfigurationView }))
+);
+const SalesOrderSyncView = lazy(() =>
+  loadSalesOrderSyncView().then((m) => ({ default: m.SalesOrderSyncView }))
+);
 
 const PermissionsModal = lazy(() =>
   import('./components/PermissionsModal').then((m) => ({ default: m.PermissionsModal }))
@@ -206,6 +214,8 @@ const SCREEN_PREFETCHERS: Record<string, () => Promise<unknown>> = {
   'billing-tally': loadBillingTallyView,
   'tally-data-view': loadTallyDataView,
   'company-detail': loadCompanyDetailView,
+  'admin-configuration': loadAdminConfigurationView,
+  'sales-order-sync': loadSalesOrderSyncView,
 };
 
 const ModuleLoadingSkeleton: React.FC = () => (
@@ -258,6 +268,7 @@ import {
   PermanentLifecycleAuditRecord,
   TransactionLifecycleAction,
 } from './types/permanentLifecycleAudit';
+import { recordLoginAudit } from './utils/adminAndSalesSyncClient';
 import {
   DELETION_AUDIT_STORAGE_KEY,
   mergeImmutableAuditLogs,
@@ -1991,9 +2002,22 @@ export default function App() {
   );
 
   // Current active screen - automatically initialized & clamped to user's permitted modules
-  const [activeScreenId, setActiveScreenId] = useState<string>(() =>
-    getDefaultLandingScreen(INITIAL_USERS[0])
-  );
+  const [activeScreenId, setActiveScreenId] = useState<string>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const requested = params.get('module');
+      if (
+        requested === 'tally-data-view' ||
+        requested === 'sales-order-sync' ||
+        requested === 'admin-configuration'
+      ) {
+        return requested;
+      }
+    } catch {
+      // ignore URL errors
+    }
+    return getDefaultLandingScreen(INITIAL_USERS[0]);
+  });
   const [, startTransition] = useTransition();
 
   // Sub-tab in User Management
@@ -2422,6 +2446,7 @@ export default function App() {
       const result = await authenticateErpUser(directory, rawUserId, rawPassword);
       if (result.ok) {
         activateLoggedInUser(result.user);
+        void recordLoginAudit(result.user);
       }
       return result;
     },
@@ -3373,11 +3398,26 @@ export default function App() {
             ) : activeScreenId === 'tally-data-view' ? (
               <TallyDataView
                 cloudConfig={cloudErpConfig}
+                currentUser={currentUser}
                 onNotify={addToast}
                 onOpenConnector={
                   canAccessDeveloperConfig(currentUser)
                     ? () => setActiveScreenId('billing-tally')
                     : undefined
+                }
+              />
+            ) : activeScreenId === 'sales-order-sync' ? (
+              <SalesOrderSyncView
+                currentUser={currentUser}
+                onShowToast={(msg, type) =>
+                  addToast(type === 'error' ? 'warning' : type || 'info', msg)
+                }
+              />
+            ) : activeScreenId === 'admin-configuration' ? (
+              <AdminConfigurationView
+                currentUser={currentUser}
+                onShowToast={(msg, type) =>
+                  addToast(type === 'error' ? 'warning' : type || 'info', msg)
                 }
               />
             ) : activeScreenId === 'billing-tally' ? (

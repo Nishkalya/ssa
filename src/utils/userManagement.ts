@@ -11,6 +11,8 @@ export const ERP_MODULES: ERPModule[] = [
   { id: 'payment', name: 'Payment', iconName: 'Wallet', description: 'Vendor settlements, receipts & voucher clearing' },
   { id: 'billing-tally', name: 'Billing & Punch to Tally', iconName: 'Send', description: 'Automated invoice sync & direct Tally XML export' },
   { id: 'tally-data-view', name: 'Tally Data View', iconName: 'Server', description: 'Live & historical TallyPrime ledgers, bills, stock & cost centers' },
+  { id: 'sales-order-sync', name: 'Sales Order Sync', iconName: 'ArrowLeftRight', description: 'Two-way Sales Order sync with TallyPrime, conflicts & dry-run preview' },
+  { id: 'admin-configuration', name: 'Admin Configuration', iconName: 'SlidersHorizontal', description: 'Admin-only Tally connection, sync schedule, numbering, SMTP, users & health' },
   { id: 'debit-credit-notes', name: 'Debit & Credit Notes', iconName: 'Scale', description: 'Rate differentials, returns & fiscal reconciliations' },
   { id: 'report', name: 'Report', iconName: 'BarChart3', description: 'Financial summaries, GST reports & P&L analytics' },
   { id: 'reminder-tasks', name: 'Reminder Tasks', iconName: 'CalendarCheck', description: 'Due collections, stock reorder alerts & follow-ups' },
@@ -81,6 +83,30 @@ export function getDefaultPermissionsForRole(role: UserRole): UserPermissionsMap
   for (const mod of ERP_MODULES) {
     if (role === 'Admin') {
       perms[mod.id] = { ...FULL_PERMS };
+      continue;
+    }
+
+    // Admin Configuration is strictly inaccessible to every non-Admin role
+    if (mod.id === 'admin-configuration') {
+      perms[mod.id] = { ...NO_PERMS };
+      continue;
+    }
+
+    if (role === 'Operator') {
+      if (mod.id === 'user-management' || mod.id === 'private-cash-inventory' || mod.id === 'marketing-sales-admin') {
+        perms[mod.id] = { ...NO_PERMS };
+      } else {
+        perms[mod.id] = { ...OPS_PERMS };
+      }
+      continue;
+    }
+
+    if (role === 'Viewer') {
+      if (mod.id === 'user-management' || mod.id === 'private-cash-inventory' || mod.id === 'marketing-sales-admin') {
+        perms[mod.id] = { ...NO_PERMS };
+      } else {
+        perms[mod.id] = { ...READ_ONLY_PERMS };
+      }
       continue;
     }
 
@@ -168,6 +194,9 @@ export function getUserModulePermissions(
   if (!user || user.status !== 'Active') {
     return { ...NO_PERMS };
   }
+  if (moduleId === 'admin-configuration' && !canAccessDeveloperConfig(user)) {
+    return { ...NO_PERMS };
+  }
   const explicit = user.permissions?.[moduleId];
   if (explicit) {
     return {
@@ -184,7 +213,20 @@ export function getUserModulePermissions(
 
 export function canAccessModule(user: ERPUser | null | undefined, moduleId: string): boolean {
   if (!user || user.status !== 'Active') return false;
+  if (moduleId === 'admin-configuration' && !canAccessDeveloperConfig(user)) return false;
   return getUserModulePermissions(user, moduleId).canRead;
+}
+
+export type EffectiveErpRole = 'Admin' | 'Operator' | 'Viewer';
+
+export function resolveEffectiveErpRole(
+  user: { role?: string | null; status?: string | null } | null | undefined
+): EffectiveErpRole {
+  if (!user) return 'Viewer';
+  const r = String(user.role || '').trim().toLowerCase();
+  if (r === 'admin') return 'Admin';
+  if (r === 'viewer') return 'Viewer';
+  return 'Operator';
 }
 
 /**

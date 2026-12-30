@@ -95,6 +95,14 @@ export const TALLY_DATA_MODULES: TallyDataModuleDefinition[] = [
     shortcutKey: '8',
     group: 'reports',
   },
+  {
+    id: 'history-changes',
+    label: 'History / Changes',
+    shortLabel: 'History',
+    description: 'Tally change audit log, before/after diffs, stock & party impact, and email alerts',
+    shortcutKey: '9',
+    group: 'reports',
+  },
 ];
 
 export const EMPTY_VOUCHER_BREAKDOWN: TallyVoucherBreakdown = {

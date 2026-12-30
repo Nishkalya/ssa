@@ -8,7 +8,8 @@ export type TallyDataTab =
   | 'day-book'
   | 'trial-balance'
   | 'godown-stock'
-  | 'gst-reports';
+  | 'gst-reports'
+  | 'history-changes';
 
 export interface TallyDataModuleDefinition {
   id: TallyDataTab;

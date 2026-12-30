@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FolderTree,
+  History,
   Landmark,
   ReceiptText,
   RefreshCw,
@@ -68,9 +69,13 @@ import {
   LedgerStatementDrawer,
   TallyDataTableContent,
 } from './TallyDataTables';
+import { TallyHistoryChangesTab } from './TallyHistoryChangesTab';
+import { TallyChangeRecord } from '../types/tallyHistory';
+import { ERPUser } from '../types/erp';
 
 interface TallyDataViewProps {
   cloudConfig: CloudErpConnectionConfig;
+  currentUser?: ERPUser | null;
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
   onOpenConnector?: () => void;
 }
@@ -102,6 +107,7 @@ const MODULE_ICONS: Record<TallyDataTab, React.FC<{ className?: string }>> = {
   'trial-balance': Scale,
   'godown-stock': Warehouse,
   'gst-reports': Landmark,
+  'history-changes': History,
 };
 
 type BillScopeFilter = 'ALL' | 'Receivable' | 'Payable' | 'Overdue';
@@ -121,10 +127,30 @@ function formatSyncTime(iso: string): string {
 
 export const TallyDataView: React.FC<TallyDataViewProps> = ({
   cloudConfig,
+  currentUser,
   onNotify,
   onOpenConnector,
 }) => {
-  const [activeTab, setActiveTab] = useState<TallyDataTab>('ledgers');
+  const [initialHistoryChangeId] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('changeId');
+    } catch {
+      return null;
+    }
+  });
+  const [activeTab, setActiveTab] = useState<TallyDataTab>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('tab') === 'history-changes' || params.get('changeId')) {
+        return 'history-changes';
+      }
+    } catch {
+      // ignore URL parse errors
+    }
+    return 'ledgers';
+  });
+  const [historyChangeCount, setHistoryChangeCount] = useState<number>(0);
   const [proxyInfo, setProxyInfo] = useState<ServerProxyInfo | null>(null);
   const [billScope, setBillScope] = useState<BillScopeFilter>('ALL');
   const [selectedGodown, setSelectedGodown] = useState<string>('ALL');
@@ -481,6 +507,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
       'trial-balance': filteredTrialBalance.length,
       'godown-stock': filteredGodownStock.length,
       'gst-reports': filteredGstReports.length,
+      'history-changes': historyChangeCount,
     }),
     [
       filteredLedgers.length,
@@ -491,6 +518,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
       filteredTrialBalance.length,
       filteredGodownStock.length,
       filteredGstReports.length,
+      historyChangeCount,
     ]
   );
 
@@ -528,6 +556,26 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     setActiveTab(tabId);
     setFocusedRowIndex(-1);
   }, []);
+
+  const handleOpenHistoryRecordInTallyView = useCallback(
+    (rec: TallyChangeRecord) => {
+      if (rec.voucherType === 'Party Master') {
+        setActiveTab('ledgers');
+        setFilters((prev) => ({ ...prev, searchQuery: rec.partyName }));
+      } else if (rec.voucherType === 'Stock Item Master') {
+        setActiveTab('stock-summary');
+        setFilters((prev) => ({ ...prev, searchQuery: rec.partyName }));
+      } else {
+        setActiveTab('day-book');
+        setFilters((prev) => ({ ...prev, searchQuery: rec.voucherNumber || rec.partyName }));
+      }
+      onNotify?.(
+        'info',
+        `Opened ${rec.voucherType} #${rec.voucherNumber} in Tally Data View.`
+      );
+    },
+    [onNotify]
+  );
 
   // Keyboard navigation: 1-8 module switch, / search, Alt+R sync, ↑↓ row focus, Enter statement, Esc clear/close
   useEffect(() => {
@@ -770,15 +818,17 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             <span>{isCheckingLink ? 'Checking' : 'Check Link'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            disabled={activeRowCount === 0}
-            className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
+          {activeTab !== 'history-changes' && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              disabled={activeRowCount === 0}
+              className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-50 disabled:opacity-50 text-slate-700 rounded-lg text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -963,9 +1013,9 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           </div>
         )}
 
-      {/* Prominent Quick-Action Tally Data Modules Grid (1-8 Keyboard Shortcuts) */}
+      {/* Prominent Quick-Action Tally Data Modules Grid (1-9 Keyboard Shortcuts) */}
       <nav aria-label="Tally Data Modules" data-testid="tally-modules-grid">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2">
           {TALLY_DATA_MODULES.map((mod) => {
             const Icon = MODULE_ICONS[mod.id];
             const isActive = activeTab === mod.id;
@@ -1033,11 +1083,21 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             </span>
             <span className="hidden md:inline text-slate-300">|</span>
             <span className="hidden md:inline font-mono text-[10px] text-slate-400">
-              1-8 switch · / search · ↑↓ navigate · Alt+R sync
+              1-9 switch · / search · ↑↓ navigate · Alt+R sync
             </span>
           </div>
         </div>
 
+        {activeTab === 'history-changes' ? (
+          <TallyHistoryChangesTab
+            currentUser={currentUser}
+            initialChangeId={initialHistoryChangeId}
+            onOpenInTallyView={handleOpenHistoryRecordInTallyView}
+            onNotify={onNotify}
+            onCountChange={setHistoryChangeCount}
+          />
+        ) : (
+          <>
         {/* Streamlined Search & Contextual Filter Row */}
         <div className="p-3 bg-slate-50/70 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center gap-2.5">
           <div className="relative flex-1 min-w-[200px]">
@@ -1197,6 +1257,8 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           godownStock={filteredGodownStock}
           gstReports={filteredGstReports}
         />
+          </>
+        )}
       </div>
 
       {/* Ledger Statement Inspection Drawer */}

@@ -7,6 +7,12 @@ import {
   buildSafeCorsHeaders,
   handleTallyProxyRequest,
 } from './src/server/tallyProxyCore';
+import { createTallyHistoryRouter } from './src/server/tallyHistoryRoutes';
+import { startTallyHistorySchedulers } from './src/server/tallyHistoryService';
+import { createAdminConfigRouter } from './src/server/adminConfigRoutes';
+import { createSalesOrderSyncRouter } from './src/server/salesOrderSyncRoutes';
+import { startSalesOrderSyncScheduler } from './src/server/salesOrderSyncService';
+import { adminConfigService } from './src/server/adminConfigService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -210,6 +216,41 @@ async function startServer() {
     });
   });
 
+  // Tally History & Changes sync, archival, and SMTP email alert API
+  app.use('/api/tally-history', createTallyHistoryRouter());
+
+  // Admin Configuration (strict server-side Admin-only protection)
+  app.use('/api/admin-config', createAdminConfigRouter());
+
+  // Two-Way Sales Order Sync with Tally
+  app.use('/api/sales-order-sync', createSalesOrderSyncRouter());
+
+  // Login audit recording endpoint (called on ERP sign-in)
+  app.post('/api/audit/login', (req: Request, res: Response) => {
+    const corsHeaders = buildSafeCorsHeaders(
+      req.headers as Record<string, string | string[] | undefined>,
+      process.env
+    );
+    for (const [headerName, headerValue] of Object.entries(corsHeaders)) {
+      res.setHeader(headerName, headerValue);
+    }
+    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+      userId?: string;
+      name?: string;
+      role?: string;
+    };
+    const actor = String(body.name || body.userId || 'User').trim();
+    const role = String(body.role || 'Operator').trim();
+    adminConfigService.recordAuditLog({
+      actor,
+      action: 'auth.login',
+      entity: `user:${String(body.userId || actor).trim()}`,
+      oldValue: null,
+      newValue: `Signed in as ${role}`,
+    });
+    return res.status(200).json({ ok: true });
+  });
+
   // Catch-all for any unmatched /api/* route so it never falls through to static HTML or returns HTTP 405
   app.use('/api', (req: Request, res: Response) => {
     const corsHeaders = buildSafeCorsHeaders(
@@ -229,7 +270,8 @@ async function startServer() {
       method: req.method,
       path: req.originalUrl,
       summary: `API route ${req.originalUrl} was not found.`,
-      actionHint: 'Use /api/tallyProxy, /api/TallyProxy, or /api/tally/{health|test|sync|push|data}.',
+      actionHint:
+        'Use /api/tallyProxy, /api/tally-history, /api/admin-config, /api/sales-order-sync, or /api/tally/{health|test|sync|push|data}.',
     });
   });
 
@@ -265,6 +307,8 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
+    startTallyHistorySchedulers();
+    startSalesOrderSyncScheduler();
     console.log(`[ERP Server] Running on http://0.0.0.0:${PORT}`);
   });
 }

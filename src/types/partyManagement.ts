@@ -12,6 +12,7 @@ export interface PartyRecord {
   address?: string;
   lastUpdated: string;
   status: PartyStatus;
+  tallyGuid?: string;
 }
 
 export type PartyFilterTab =

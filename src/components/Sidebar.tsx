@@ -21,6 +21,8 @@ import {
   Search,
   LogOut,
   X,
+  ArrowLeftRight,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { ERP_MODULES, filterScreens, getPermittedModules } from '../utils/userManagement';
 import { getModuleShortcutHint } from '../utils/keyboardShortcuts';
@@ -55,6 +57,8 @@ const ICON_MAP: Record<string, React.FC<{ className?: string }>> = {
   ShieldCheck,
   Users,
   ShieldAlert,
+  ArrowLeftRight,
+  SlidersHorizontal,
 };
 
 export const Sidebar: React.FC<SidebarProps> = memo(({
