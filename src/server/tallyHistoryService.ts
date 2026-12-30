@@ -17,6 +17,7 @@ import {
   buildDigestEmailPayload,
   buildInitialSeedHistoryState,
   buildSingleChangeEmailPayload,
+  resolveErpOriginUrl,
   buildTallyAlterIdLedgersRequestXml,
   buildTallyAlterIdStockItemsRequestXml,
   buildTallyAlterIdVouchersRequestXml,
@@ -931,7 +932,7 @@ class TallyHistoryService {
       return;
     }
 
-    const baseUrl = emailCfg.erpBaseUrl || process.env.APP_URL || 'http://localhost:3000';
+    const baseUrl = resolveErpOriginUrl(emailCfg.erpBaseUrl, process.env.ORIGIN_URL);
     for (const ch of changes) {
       const payload = buildSingleChangeEmailPayload(ch, baseUrl);
       await this.deliverOrQueueEmail({
@@ -1052,7 +1053,7 @@ class TallyHistoryService {
       };
     }
 
-    const baseUrl = emailCfg.erpBaseUrl || process.env.APP_URL || 'http://localhost:3000';
+    const baseUrl = resolveErpOriginUrl(emailCfg.erpBaseUrl, process.env.ORIGIN_URL);
     const payload = buildDigestEmailPayload(records, baseUrl);
     await this.deliverOrQueueEmail({
       changeIds: records.map((r) => r.id),
@@ -1174,7 +1175,7 @@ class TallyHistoryService {
 
     const sampleRecord =
       this.store.changes.find((c) => c.changeType === 'EDIT') || this.store.changes[0];
-    const baseUrl = emailCfg.erpBaseUrl || process.env.APP_URL || 'http://localhost:3000';
+    const baseUrl = resolveErpOriginUrl(emailCfg.erpBaseUrl, process.env.ORIGIN_URL);
     const payload = sampleRecord
       ? buildSingleChangeEmailPayload(sampleRecord, baseUrl)
       : {

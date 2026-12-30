@@ -17,6 +17,7 @@ import {
   TallyHistorySettings,
   TallyHistoryStateResponse,
 } from '../types/tallyHistory';
+import { resolveErpOriginUrl } from '../utils/tallyHistoryEngine';
 import {
   flushTallyHistoryDigest,
   retryTallyHistoryFailedEmails,
@@ -58,9 +59,7 @@ export const TallyHistorySettingsPanel: React.FC<TallyHistorySettingsPanelProps>
   const [emailMode, setEmailMode] = useState<EmailAlertMode>(settings.emailMode);
   const [recipients, setRecipients] = useState<string[]>(settings.recipients);
   const [newRecipient, setNewRecipient] = useState('');
-  const [erpBaseUrl, setErpBaseUrl] = useState(
-    settings.erpBaseUrl || (typeof window !== 'undefined' ? window.location.origin : '')
-  );
+  const [erpBaseUrl, setErpBaseUrl] = useState(() => resolveErpOriginUrl(settings.erpBaseUrl));
 
   // SMTP fields (password is never pre-populated from server)
   const [smtpHost, setSmtpHost] = useState(settings.smtp.host);
@@ -86,9 +85,7 @@ export const TallyHistorySettingsPanel: React.FC<TallyHistorySettingsPanelProps>
     setEmailEnabled(settings.emailEnabled);
     setEmailMode(settings.emailMode);
     setRecipients(settings.recipients);
-    setErpBaseUrl(
-      settings.erpBaseUrl || (typeof window !== 'undefined' ? window.location.origin : '')
-    );
+    setErpBaseUrl(resolveErpOriginUrl(settings.erpBaseUrl));
     setSmtpHost(settings.smtp.host);
     setSmtpPort(String(settings.smtp.port || 587));
     setSmtpUsername(settings.smtp.username);
@@ -449,7 +446,7 @@ export const TallyHistorySettingsPanel: React.FC<TallyHistorySettingsPanelProps>
               type="url"
               value={erpBaseUrl}
               onChange={(e) => setErpBaseUrl(e.target.value)}
-              placeholder="https://erp.shobhitsales.in"
+              placeholder="https://ssa.nishkalyaapp.workers.dev"
               className="mt-1 w-full h-9 px-2.5 text-xs font-mono bg-white border border-slate-200 rounded-lg text-slate-800"
             />
           </label>

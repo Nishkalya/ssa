@@ -17,6 +17,79 @@ import {
 } from '../types/tallyHistory';
 
 export const TWO_YEARS_MS = 2 * 365 * 24 * 60 * 60 * 1000;
+export const DEFAULT_PRODUCTION_ERP_URL = 'https://ssa.nishkalyaapp.workers.dev';
+
+export function isAiStudioPreviewUrl(url: string): boolean {
+  try {
+    const hostname = new URL(String(url || '').trim()).hostname.toLowerCase();
+    return (
+      hostname === 'aistudio.google.com' ||
+      hostname.endsWith('.aistudio.google.com') ||
+      /^ais-(dev|pre)-/.test(hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function readEnvOriginUrl(): string {
+  try {
+    if (
+      typeof process !== 'undefined' &&
+      process.env &&
+      typeof process.env.ORIGIN_URL === 'string'
+    ) {
+      return process.env.ORIGIN_URL.trim();
+    }
+  } catch {
+    // ignore outside Node
+  }
+  try {
+    const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
+    const val = metaEnv?.ORIGIN_URL || metaEnv?.VITE_ORIGIN_URL;
+    if (typeof val === 'string') return val.trim();
+  } catch {
+    // ignore outside Vite
+  }
+  return '';
+}
+
+/**
+ * Resolves the public ERP origin URL used in email alert "Open in ERP" links.
+ * Priority: ORIGIN_URL env var -> saved non-preview configuredUrl -> window.location.origin (browser only) -> production URL.
+ * Always strips/ignores AI Studio preview URLs (aistudio.google.com, ais-dev-*, ais-pre-*).
+ */
+export function resolveErpOriginUrl(
+  configuredUrl?: string,
+  explicitEnvOrigin?: string
+): string {
+  const candidates = [
+    explicitEnvOrigin,
+    explicitEnvOrigin === undefined ? readEnvOriginUrl() : undefined,
+    configuredUrl,
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : undefined,
+  ];
+
+  for (const raw of candidates) {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+        !isAiStudioPreviewUrl(parsed.origin)
+      ) {
+        return parsed.origin;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  return DEFAULT_PRODUCTION_ERP_URL;
+}
 
 export const DEFAULT_TALLY_HISTORY_SETTINGS: TallyHistorySettings = {
   syncIntervalMinutes: 3,
@@ -1121,16 +1194,7 @@ export function escapeHtml(raw: string): string {
 }
 
 function sanitizeSafeHttpUrl(url: string): string {
-  const trimmed = String(url || '').trim();
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
-    }
-  } catch {
-    // fallback
-  }
-  return 'http://localhost:3000';
+  return resolveErpOriginUrl(url);
 }
 
 function formatSubjectVoucherType(voucherType: TallyHistoryRecordType): string {

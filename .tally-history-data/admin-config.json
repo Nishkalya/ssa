@@ -39,7 +39,7 @@
       "digestIntervalMinutes": 15,
       "maxRetries": 5,
       "recipients": [],
-      "erpBaseUrl": "https://ais-dev-vpu5brmgalvizydqgidyzt-455495272811.asia-east1.run.app",
+      "erpBaseUrl": "https://ssa.nishkalyaapp.workers.dev",
       "smtp": {
         "host": "",
         "port": 587,

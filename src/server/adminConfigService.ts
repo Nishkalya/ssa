@@ -29,6 +29,10 @@ import {
   sanitizeEmailList,
   validateSmtpHost,
 } from './tallyHistoryCrypto';
+import {
+  isAiStudioPreviewUrl,
+  resolveErpOriginUrl,
+} from '../utils/tallyHistoryEngine';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,7 +81,7 @@ function parseDefaultHostPortFromEnv(): { host: string; port: number; companyNam
 function createInitialAdminStore(): PersistedAdminStore {
   const envDefaults = parseDefaultHostPortFromEnv();
   const nowIso = new Date().toISOString();
-  const defaultErpUrl = (process.env.APP_URL || 'http://localhost:3000').trim();
+  const defaultErpUrl = resolveErpOriginUrl(undefined, process.env.ORIGIN_URL);
 
   return {
     version: 1,
@@ -200,7 +204,7 @@ function toPublicSettings(internal: StoredAdminSettingsInternal): AdminSystemSet
       digestIntervalMinutes: internal.email.digestIntervalMinutes,
       maxRetries: internal.email.maxRetries,
       recipients: [...internal.email.recipients],
-      erpBaseUrl: internal.email.erpBaseUrl,
+      erpBaseUrl: resolveErpOriginUrl(internal.email.erpBaseUrl, process.env.ORIGIN_URL),
       smtp: {
         host: internal.email.smtp.host || '',
         port: Number(internal.email.smtp.port) || 587,
@@ -258,6 +262,10 @@ class AdminConfigService {
               email: {
                 ...base.settings.email,
                 ...(parsed.settings.email || {}),
+                erpBaseUrl: resolveErpOriginUrl(
+                  parsed.settings.email?.erpBaseUrl,
+                  process.env.ORIGIN_URL
+                ),
                 smtp: {
                   ...base.settings.email.smtp,
                   ...(parsed.settings.email?.smtp || {}),
@@ -833,7 +841,7 @@ class AdminConfigService {
             if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
               return { ok: false, error: 'ERP Base URL must use http:// or https://.' };
             }
-            next.email.erpBaseUrl = parsed.origin;
+            next.email.erpBaseUrl = isAiStudioPreviewUrl(parsed.origin) ? '' : parsed.origin;
           } catch {
             return { ok: false, error: 'ERP Base URL is invalid.' };
           }

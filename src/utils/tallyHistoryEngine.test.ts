@@ -12,12 +12,14 @@ import {
   computeHistorySummaryStats,
   computeUserChangeReport,
   createDefaultHistoryFilters,
+  DEFAULT_PRODUCTION_ERP_URL,
   DEFAULT_TALLY_HISTORY_SETTINGS,
   displayChangedBy,
   evaluateHighRisk,
   filterHistoryChanges,
   formatChangeAlertSubject,
   getRecordTimeline,
+  isAiStudioPreviewUrl,
   parseTallyChangedLedgersXml,
   parseTallyChangedStockItemsXml,
   parseTallyChangedVouchersXml,
@@ -25,6 +27,7 @@ import {
   partitionRecordsForTwoYearArchive,
   processAlterIdSyncBatch,
   reconcileDeletedGuids,
+  resolveErpOriginUrl,
   TWO_YEARS_MS,
 } from './tallyHistoryEngine';
 import {
@@ -331,6 +334,52 @@ test('Email alert subject, body order, HTML escaping, and digest payload follow 
   const digest = buildDigestEmailPayload(seed.changes, 'https://erp.shobhitsales.in');
   assert.match(digest.subject, /Tally Changes Digest/);
   assert.ok(digest.html.includes('Open in ERP'));
+});
+
+test('Open in ERP email link uses ORIGIN_URL and never emits AI Studio preview URLs', () => {
+  assert.equal(isAiStudioPreviewUrl('https://aistudio.google.com/applet-auth-bridge?x=1'), true);
+  assert.equal(
+    isAiStudioPreviewUrl('https://ais-dev-vpu5brmgalvizydqgidyzt-455495272811.asia-east1.run.app'),
+    true
+  );
+  assert.equal(
+    isAiStudioPreviewUrl('https://ais-pre-vpu5brmgalvizydqgidyzt-455495272811.asia-east1.run.app'),
+    true
+  );
+  assert.equal(isAiStudioPreviewUrl('https://ssa.nishkalyaapp.workers.dev'), false);
+
+  assert.equal(
+    resolveErpOriginUrl(
+      'https://ais-dev-vpu5brmgalvizydqgidyzt-455495272811.asia-east1.run.app',
+      'https://ssa.nishkalyaapp.workers.dev/'
+    ),
+    'https://ssa.nishkalyaapp.workers.dev'
+  );
+  assert.equal(
+    resolveErpOriginUrl(
+      'https://aistudio.google.com/applet-auth-bridge',
+      ''
+    ),
+    DEFAULT_PRODUCTION_ERP_URL
+  );
+  assert.equal(
+    resolveErpOriginUrl('https://erp.shobhitsales.in/path', ''),
+    'https://erp.shobhitsales.in'
+  );
+
+  const seed = buildInitialSeedHistoryState(new Date('2026-12-30T12:00:00.000Z'));
+  const single = buildSingleChangeEmailPayload(
+    seed.changes[0],
+    'https://ais-dev-vpu5brmgalvizydqgidyzt-455495272811.asia-east1.run.app'
+  );
+  assert.ok(single.html.includes('href="https://ssa.nishkalyaapp.workers.dev/?module=tally-data-view'));
+  assert.ok(single.text.includes('Open in ERP: https://ssa.nishkalyaapp.workers.dev/?module=tally-data-view'));
+  assert.ok(!single.html.includes('ais-dev-'));
+  assert.ok(!single.html.includes('aistudio.google.com'));
+
+  const digest = buildDigestEmailPayload(seed.changes, 'https://aistudio.google.com/applet-auth-bridge');
+  assert.ok(digest.html.includes('href="https://ssa.nishkalyaapp.workers.dev/?module=tally-data-view'));
+  assert.ok(!digest.html.includes('aistudio.google.com'));
 });
 
 test('Excel & PDF exports produce valid files and neutralize spreadsheet formula injection', () => {
