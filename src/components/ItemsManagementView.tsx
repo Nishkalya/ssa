@@ -22,6 +22,7 @@ import { TallyMasterScanListSummary } from '../utils/tallyMasterScanEngine';
 
 import { ERPUser } from '../types/erp';
 import { hasPermission } from '../utils/permissions';
+import { SearchablePicker } from './SearchablePicker';
 
 interface ItemsManagementViewProps {
   currentUser?: ERPUser | null;
@@ -548,17 +549,18 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Unit of Measure (UoM)
                   </label>
-                  <select
+                  <SearchablePicker
                     value={formUom}
-                    onChange={(e) => setFormUom(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800"
-                  >
-                    <option value="ROLL">ROLL</option>
-                    <option value="SHEET">SHEET</option>
-                    <option value="PIECE">PIECE</option>
-                    <option value="KG">KG</option>
-                    <option value="—">—</option>
-                  </select>
+                    onChange={(val) => setFormUom(val)}
+                    options={['ROLL', 'SHEET', 'PIECE', 'KG', '—'].map((u) => ({
+                      value: u,
+                      label: u,
+                    }))}
+                    ariaLabel="Unit of Measure"
+                    searchPlaceholder="Search unit..."
+                    headerLabel="Select Unit of Measure"
+                    size="sm"
+                  />
                 </div>
 
                 <div>
@@ -652,17 +654,18 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Unit of Measure (UoM)
                   </label>
-                  <select
+                  <SearchablePicker
                     value={formUom}
-                    onChange={(e) => setFormUom(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800"
-                  >
-                    <option value="ROLL">ROLL</option>
-                    <option value="SHEET">SHEET</option>
-                    <option value="PIECE">PIECE</option>
-                    <option value="KG">KG</option>
-                    <option value="—">—</option>
-                  </select>
+                    onChange={(val) => setFormUom(val)}
+                    options={['ROLL', 'SHEET', 'PIECE', 'KG', '—'].map((u) => ({
+                      value: u,
+                      label: u,
+                    }))}
+                    ariaLabel="Unit of Measure"
+                    searchPlaceholder="Search unit..."
+                    headerLabel="Select Unit of Measure"
+                    size="sm"
+                  />
                 </div>
 
                 <div>

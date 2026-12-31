@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { SearchablePicker } from '../SearchablePicker';
 import {
   FileText,
   ReceiptText,
@@ -228,18 +229,23 @@ export const PrivateInvoicesTab: React.FC<PrivateInvoicesTabProps> = ({
             <label className="block text-[11px] font-semibold text-slate-600 mb-1">
               Private Customer
             </label>
-            <select
+            <SearchablePicker
+              ariaLabel="Filter by private customer"
               value={customerId}
-              onChange={(e) => setCustomerId(e.target.value)}
-              className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-[#115e38]/20 focus:border-[#115e38]"
-            >
-              <option value="ALL">All Private Customers</option>
-              {state.customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.customerName}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setCustomerId(val || 'ALL')}
+              options={[
+                { value: 'ALL', label: 'All Private Customers' },
+                ...state.customers.map((c) => ({
+                  value: c.id,
+                  label: c.customerName,
+                  subtitle: c.mobileNumber || undefined,
+                  group: 'Private Customer',
+                })),
+              ]}
+              searchPlaceholder="Search private customer..."
+              headerLabel="Filter by Private Customer"
+              size="sm"
+            />
           </div>
 
           <div className="lg:col-span-2">

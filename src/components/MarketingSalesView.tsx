@@ -16,6 +16,7 @@ import { ERPUser } from '../types/erp';
 import { PartyRecord } from '../types/partyManagement';
 import { ItemRecord } from '../types/itemManagement';
 import { WarehouseStockMap } from '../types/saleOrders';
+import { SearchablePicker } from './SearchablePicker';
 import {
   CreateMarketingInvoiceInput,
   EnrichedMarketingInvoice,
@@ -804,18 +805,23 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
                           Select Existing Party (Optional)
                         </label>
-                        <select
+                        <SearchablePicker
                           value={selectedPartyId}
-                          onChange={(e) => handleSelectParty(e.target.value)}
-                          className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
-                        >
-                          <option value="">-- Enter walk-in / custom party below --</option>
-                          {customerParties.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} {p.phoneNumber ? `(${p.phoneNumber})` : ''}
-                            </option>
-                          ))}
-                        </select>
+                          onChange={(val) => handleSelectParty(val)}
+                          options={customerParties.map((p) => ({
+                            value: p.id,
+                            label: p.name,
+                            code: p.code || undefined,
+                            group: p.partyType || undefined,
+                            subtitle: p.phoneNumber || undefined,
+                            searchText: `${p.name} ${p.code || ''} ${p.phoneNumber || ''} ${p.partyType || ''}`,
+                          }))}
+                          emptyOptionLabel="-- Enter walk-in / custom party below --"
+                          placeholder="-- Enter walk-in / custom party below --"
+                          searchPlaceholder="Search party by name, code, or phone..."
+                          headerLabel="Select Party"
+                          allowClear
+                        />
                       </div>
                     )}
 
@@ -905,19 +911,25 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
                                 Assigned Item
                               </label>
-                              <select
+                              <SearchablePicker
                                 value={line.itemCode}
-                                onChange={(e) =>
-                                  handleUpdateLine(line.id, { itemCode: e.target.value })
+                                onChange={(val) =>
+                                  handleUpdateLine(line.id, { itemCode: val })
                                 }
-                                className="w-full px-2.5 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm bg-white text-slate-800"
-                              >
-                                {availableBalances.map((b) => (
-                                  <option key={b.itemCode} value={b.itemCode}>
-                                    {b.itemName} ({b.itemCode}) — Avail: {b.availableQty} {b.uom}
-                                  </option>
-                                ))}
-                              </select>
+                                options={availableBalances.map((b) => ({
+                                  value: b.itemCode,
+                                  label: b.itemName,
+                                  code: b.itemCode,
+                                  group: b.itemSize || undefined,
+                                  meta: `Avail: ${b.availableQty} ${b.uom}`,
+                                  searchText: `${b.itemName} ${b.itemCode} ${b.itemSize || ''} ${b.uom}`,
+                                }))}
+                                ariaLabel="Assigned Item"
+                                placeholder="Select assigned item..."
+                                searchPlaceholder="Search item by name, SKU code, or size..."
+                                headerLabel="Select Assigned Item"
+                                size="sm"
+                              />
                             </div>
 
                             <div className="sm:col-span-2">
@@ -1456,25 +1468,30 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                 {activeMasterItems.length === 0 ? (
                   <div className="text-xs text-rose-600">No active items found in master catalog.</div>
                 ) : (
-                  <select
+                  <SearchablePicker
                     required
                     value={allocItemId}
-                    onChange={(e) => {
-                      setAllocItemId(e.target.value);
+                    onChange={(val) => {
+                      setAllocItemId(val);
                       setAllocError(null);
                     }}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm bg-white text-slate-800"
-                  >
-                    {activeMasterItems.map((it) => {
+                    options={activeMasterItems.map((it) => {
                       const code = it.code.trim().toUpperCase();
                       const avail = Math.max(0, Number(warehouseStock[code] ?? 0));
-                      return (
-                        <option key={it.id} value={it.id}>
-                          {it.name} ({it.code}) — Main Available: {avail} {it.uom}
-                        </option>
-                      );
+                      return {
+                        value: it.id,
+                        label: it.name,
+                        code: it.code,
+                        group: it.category || it.size || undefined,
+                        meta: `Avail: ${avail} ${it.uom}`,
+                        searchText: `${it.name} ${it.code} ${it.category || ''} ${it.size || ''} ${it.uom}`,
+                      };
                     })}
-                  </select>
+                    ariaLabel="Select Master Item"
+                    placeholder="Select master item..."
+                    searchPlaceholder="Search item by name, SKU code, or group..."
+                    headerLabel="Select Master Item"
+                  />
                 )}
               </div>
 

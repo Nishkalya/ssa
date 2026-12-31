@@ -17,6 +17,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { ERPUser } from '../types/erp';
+import { SearchablePicker } from './SearchablePicker';
 import {
   TaskActivityLog,
   TaskAttachment,
@@ -260,18 +261,22 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 <span>Assigned Employee</span>
               </div>
               {canReassign ? (
-                <select
-                  aria-label="Reassign task employee"
+                <SearchablePicker
+                  ariaLabel="Reassign task employee"
                   value={task.assignedEmployeeId}
-                  onChange={(e) => onReassignEmployee(task, e.target.value)}
-                  className="mt-1 w-full px-2 py-1 text-xs font-semibold bg-white border border-slate-300 rounded-md text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
-                >
-                  {employees.map((emp) => (
-                    <option key={emp.id} value={emp.id}>
-                      {emp.name} ({emp.role})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => onReassignEmployee(task, val)}
+                  options={employees.map((emp) => ({
+                    value: emp.id,
+                    label: emp.name,
+                    code: emp.userId,
+                    group: emp.role,
+                    searchText: `${emp.name} ${emp.userId} ${emp.role}`,
+                  }))}
+                  searchPlaceholder="Search employee..."
+                  headerLabel="Reassign Employee"
+                  size="sm"
+                  className="mt-1"
+                />
               ) : (
                 <div className="font-semibold text-slate-900 mt-1">{task.assignedEmployeeName}</div>
               )}

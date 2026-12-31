@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { CloudErpConnectionConfig, TallyConnectionDiagnostic } from '../types/billingTally';
+import { SearchablePicker } from './SearchablePicker';
 import {
   TallyDataFilterCriteria,
   TallyDataSnapshot,
@@ -1198,20 +1199,21 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
               ))}
             </div>
           ) : activeTab === 'godown-stock' ? (
-            <select
-              aria-label="Filter by godown"
-              data-testid="tally-filter-godown"
+            <SearchablePicker
+              id="tally-filter-godown"
+              ariaLabel="Filter by godown"
+              dataTestId="tally-filter-godown"
               value={selectedGodown}
-              onChange={(e) => setSelectedGodown(e.target.value)}
-              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] cursor-pointer"
-            >
-              <option value="ALL">All Godowns ({godownOptions.length})</option>
-              {godownOptions.map((g) => (
-                <option key={g} value={g}>
-                  {g}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSelectedGodown(val || 'ALL')}
+              options={[
+                { value: 'ALL', label: `All Godowns (${godownOptions.length})` },
+                ...godownOptions.map((g) => ({ value: g, label: g, group: 'Godown' })),
+              ]}
+              searchPlaceholder="Search godown..."
+              headerLabel="Filter by Godown"
+              size="sm"
+              className="min-w-[180px]"
+            />
           ) : activeTab === 'gst-reports' ? (
             <div
               className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shrink-0"
@@ -1234,24 +1236,26 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
               ))}
             </div>
           ) : activeTab !== 'trial-balance' ? (
-            <select
-              aria-label="Filter by voucher type"
-              data-testid="tally-filter-voucher-type"
+            <SearchablePicker
+              id="tally-filter-voucher-type"
+              ariaLabel="Filter by voucher type"
+              dataTestId="tally-filter-voucher-type"
               value={filters.voucherType}
-              onChange={(e) =>
+              onChange={(val) =>
                 setFilters((prev) => ({
                   ...prev,
-                  voucherType: e.target.value as TallyVoucherTypeFilter,
+                  voucherType: (val || 'ALL') as TallyVoucherTypeFilter,
                 }))
               }
-              className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] cursor-pointer"
-            >
-              {VOUCHER_TYPE_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              options={VOUCHER_TYPE_OPTIONS.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+              searchPlaceholder="Search voucher type..."
+              headerLabel="Filter by Voucher Type"
+              size="sm"
+              className="min-w-[160px]"
+            />
           ) : null}
 
           <div className="flex items-center gap-2 shrink-0">

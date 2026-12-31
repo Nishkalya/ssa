@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { ERPUser } from '../types/erp';
+import { SearchablePicker } from './SearchablePicker';
 import {
   DryRunPreviewResult,
   SalesOrderOrigin,
@@ -837,17 +838,22 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Party (Tally Imported)
                 </label>
-                <select
+                <SearchablePicker
                   value={partyId}
-                  onChange={(e) => setPartyId(e.target.value)}
-                  className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
-                >
-                  {state.parties.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.tallyGuid})
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setPartyId(val)}
+                  options={state.parties.map((p) => ({
+                    value: p.id,
+                    label: p.name,
+                    code: p.tallyGuid || undefined,
+                    group: 'Tally Party',
+                    searchText: `${p.name} ${p.tallyGuid || ''}`,
+                  }))}
+                  ariaLabel="Party (Tally Imported)"
+                  placeholder="Select party..."
+                  searchPlaceholder="Search party by name or Tally GUID..."
+                  headerLabel="Select Tally Party"
+                  size="sm"
+                />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -894,18 +900,22 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
                     key={ln.key}
                     className="grid grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-lg border border-slate-200"
                   >
-                    <select
-                      aria-label="Stock item"
+                    <SearchablePicker
+                      ariaLabel="Stock item"
                       value={ln.stockItemId}
-                      onChange={(e) => handleItemChange(ln.key, e.target.value)}
-                      className="col-span-12 sm:col-span-6 px-2.5 py-1.5 text-xs border border-slate-300 rounded bg-white"
-                    >
-                      {state.stockItems.map((it) => (
-                        <option key={it.id} value={it.id}>
-                          {it.name} ({it.unit})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => handleItemChange(ln.key, val)}
+                      options={state.stockItems.map((it) => ({
+                        value: it.id,
+                        label: it.name,
+                        meta: it.unit,
+                        searchText: `${it.name} ${it.unit} ${it.tallyGuid || ''}`,
+                      }))}
+                      placeholder="Select stock item..."
+                      searchPlaceholder="Search stock item by name or unit..."
+                      headerLabel="Select Stock Item"
+                      size="sm"
+                      className="col-span-12 sm:col-span-6"
+                    />
                     <input
                       type="number"
                       min={0.01}

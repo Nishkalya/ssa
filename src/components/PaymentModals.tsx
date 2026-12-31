@@ -28,6 +28,7 @@ import {
 import { formatINR } from '../utils/purchaseOrders';
 import { PartyRecord } from '../types/partyManagement';
 import { downloadPaymentReceiptPdf } from '../utils/erpPdfGenerator';
+import { SearchablePicker } from './SearchablePicker';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
 
 interface RecordPaymentModalProps {
@@ -297,21 +298,27 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                 : 'Customer / Party'}{' '}
               <span className="text-rose-500">*</span>
             </label>
-            <select
+            <SearchablePicker
               id="payment-party-select"
               value={partyName}
-              onChange={(e) => handlePartyChange(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#0D5C46] focus:border-[#0D5C46] cursor-pointer"
-            >
-              <option value="">
-                Select {isVendorPayment ? 'vendor' : isDebitNote ? 'party' : 'customer'}...
-              </option>
-              {availableParties.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handlePartyChange(val)}
+              options={availableParties.map((name) => {
+                const match = partyList.find((p) => p.name === name);
+                return {
+                  value: name,
+                  label: name,
+                  code: match?.code || undefined,
+                  group: match?.partyType || undefined,
+                  subtitle: match?.phoneNumber || undefined,
+                };
+              })}
+              emptyOptionLabel={`Select ${isVendorPayment ? 'vendor' : isDebitNote ? 'party' : 'customer'}...`}
+              placeholder={`Select ${isVendorPayment ? 'vendor' : isDebitNote ? 'party' : 'customer'}...`}
+              searchPlaceholder="Search party by name, code, or group..."
+              headerLabel={isVendorPayment ? 'Select Vendor' : isDebitNote ? 'Select Party' : 'Select Customer'}
+              allowClear
+              buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-1 focus:ring-[#0D5C46] focus:border-[#0D5C46] cursor-pointer"
+            />
           </div>
 
           {/* Pending Bill / Invoice Selector */}
@@ -327,19 +334,25 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                 : 'Pending Sales Invoice / SO'}{' '}
               <span className="text-rose-500">*</span>
             </label>
-            <select
+            <SearchablePicker
               id="payment-doc-select"
               value={docId}
-              onChange={(e) => handleDocChange(e.target.value)}
-              className="w-full px-3.5 py-2.5 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#0D5C46] focus:border-[#0D5C46] cursor-pointer"
-            >
-              <option value="">Select bill / invoice...</option>
-              {matchingDocuments.map((doc) => (
-                <option key={doc.id} value={doc.id}>
-                  {doc.docNumber} ({doc.sourceRef}) — Due: {formatINR(doc.balanceDue)} [{doc.status}]
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handleDocChange(val)}
+              options={matchingDocuments.map((doc) => ({
+                value: doc.id,
+                label: doc.docNumber,
+                code: doc.sourceRef || undefined,
+                group: doc.status || undefined,
+                meta: `Due: ${formatINR(doc.balanceDue)}`,
+                searchText: `${doc.docNumber} ${doc.sourceRef} ${doc.status} ${doc.partyName}`,
+              }))}
+              emptyOptionLabel="Select bill / invoice..."
+              placeholder="Select bill / invoice..."
+              searchPlaceholder="Search bill, invoice, or reference..."
+              headerLabel="Select Pending Bill / Invoice"
+              allowClear
+              buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-slate-300 rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-1 focus:ring-[#0D5C46] focus:border-[#0D5C46] cursor-pointer"
+            />
           </div>
 
           {/* Date & Payment Amount */}

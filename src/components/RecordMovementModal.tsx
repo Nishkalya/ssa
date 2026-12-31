@@ -15,6 +15,7 @@ import {
   normalizeInventorySku,
   validateManualMovementInput,
 } from '../utils/inventoryLedger';
+import { SearchablePicker } from './SearchablePicker';
 
 interface RecordMovementModalProps {
   isOpen: boolean;
@@ -283,24 +284,25 @@ export const RecordMovementModal: React.FC<RecordMovementModalProps> = ({
                 </span>
               )}
             </div>
-            <select
+            <SearchablePicker
               id="mov-item-select"
               value={itemCode}
-              onChange={(e) => handleItemChange(e.target.value)}
-              className="w-full min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#084c35]"
+              onChange={(val) => handleItemChange(val)}
+              options={sortedItems.map((it) => ({
+                value: it.code,
+                label: it.name,
+                code: it.code,
+                group: it.size || undefined,
+                meta: it.uom,
+                searchText: `${it.code} ${it.name} ${it.size || ''} ${it.uom}`,
+              }))}
+              placeholder={sortedItems.length === 0 ? 'No items available in Item Master' : 'Select item...'}
+              searchPlaceholder="Search item by name, SKU code, or size..."
+              headerLabel="Select Item"
+              disabled={sortedItems.length === 0}
               required
-            >
-              {sortedItems.length === 0 ? (
-                <option value="">No items available in Item Master</option>
-              ) : (
-                sortedItems.map((it) => (
-                  <option key={it.id} value={it.code}>
-                    {it.code} - {it.name}
-                    {it.size ? ` (${it.size})` : ''} [{it.uom}]
-                  </option>
-                ))
-              )}
-            </select>
+              buttonClassName="w-full min-h-[44px] sm:min-h-[42px] px-3 py-2 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#084c35] cursor-pointer"
+            />
           </div>
 
           {/* Quantity, Rate, Date */}

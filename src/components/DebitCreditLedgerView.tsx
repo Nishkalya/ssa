@@ -22,6 +22,7 @@ import { generateReportCsv } from '../utils/reports';
 
 import { ERPUser } from '../types/erp';
 import { hasPermission } from '../utils/permissions';
+import { SearchablePicker } from './SearchablePicker';
 
 interface DebitCreditLedgerViewProps {
   purchaseOrders: PurchaseOrder[];
@@ -339,19 +340,19 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
         </div>
 
         {!isEmbedded && (
-          <select
-            aria-label="Filter by vendor"
+          <SearchablePicker
+            ariaLabel="Filter by vendor"
             value={selectedVendor}
-            onChange={(e) => setSelectedVendor(e.target.value)}
-            className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 cursor-pointer"
-          >
-            <option value="ALL">All Vendors</option>
-            {vendorOptions.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setSelectedVendor(val || 'ALL')}
+            options={[
+              { value: 'ALL', label: 'All Vendors' },
+              ...vendorOptions.map((v) => ({ value: v, label: v, group: 'Vendor' })),
+            ]}
+            searchPlaceholder="Search vendor..."
+            headerLabel="Filter by Vendor"
+            size="sm"
+            className="min-w-[180px]"
+          />
         )}
 
         <select
@@ -562,18 +563,16 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
               </div>
               <div>
                 <label className="block font-semibold text-slate-700 mb-1">Vendor / Party</label>
-                <select
+                <SearchablePicker
                   value={noteParty}
-                  onChange={(e) => setNoteParty(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-lg"
-                >
-                  <option value="">Select vendor...</option>
-                  {vendorOptions.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setNoteParty(val)}
+                  options={vendorOptions.map((v) => ({ value: v, label: v, group: 'Vendor / Party' }))}
+                  emptyOptionLabel="Select vendor..."
+                  placeholder="Select vendor..."
+                  searchPlaceholder="Search vendor / party..."
+                  headerLabel="Select Vendor / Party"
+                  allowClear
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>

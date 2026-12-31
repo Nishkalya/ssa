@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { SearchablePicker } from '../SearchablePicker';
 import {
   ReceiptText,
   Plus,
@@ -310,19 +311,23 @@ export const PrivateSaleChallanTab: React.FC<PrivateSaleChallanTabProps> = ({
                     <label htmlFor="psale-customer" className="block text-[11px] font-semibold text-slate-700 mb-1">
                       Select Private Customer <span className="text-rose-600">*</span>
                     </label>
-                    <select
+                    <SearchablePicker
                       id="psale-customer"
                       value={customerId || state.customers[0]?.id || ''}
-                      onChange={(e) => setCustomerId(e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500"
-                    >
-                      <option value="">-- Select Private Customer --</option>
-                      {state.customers.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.customerName} {c.mobileNumber ? `(${c.mobileNumber})` : ''}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setCustomerId(val)}
+                      options={state.customers.map((c) => ({
+                        value: c.id,
+                        label: c.customerName,
+                        subtitle: c.mobileNumber || undefined,
+                        group: 'Private Customer',
+                        searchText: `${c.customerName} ${c.mobileNumber || ''}`,
+                      }))}
+                      emptyOptionLabel="-- Select Private Customer --"
+                      placeholder="-- Select Private Customer --"
+                      searchPlaceholder="Search private customer..."
+                      headerLabel="Select Private Customer"
+                      size="sm"
+                    />
                   </div>
                   <div>
                     <label htmlFor="psale-date" className="block text-[11px] font-semibold text-slate-700 mb-1">
@@ -427,20 +432,24 @@ export const PrivateSaleChallanTab: React.FC<PrivateSaleChallanTabProps> = ({
                       return (
                         <tr key={line.key}>
                           <td className="py-2 px-3">
-                            <select
-                              aria-label={`Sale item row ${index + 1}`}
+                            <SearchablePicker
+                              ariaLabel={`Sale item row ${index + 1}`}
                               value={line.itemId}
-                              onChange={(e) => handleSelectItem(line.key, e.target.value)}
-                              className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500"
-                            >
-                              <option value="">-- Select Private Item --</option>
-                              {state.items.map((item) => (
-                                <option key={item.id} value={item.id}>
-                                  {item.itemCode} — {item.itemName} (Avail: {stockMap.get(item.id) ?? 0}{' '}
-                                  {item.unit})
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(val) => handleSelectItem(line.key, val)}
+                              options={state.items.map((item) => ({
+                                value: item.id,
+                                label: item.itemName,
+                                code: item.itemCode,
+                                group: item.category || undefined,
+                                meta: `Avail: ${stockMap.get(item.id) ?? 0} ${item.unit}`,
+                                searchText: `${item.itemCode} ${item.itemName} ${item.category || ''} ${item.unit}`,
+                              }))}
+                              emptyOptionLabel="-- Select Private Item --"
+                              placeholder="-- Select Private Item --"
+                              searchPlaceholder="Search item by name, code, or group..."
+                              headerLabel="Select Private Item"
+                              size="sm"
+                            />
                             {avail !== null && line.quantity > avail && (
                               <div className="text-[10px] text-amber-700 mt-0.5">
                                 Note: Qty exceeds current available stock ({avail}).

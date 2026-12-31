@@ -20,6 +20,7 @@ import {
   formatAttributionTimestamp,
   generateAuditTrailCsv,
 } from '../utils/auditTrail';
+import { SearchablePicker } from './SearchablePicker';
 
 interface AuditTrailWorkspaceProps {
   entries: UnifiedAuditTrailEntry[];
@@ -306,40 +307,32 @@ export const AuditTrailWorkspace: React.FC<AuditTrailWorkspaceProps> = ({
           </div>
 
           {/* Module Filter */}
-          <div className="relative">
-            <Filter className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <select
-              aria-label="Filter by module"
-              value={moduleName}
-              onChange={(e) => setModuleName(e.target.value)}
-              className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#115e38] cursor-pointer"
-            >
-              <option value="ALL">All Modules</option>
-              {moduleOptions.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SearchablePicker
+            ariaLabel="Filter by module"
+            value={moduleName}
+            onChange={(val) => setModuleName(val || 'ALL')}
+            options={[
+              { value: 'ALL', label: 'All Modules' },
+              ...moduleOptions.map((m) => ({ value: m, label: m, group: 'Module' })),
+            ]}
+            searchPlaceholder="Search module..."
+            headerLabel="Filter by Module"
+            size="sm"
+          />
 
           {/* User Filter */}
-          <div className="relative">
-            <User className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <select
-              aria-label="Filter by user"
-              value={actorName}
-              onChange={(e) => setActorName(e.target.value)}
-              className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#115e38] cursor-pointer"
-            >
-              <option value="ALL">All Users</option>
-              {userOptions.map((u) => (
-                <option key={u} value={u}>
-                  {u}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SearchablePicker
+            ariaLabel="Filter by user"
+            value={actorName}
+            onChange={(val) => setActorName(val || 'ALL')}
+            options={[
+              { value: 'ALL', label: 'All Users' },
+              ...userOptions.map((u) => ({ value: u, label: u, group: 'User' })),
+            ]}
+            searchPlaceholder="Search user..."
+            headerLabel="Filter by User"
+            size="sm"
+          />
         </div>
 
         {/* Custom Date Range + Action Type Filter Row */}

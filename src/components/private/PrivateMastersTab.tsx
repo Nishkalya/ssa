@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SearchablePicker } from '../SearchablePicker';
 import {
   Package,
   Users,
@@ -357,36 +358,30 @@ export const PrivateMastersTab: React.FC<PrivateMastersTabProps> = ({
                   <label htmlFor="p-item-unit" className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Unit <span className="text-rose-600">*</span>
                   </label>
-                  <select
+                  <SearchablePicker
                     id="p-item-unit"
                     value={itemForm.unit}
-                    onChange={(e) => setItemForm({ ...itemForm, unit: e.target.value })}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
-                  >
-                    {PRIVATE_ITEM_UNITS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setItemForm({ ...itemForm, unit: val })}
+                    options={PRIVATE_ITEM_UNITS.map((u) => ({ value: u, label: u, group: 'Unit' }))}
+                    searchPlaceholder="Search unit..."
+                    headerLabel="Select Unit"
+                    size="sm"
+                  />
                 </div>
 
                 <div className="col-span-2">
                   <label htmlFor="p-item-category" className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Group
                   </label>
-                  <select
+                  <SearchablePicker
                     id="p-item-category"
                     value={itemForm.category}
-                    onChange={(e) => setItemForm({ ...itemForm, category: e.target.value })}
-                    className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#115e38]"
-                  >
-                    {PRIVATE_ITEM_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setItemForm({ ...itemForm, category: val })}
+                    options={PRIVATE_ITEM_CATEGORIES.map((c) => ({ value: c, label: c, group: 'Group' }))}
+                    searchPlaceholder="Search group..."
+                    headerLabel="Select Group"
+                    size="sm"
+                  />
                 </div>
 
                 <div>

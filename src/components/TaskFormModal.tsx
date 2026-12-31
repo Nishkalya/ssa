@@ -11,6 +11,7 @@ import {
   Flag,
 } from 'lucide-react';
 import { ERPUser } from '../types/erp';
+import { SearchablePicker } from './SearchablePicker';
 import {
   TaskAttachment,
   TaskDepartment,
@@ -369,19 +370,24 @@ export const TaskFormModal: React.FC<TaskFormModalProps> = ({
                   Assign To (Employee) <span className="text-rose-500">*</span>
                 </span>
               </label>
-              <select
+              <SearchablePicker
                 id="task-assignee-select"
                 value={assignedEmployeeId}
-                onChange={(e) => handleEmployeeSelect(e.target.value)}
-                className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:border-[#115e38] cursor-pointer"
-              >
-                <option value="">Select ERP employee...</option>
-                {selectableEmployees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {emp.name} ({emp.userId} · {emp.role})
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => handleEmployeeSelect(val)}
+                options={selectableEmployees.map((emp) => ({
+                  value: emp.id,
+                  label: emp.name,
+                  code: emp.userId,
+                  group: emp.role,
+                  searchText: `${emp.name} ${emp.userId} ${emp.role}`,
+                }))}
+                emptyOptionLabel="Select ERP employee..."
+                placeholder="Select ERP employee..."
+                searchPlaceholder="Search employee by name, ID, or role..."
+                headerLabel="Assign Employee"
+                allowClear
+                size="sm"
+              />
             </div>
 
             <div>

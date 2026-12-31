@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
+import { SearchablePicker } from '../SearchablePicker';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -301,18 +302,19 @@ export const PrivateCashBookTab: React.FC<PrivateCashBookTabProps> = ({
                   <label htmlFor="pcash-category" className="block text-[11px] font-semibold text-slate-700 mb-1">
                     Expense Group
                   </label>
-                  <select
+                  <SearchablePicker
                     id="pcash-category"
                     value={expenseCategory}
-                    onChange={(e) => setExpenseCategory(e.target.value)}
-                    className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg"
-                  >
-                    {PRIVATE_EXPENSE_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setExpenseCategory(val)}
+                    options={PRIVATE_EXPENSE_CATEGORIES.map((cat) => ({
+                      value: cat,
+                      label: cat,
+                      group: 'Expense Group',
+                    }))}
+                    searchPlaceholder="Search expense group..."
+                    headerLabel="Select Expense Group"
+                    size="sm"
+                  />
                 </div>
               )}
 

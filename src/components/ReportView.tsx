@@ -25,6 +25,7 @@ import { SaleOrder, WarehouseStockMap } from '../types/saleOrders';
 import { ManualStockMovement } from '../types/inventory';
 import { MarketingStockIssue } from '../types/marketingSales';
 import type { GRNRecord, VendorBillRecord } from './PurchaseReceivingView';
+import { SearchablePicker } from './SearchablePicker';
 import {
   AgingBucket,
   ReportAuditTrailDossier,
@@ -795,21 +796,21 @@ export const ReportView: React.FC<ReportViewProps> = ({
                 ))}
               </select>
 
-              <select
-                aria-label="Filter by party or vendor"
+              <SearchablePicker
+                ariaLabel="Filter by party or vendor"
                 value={globalFilters.party}
-                onChange={(e) =>
-                  setGlobalFilters((prev) => ({ ...prev, party: e.target.value }))
+                onChange={(val) =>
+                  setGlobalFilters((prev) => ({ ...prev, party: val || 'ALL' }))
                 }
-                className="w-full md:w-48 px-3 py-2.5 text-xs sm:text-[13px] font-medium text-slate-700 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#115e38] cursor-pointer"
-              >
-                <option value="ALL">All Parties ({allParties.length})</option>
-                {allParties.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 'ALL', label: `All Parties (${allParties.length})` },
+                  ...allParties.map((p) => ({ value: p, label: p, group: 'Party / Vendor' })),
+                ]}
+                searchPlaceholder="Search party or vendor..."
+                headerLabel="Filter by Party / Vendor"
+                size="sm"
+                className="w-full md:w-56"
+              />
             </div>
           </div>
         </section>
@@ -1193,19 +1194,19 @@ export const ReportView: React.FC<ReportViewProps> = ({
                   className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
                 />
               </div>
-              <select
-                aria-label="Filter by vendor"
+              <SearchablePicker
+                ariaLabel="Filter by vendor"
                 value={procVendorFilter}
-                onChange={(e) => setProcVendorFilter(e.target.value)}
-                className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
-              >
-                <option value="ALL">All Vendors</option>
-                {procVendors.map((v) => (
-                  <option key={v} value={v}>
-                    {v}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setProcVendorFilter(val || 'ALL')}
+                options={[
+                  { value: 'ALL', label: 'All Vendors' },
+                  ...procVendors.map((v) => ({ value: v, label: v, group: 'Vendor' })),
+                ]}
+                searchPlaceholder="Search vendor..."
+                headerLabel="Filter by Vendor"
+                size="sm"
+                className="min-w-[170px]"
+              />
               <select
                 aria-label="Filter by PO status"
                 value={procStatusFilter}
@@ -1356,19 +1357,19 @@ export const ReportView: React.FC<ReportViewProps> = ({
                   className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
                 />
               </div>
-              <select
-                aria-label="Filter by customer"
+              <SearchablePicker
+                ariaLabel="Filter by customer"
                 value={salesCustomerFilter}
-                onChange={(e) => setSalesCustomerFilter(e.target.value)}
-                className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
-              >
-                <option value="ALL">All Customers</option>
-                {salesCustomers.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setSalesCustomerFilter(val || 'ALL')}
+                options={[
+                  { value: 'ALL', label: 'All Customers' },
+                  ...salesCustomers.map((c) => ({ value: c, label: c, group: 'Customer' })),
+                ]}
+                searchPlaceholder="Search customer..."
+                headerLabel="Filter by Customer"
+                size="sm"
+                className="min-w-[170px]"
+              />
               <select
                 aria-label="Filter by order type"
                 value={salesTypeFilter}
@@ -1519,32 +1520,32 @@ export const ReportView: React.FC<ReportViewProps> = ({
                   className="w-full pl-8 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg"
                 />
               </div>
-              <select
-                aria-label="Filter by group"
+              <SearchablePicker
+                ariaLabel="Filter by group"
                 value={invCategoryFilter}
-                onChange={(e) => setInvCategoryFilter(e.target.value)}
-                className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
-              >
-                <option value="ALL">All Groups</option>
-                {invCategories.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="Filter by unit of measure"
+                onChange={(val) => setInvCategoryFilter(val || 'ALL')}
+                options={[
+                  { value: 'ALL', label: 'All Groups' },
+                  ...invCategories.map((c) => ({ value: c, label: c, group: 'Item Group' })),
+                ]}
+                searchPlaceholder="Search group..."
+                headerLabel="Filter by Group"
+                size="sm"
+                className="min-w-[155px]"
+              />
+              <SearchablePicker
+                ariaLabel="Filter by unit of measure"
                 value={invUomFilter}
-                onChange={(e) => setInvUomFilter(e.target.value)}
-                className="px-2.5 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
-              >
-                <option value="ALL">All UoMs</option>
-                {invUoms.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => setInvUomFilter(val || 'ALL')}
+                options={[
+                  { value: 'ALL', label: 'All UoMs' },
+                  ...invUoms.map((u) => ({ value: u, label: u, group: 'UoM' })),
+                ]}
+                searchPlaceholder="Search UoM..."
+                headerLabel="Filter by UoM"
+                size="sm"
+                className="min-w-[130px]"
+              />
               <select
                 aria-label="Filter by stock health"
                 value={invHealthFilter}

@@ -26,6 +26,7 @@ import {
   updateConverter,
   deleteConverter,
 } from '../utils/uomManagement';
+import { SearchablePicker } from './SearchablePicker';
 
 import { ERPUser } from '../types/erp';
 import { hasPermission } from '../utils/permissions';
@@ -432,40 +433,52 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   First base unit (Base Unit)
                 </label>
-                <select
+                <SearchablePicker
                   value={firstBaseUnit}
-                  onChange={(e) => setFirstBaseUnit(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
-                >
-                  <option value="">Select base unit</option>
-                  {baseUnits.map((u) => (
-                    <option key={u.id} value={u.name}>
-                      {u.name} ({u.code})
-                    </option>
-                  ))}
-                  <option value="ROLL">ROLL</option>
-                  <option value="SHEET">SHEET</option>
-                  <option value="PIECE">PIECE</option>
-                  <option value="KG">KILOGRAM (KG)</option>
-                </select>
+                  onChange={(val) => setFirstBaseUnit(val)}
+                  options={[
+                    ...baseUnits.map((u) => ({
+                      value: u.name,
+                      label: u.name,
+                      code: u.code,
+                      group: 'Base Unit',
+                    })),
+                    ...['ROLL', 'SHEET', 'PIECE', 'KG']
+                      .filter((n) => !baseUnits.some((u) => u.name === n))
+                      .map((n) => ({
+                        value: n,
+                        label: n === 'KG' ? 'KILOGRAM (KG)' : n,
+                        group: 'Standard',
+                      })),
+                  ]}
+                  emptyOptionLabel="Select base unit"
+                  placeholder="Select base unit"
+                  searchPlaceholder="Search unit by name or code..."
+                  headerLabel="Select Base Unit"
+                  allowClear
+                />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                   Second converter unit (Converter Unit)
                 </label>
-                <select
+                <SearchablePicker
                   value={secondConverterUnit}
-                  onChange={(e) => setSecondConverterUnit(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38]"
-                >
-                  <option value="">Select converter unit</option>
-                  <option value="BOX">BOX</option>
-                  <option value="MTR">METER (MTR)</option>
-                  <option value="BUNDLE">BUNDLE</option>
-                  <option value="CARTON">CARTON</option>
-                  <option value="PACKET">PACKET</option>
-                </select>
+                  onChange={(val) => setSecondConverterUnit(val)}
+                  options={[
+                    { value: 'BOX', label: 'BOX', group: 'Converter' },
+                    { value: 'MTR', label: 'METER (MTR)', code: 'MTR', group: 'Converter' },
+                    { value: 'BUNDLE', label: 'BUNDLE', group: 'Converter' },
+                    { value: 'CARTON', label: 'CARTON', group: 'Converter' },
+                    { value: 'PACKET', label: 'PACKET', group: 'Converter' },
+                  ]}
+                  emptyOptionLabel="Select converter unit"
+                  placeholder="Select converter unit"
+                  searchPlaceholder="Search converter unit..."
+                  headerLabel="Select Converter Unit"
+                  allowClear
+                />
               </div>
             </div>
 

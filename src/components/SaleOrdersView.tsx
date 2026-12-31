@@ -43,6 +43,7 @@ import { ItemRecord } from '../types/itemManagement';
 import { PartyRecord } from '../types/partyManagement';
 import { downloadSaleOrderPdf } from '../utils/erpPdfGenerator';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
+import { SearchablePicker } from './SearchablePicker';
 import { CompanyDetailProfile } from '../types/companyDetails';
 import { ERP_SHORTCUT_EVENT, ErpShortcutEventDetail } from '../utils/keyboardShortcuts';
 import { ERPUser } from '../types/erp';
@@ -544,26 +545,31 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
               >
                 Customer / Party <span className="text-rose-500">*</span>
               </label>
-              <div className="relative">
-                <select
-                  id="so-customer-select"
-                  value={selectedCustomerName}
-                  onChange={(e) => handleCustomerChange(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38] appearance-none pr-9 cursor-pointer"
-                >
-                  <option value="">Select customer / party...</option>
-                  {sortedParties.map((p) => (
-                    <option key={p.id} value={p.name}>
-                      {p.name} ({p.code} · {p.partyType})
-                    </option>
-                  ))}
-                  {selectedCustomerName &&
-                    !sortedParties.some((p) => p.name === selectedCustomerName) && (
-                      <option value={selectedCustomerName}>{selectedCustomerName}</option>
-                    )}
-                </select>
-                <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+              <SearchablePicker
+                id="so-customer-select"
+                value={selectedCustomerName}
+                onChange={(val) => handleCustomerChange(val)}
+                options={[
+                  ...sortedParties.map((p) => ({
+                    value: p.name,
+                    label: p.name,
+                    code: p.code || undefined,
+                    group: p.partyType || undefined,
+                    subtitle: p.phoneNumber || undefined,
+                    searchText: `${p.name} ${p.code} ${p.partyType || ''} ${p.phoneNumber || ''} ${p.gstNumber || ''}`,
+                  })),
+                  ...(selectedCustomerName &&
+                  !sortedParties.some((p) => p.name === selectedCustomerName)
+                    ? [{ value: selectedCustomerName, label: selectedCustomerName }]
+                    : []),
+                ]}
+                emptyOptionLabel="Select customer / party..."
+                placeholder="Select customer / party..."
+                searchPlaceholder="Search customer by name, code, or group..."
+                headerLabel="Select Customer / Party"
+                allowClear
+                buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
+              />
             </div>
 
             {/* Order Date */}
@@ -658,91 +664,33 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
           </div>
         </div>
 
-        {/* 2. Product / SKU Search Input */}
-        <div className="relative">
-          <div className="relative bg-white border border-[#e2e8f0] rounded-xl shadow-2xs">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              aria-label="Search product or SKU to add"
-              value={itemSearchQuery}
-              onFocus={() => setShowItemSuggestions(true)}
-              onChange={(e) => {
-                setItemSearchQuery(e.target.value);
-                setShowItemSuggestions(true);
-              }}
-              placeholder="Search product / SKU by name, code, or size to add line item..."
-              className="w-full pl-10 pr-9 py-2.5 text-xs bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none"
-            />
-            {itemSearchQuery && (
-              <button
-                type="button"
-                aria-label="Clear SKU search"
-                onClick={() => {
-                  setItemSearchQuery('');
-                  setShowItemSuggestions(false);
-                }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {showItemSuggestions && (
-            <>
-              <div
-                className="fixed inset-0 z-10"
-                onClick={() => setShowItemSuggestions(false)}
-              />
-              <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-20 max-h-64 overflow-y-auto divide-y divide-slate-100">
-                {filteredItemCatalog.length > 0 ? (
-                  filteredItemCatalog.map((item) => {
-                    const avail = getEffectiveAvailableStock(item.code);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => handleAddItemFromCatalog(item)}
-                        className="w-full text-left p-3 hover:bg-emerald-50/50 cursor-pointer flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold text-slate-900 truncate">
-                            {item.name}
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-mono mt-0.5">
-                            {item.code} · {item.size} · UoM: {item.uom}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 shrink-0">
-                          {isDirectForm && (
-                            <span
-                              className={`text-[11px] font-mono font-semibold px-2 py-0.5 rounded border ${
-                                avail > 10
-                                  ? 'bg-emerald-50 text-[#115e38] border-emerald-200'
-                                  : avail > 0
-                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                                  : 'bg-rose-50 text-rose-700 border-rose-200'
-                              }`}
-                            >
-                              Stock: {avail}
-                            </span>
-                          )}
-                          <span className="text-xs text-[#115e38] font-semibold inline-flex items-center gap-1">
-                            <Plus className="w-3.5 h-3.5" /> Add
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })
-                ) : (
-                  <div className="py-6 text-center text-xs text-slate-400">
-                    No matching products found in Master Items.
-                  </div>
-                )}
-              </div>
-            </>
-          )}
+        {/* 2. Product / SKU Search Picker */}
+        <div>
+          <SearchablePicker
+            value=""
+            onChange={(code) => {
+              const found = itemsList.find((it) => it.code === code);
+              if (found) handleAddItemFromCatalog(found);
+            }}
+            options={itemsList.map((item) => {
+              const avail = getEffectiveAvailableStock(item.code);
+              return {
+                value: item.code,
+                label: item.name,
+                code: item.code,
+                group: item.category || item.size || undefined,
+                subtitle: `${item.size} · UoM: ${item.uom}`,
+                meta: isDirectForm ? `Stock: ${avail}` : '+ Add',
+                searchText: `${item.name} ${item.code} ${item.size} ${item.category || ''} ${item.uom}`,
+              };
+            })}
+            ariaLabel="Search product or SKU to add"
+            placeholder="Search product / SKU by name, code, or group to add line item..."
+            searchPlaceholder="Search product / SKU by name, code, or group..."
+            headerLabel="Add Product / SKU"
+            showValueAsPlaceholder
+            buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-700 text-left flex items-center justify-between gap-2 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
+          />
         </div>
 
         {/* Warehouse stock warning banner if any Direct line exceeds stock */}
@@ -806,21 +754,21 @@ export const SaleOrdersView: React.FC<SaleOrdersViewProps> = ({
 
                       {/* Unit */}
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <select
-                          aria-label={`Unit for ${item.itemName}`}
+                        <SearchablePicker
+                          ariaLabel={`Unit for ${item.itemName}`}
                           value={item.uom}
-                          onChange={(e) => handleUpdateLineItem(item.id, { uom: e.target.value })}
-                          className="px-2.5 py-1 bg-white border border-[#e2e8f0] rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
-                        >
-                          {UOM_OPTIONS.map((uom) => (
-                            <option key={uom} value={uom}>
-                              {uom}
-                            </option>
-                          ))}
-                          {!UOM_OPTIONS.includes(item.uom) && (
-                            <option value={item.uom}>{item.uom}</option>
-                          )}
-                        </select>
+                          onChange={(val) => handleUpdateLineItem(item.id, { uom: val })}
+                          options={[
+                            ...UOM_OPTIONS.map((uom) => ({ value: uom, label: uom })),
+                            ...(!UOM_OPTIONS.includes(item.uom)
+                              ? [{ value: item.uom, label: item.uom }]
+                              : []),
+                          ]}
+                          searchPlaceholder="Search unit..."
+                          headerLabel="Select Unit"
+                          size="sm"
+                          className="w-28"
+                        />
                       </td>
 
                       {/* Quantity */}

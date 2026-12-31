@@ -17,6 +17,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
+import { SearchablePicker } from './SearchablePicker';
 import {
   EDIT_LOG_OFF_LABEL,
   TALLY_CHANGE_TYPES,
@@ -721,23 +722,24 @@ export const TallyHistoryChangesTab: React.FC<TallyHistoryChangesTabProps> = ({
               </div>
 
               {/* Changed By Dropdown */}
-              <select
-                aria-label="Filter by changed by user"
-                data-testid="history-filter-changed-by"
+              <SearchablePicker
+                ariaLabel="Filter by changed by user"
+                dataTestId="history-filter-changed-by"
                 value={filters.changedBy}
-                onChange={(e) => setFilters((p) => ({ ...p, changedBy: e.target.value }))}
-                className="h-9 px-2.5 text-xs bg-white border border-slate-200 rounded-lg text-slate-700 cursor-pointer"
-              >
-                <option value="">All Users (Changed By)</option>
-                {distinctUsers.map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
-                {hasEditLogOffRecords && (
-                  <option value="__EDIT_LOG_OFF__">{EDIT_LOG_OFF_LABEL}</option>
-                )}
-              </select>
+                onChange={(val) => setFilters((p) => ({ ...p, changedBy: val }))}
+                options={[
+                  ...distinctUsers.map((u) => ({ value: u, label: u, group: 'User' })),
+                  ...(hasEditLogOffRecords
+                    ? [{ value: '__EDIT_LOG_OFF__', label: EDIT_LOG_OFF_LABEL, group: 'System' }]
+                    : []),
+                ]}
+                emptyOptionLabel="All Users (Changed By)"
+                placeholder="All Users (Changed By)"
+                searchPlaceholder="Search user..."
+                headerLabel="Filter by User"
+                allowClear
+                size="sm"
+              />
 
               {/* Party Name Search */}
               <div className="sm:col-span-2 relative">

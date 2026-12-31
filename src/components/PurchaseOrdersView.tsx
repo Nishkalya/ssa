@@ -43,6 +43,7 @@ import {
   PartyType,
   PartyValidationErrors,
 } from '../types/partyManagement';
+import { SearchablePicker } from './SearchablePicker';
 import {
   buildQuickVendorParty,
   generateNextVendorCode,
@@ -710,22 +711,21 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 Billing Company
               </label>
-              <div className="relative">
-                <select
-                  data-testid="po-company-select"
-                  value={selectedCompanyId || activeCompany.id}
-                  onChange={(e) => setSelectedCompanyId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38] appearance-none pr-9 cursor-pointer"
-                >
-                  {(companyProfiles.length > 0 ? companyProfiles : [activeCompany]).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.companyName}
-                      {c.isDefault ? ' (Active)' : ''}
-                    </option>
-                  ))}
-                </select>
-                <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+              <SearchablePicker
+                dataTestId="po-company-select"
+                value={selectedCompanyId || activeCompany.id}
+                onChange={(val) => setSelectedCompanyId(val)}
+                options={(companyProfiles.length > 0 ? companyProfiles : [activeCompany]).map((c) => ({
+                  value: c.id,
+                  label: `${c.companyName}${c.isDefault ? ' (Active)' : ''}`,
+                  code: c.gstNumber || undefined,
+                  group: c.isDefault ? 'Active Company' : 'Company Profile',
+                }))}
+                placeholder="Select billing company..."
+                searchPlaceholder="Search company by name or GSTIN..."
+                headerLabel="Select Billing Company"
+                buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
+              />
             </div>
 
             {/* Vendor / Supplier */}
@@ -747,37 +747,54 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                   </button>
                 )}
               </div>
-              <div className="relative">
-                <select
-                  data-testid="po-vendor-select"
-                  value={selectedVendor}
-                  onChange={(e) => {
-                    if (e.target.value === '__quick_create_vendor__') {
-                      handleOpenQuickVendorModal();
-                      return;
-                    }
-                    setSelectedVendor(e.target.value);
-                  }}
-                  className="w-full px-3.5 py-2.5 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#115e38] appearance-none pr-9 cursor-pointer"
-                >
-                  <option value="">Select vendor...</option>
-                  {partyList.map((p) => (
-                    <option key={p.id} value={p.name}>
-                      {p.name} ({p.code})
-                    </option>
-                  ))}
-                  <option value="Apex Packaging & Boards">
-                    Apex Packaging & Boards (VND-001)
-                  </option>
-                  <option value="National Adhesives & Tapes">
-                    National Adhesives & Tapes (VND-002)
-                  </option>
-                  <option value="__quick_create_vendor__">
-                    + Create New Vendor / Supplier...
-                  </option>
-                </select>
-                <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+              <SearchablePicker
+                dataTestId="po-vendor-select"
+                value={selectedVendor}
+                onChange={(val) => {
+                  if (val === '__quick_create_vendor__') {
+                    handleOpenQuickVendorModal();
+                    return;
+                  }
+                  setSelectedVendor(val);
+                }}
+                options={[
+                  ...partyList.map((p) => ({
+                    value: p.name,
+                    label: p.name,
+                    code: p.code || undefined,
+                    group: p.partyType || undefined,
+                    subtitle: p.phoneNumber || undefined,
+                    searchText: `${p.name} ${p.code} ${p.partyType || ''} ${p.phoneNumber || ''} ${p.gstNumber || ''}`,
+                  })),
+                  {
+                    value: 'Apex Packaging & Boards',
+                    label: 'Apex Packaging & Boards',
+                    code: 'VND-001',
+                    group: 'Vendor',
+                  },
+                  {
+                    value: 'National Adhesives & Tapes',
+                    label: 'National Adhesives & Tapes',
+                    code: 'VND-002',
+                    group: 'Vendor',
+                  },
+                  ...(canQuickCreateVendor
+                    ? [
+                        {
+                          value: '__quick_create_vendor__',
+                          label: '+ Create New Vendor / Supplier...',
+                          group: 'Action',
+                        },
+                      ]
+                    : []),
+                ]}
+                emptyOptionLabel="Select vendor..."
+                placeholder="Select vendor..."
+                searchPlaceholder="Search vendor by name, code, or group..."
+                headerLabel="Select Vendor / Supplier"
+                allowClear
+                buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
+              />
             </div>
 
             {/* Purchase Date */}
@@ -820,56 +837,29 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           })()}
         </div>
 
-        {/* 2. Item Search Input */}
-        <div className="relative">
-          <div className="relative bg-white border border-[#e2e8f0] rounded-xl shadow-2xs">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={itemSearchQuery}
-              onFocus={() => setShowItemSuggestions(true)}
-              onChange={(e) => {
-                setItemSearchQuery(e.target.value);
-                setShowItemSuggestions(true);
-              }}
-              placeholder="Search item by name, code, or size..."
-              className="w-full pl-10 pr-9 py-2.5 text-xs bg-transparent text-slate-900 placeholder:text-slate-400 focus:outline-none"
-            />
-            {itemSearchQuery && (
-              <button
-                onClick={() => {
-                  setItemSearchQuery('');
-                  setShowItemSuggestions(false);
-                }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Autocomplete Suggestions */}
-          {showItemSuggestions && filteredItemCatalog.length > 0 && (
-            <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg z-20 max-h-60 overflow-y-auto divide-y divide-slate-100">
-              {filteredItemCatalog.map((item) => (
-                <div
-                  key={item.id}
-                  onClick={() => handleAddItemFromCatalog(item)}
-                  className="p-3 hover:bg-emerald-50/50 cursor-pointer flex items-center justify-between transition-colors"
-                >
-                  <div>
-                    <div className="text-xs font-bold text-slate-900">{item.name}</div>
-                    <div className="text-[11px] text-slate-400">
-                      {item.code} · Size: {item.size} · UoM: {item.uom}
-                    </div>
-                  </div>
-                  <span className="text-xs text-[#115e38] font-semibold flex items-center gap-1">
-                    <Plus className="w-3.5 h-3.5" /> Add
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
+        {/* 2. Item Search Picker */}
+        <div>
+          <SearchablePicker
+            value=""
+            onChange={(code) => {
+              const found = itemsList.find((it) => it.code === code);
+              if (found) handleAddItemFromCatalog(found);
+            }}
+            options={itemsList.map((item) => ({
+              value: item.code,
+              label: item.name,
+              code: item.code,
+              group: item.category || item.size || undefined,
+              subtitle: `Size: ${item.size} · UoM: ${item.uom}`,
+              meta: '+ Add',
+              searchText: `${item.name} ${item.code} ${item.size} ${item.category || ''} ${item.uom}`,
+            }))}
+            placeholder="Search item by name, code, or group to add..."
+            searchPlaceholder="Search item by name, SKU code, or group..."
+            headerLabel="Add Item to Purchase Order"
+            showValueAsPlaceholder
+            buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-[#e2e8f0] rounded-xl text-slate-700 text-left flex items-center justify-between gap-2 shadow-2xs hover:border-slate-300 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
+          />
         </div>
 
         {/* 3. Line Items Table */}
@@ -890,159 +880,38 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {lineItems.map((item) => (
                   <tr key={item.id} className="hover:bg-slate-50/50 transition-colors">
-                    {/* Item - Interactive with Change Item popover */}
-                    <td className="py-3 px-5 relative">
-                      <div
-                        onClick={() => {
-                          setChangingItemId(changingItemId === item.id ? null : item.id);
-                          setChangeItemSearch('');
+                    {/* Item - SearchablePicker to change line item */}
+                    <td className="py-3 px-5">
+                      <SearchablePicker
+                        value={item.itemCode}
+                        onChange={(code) => {
+                          const catItem = itemsList.find((it) => it.code === code);
+                          if (catItem) handleSelectReplacementItem(item.id, catItem);
                         }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            setChangingItemId(changingItemId === item.id ? null : item.id);
-                            setChangeItemSearch('');
-                          }
-                        }}
-                        tabIndex={0}
-                        role="button"
-                        aria-expanded={changingItemId === item.id}
-                        aria-label={`Change item: ${item.itemName}`}
-                        title="Click to change item"
-                        className={`group flex items-center justify-between gap-3 p-2 -m-2 rounded-xl cursor-pointer transition-all border ${
-                          changingItemId === item.id
-                            ? 'bg-emerald-50/80 border-[#115e38] ring-2 ring-[#115e38]/20 shadow-xs'
-                            : 'border-transparent hover:border-slate-300 hover:bg-slate-50/90'
-                        }`}
-                      >
-                        <div className="min-w-0 pr-1">
-                          <div className="font-bold text-slate-900 text-xs group-hover:text-[#115e38] transition-colors flex items-center gap-2">
-                            <span className="truncate">{item.itemName}</span>
-                            <span
-                              className={`text-[10px] font-semibold px-1.5 py-0.5 rounded transition-all shrink-0 ${
-                                changingItemId === item.id
-                                  ? 'bg-[#115e38] text-white'
-                                  : 'bg-emerald-100 text-[#115e38] opacity-0 group-hover:opacity-100'
-                              }`}
-                            >
-                              Change
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5 font-mono truncate">
-                            {item.itemCode} · {item.itemSize}
-                          </div>
-                        </div>
-                        <div
-                          className={`p-1.5 rounded-lg transition-colors shrink-0 ${
-                            changingItemId === item.id
-                              ? 'text-white bg-[#115e38]'
-                              : 'text-slate-400 group-hover:text-slate-700 group-hover:bg-slate-200/60'
-                          }`}
-                        >
-                          <ChevronsUpDown className="w-3.5 h-3.5" />
-                        </div>
-                      </div>
-
-                      {/* Dropdown Popover to Change Item */}
-                      {changingItemId === item.id && (
-                        <>
-                          <div
-                            className="fixed inset-0 z-20 cursor-default"
-                            onClick={() => setChangingItemId(null)}
-                          />
-                          <div className="absolute left-2 sm:left-4 top-full mt-2 w-84 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-2xl z-30 p-3 animate-in fade-in zoom-in-95 duration-100">
-                            {/* Popover Header */}
-                            <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
-                              <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
-                                <span>Select or Change Item</span>
-                                <span className="text-[10px] text-slate-400 font-normal font-mono">
-                                  ({itemsList.length} master items)
-                                </span>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setChangingItemId(null);
-                                }}
-                                className="text-slate-400 hover:text-slate-600 p-1 rounded-md hover:bg-slate-100 cursor-pointer transition-colors"
-                                title="Close"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                              </button>
+                        options={itemsList.map((catItem) => ({
+                          value: catItem.code,
+                          label: catItem.name,
+                          code: catItem.code,
+                          group: catItem.category || catItem.size || undefined,
+                          subtitle: `Size: ${catItem.size} · UoM: ${catItem.uom}`,
+                          searchText: `${catItem.name} ${catItem.code} ${catItem.size} ${catItem.category || ''} ${catItem.uom}`,
+                        }))}
+                        ariaLabel={`Change item: ${item.itemName}`}
+                        headerLabel="Select or Change Item"
+                        searchPlaceholder="Search by name, SKU code, or group..."
+                        size="sm"
+                        buttonClassName="w-full min-w-[200px] px-2.5 py-2 rounded-xl border border-transparent hover:border-slate-300 hover:bg-slate-50/90 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                        renderValue={() => (
+                          <div className="min-w-0">
+                            <div className="font-bold text-slate-900 text-xs truncate">
+                              {item.itemName}
                             </div>
-
-                            {/* Search inside popover */}
-                            <div className="relative mb-2.5">
-                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                              <input
-                                type="text"
-                                autoFocus
-                                value={changeItemSearch}
-                                onChange={(e) => setChangeItemSearch(e.target.value)}
-                                placeholder="Search by name, code, or size..."
-                                className="w-full pl-8 pr-7 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:bg-white"
-                              />
-                              {changeItemSearch && (
-                                <button
-                                  type="button"
-                                  onClick={() => setChangeItemSearch('')}
-                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                                >
-                                  <X className="w-3 h-3" />
-                                </button>
-                              )}
-                            </div>
-
-                            {/* Items List */}
-                            <div className="max-h-60 overflow-y-auto divide-y divide-slate-100 pr-1">
-                              {filteredChangeItems.length > 0 ? (
-                                filteredChangeItems.map((catItem) => {
-                                  const isCurrent = catItem.code === item.itemCode;
-                                  return (
-                                    <div
-                                      key={catItem.id}
-                                      onClick={() => handleSelectReplacementItem(item.id, catItem)}
-                                      className={`p-2.5 rounded-lg cursor-pointer flex items-center justify-between text-xs transition-colors ${
-                                        isCurrent
-                                          ? 'bg-emerald-50/80 text-[#115e38] font-semibold'
-                                          : 'hover:bg-slate-50 text-slate-700'
-                                      }`}
-                                    >
-                                      <div className="min-w-0 pr-2">
-                                        <div className="font-bold text-slate-900 flex items-center gap-1.5">
-                                          <span className="truncate">{catItem.name}</span>
-                                          {isCurrent && (
-                                            <span className="text-[10px] bg-[#115e38] text-white px-1.5 py-0.2 rounded font-semibold shrink-0">
-                                              Current
-                                            </span>
-                                          )}
-                                        </div>
-                                        <div className="text-[11px] text-slate-400 font-mono mt-0.5 truncate">
-                                          {catItem.code} · Size: {catItem.size} · UoM: {catItem.uom}
-                                        </div>
-                                      </div>
-                                      <div className="shrink-0 flex items-center gap-1">
-                                        {isCurrent ? (
-                                          <Check className="w-4 h-4 text-[#115e38]" />
-                                        ) : (
-                                          <span className="text-[11px] font-semibold text-[#115e38] hover:underline bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200/60">
-                                            Select
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  );
-                                })
-                              ) : (
-                                <div className="py-6 text-center text-xs text-slate-400">
-                                  No items match &quot;{changeItemSearch}&quot;.
-                                </div>
-                              )}
+                            <div className="text-[11px] text-slate-400 mt-0.5 font-mono truncate">
+                              {item.itemCode} · {item.itemSize}
                             </div>
                           </div>
-                        </>
-                      )}
+                        )}
+                      />
                     </td>
 
                     {/* Rate */}
@@ -1081,18 +950,19 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
 
                     {/* UOM */}
                     <td className="py-3 px-5 whitespace-nowrap">
-                      <select
+                      <SearchablePicker
                         value={item.uom}
-                        onChange={(e) => handleUpdateItemUom(item.id, e.target.value)}
-                        className="px-2.5 py-1 bg-white border border-[#e2e8f0] rounded-lg text-xs text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
-                      >
-                        <option value="ROLL">ROLL</option>
-                        <option value="SHEET">SHEET</option>
-                        <option value="PIECE">PIECE</option>
-                        <option value="KG">KG</option>
-                        <option value="BOX">BOX</option>
-                        <option value="MTR">MTR</option>
-                      </select>
+                        onChange={(val) => handleUpdateItemUom(item.id, val)}
+                        options={['ROLL', 'SHEET', 'PIECE', 'KG', 'BOX', 'MTR'].map((u) => ({
+                          value: u,
+                          label: u,
+                        }))}
+                        ariaLabel={`UOM for ${item.itemName}`}
+                        searchPlaceholder="Search unit..."
+                        headerLabel="Select UOM"
+                        size="sm"
+                        className="w-28"
+                      />
                     </td>
 
                     {/* Qty */}

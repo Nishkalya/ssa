@@ -28,6 +28,7 @@ import {
   normalizeInventoryIsoDate,
   normalizeInventorySku,
 } from '../utils/inventoryLedger';
+import { SearchablePicker } from './SearchablePicker';
 import { formatIndianINR, formatIndianNumber } from '../utils/reports';
 import { RecordMovementModal } from './RecordMovementModal';
 import { InventoryEntryDetailModal } from './InventoryEntryDetailModal';
@@ -881,22 +882,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
               Item <span className="text-rose-600">*</span>
             </label>
             <div className="flex items-center gap-1.5">
-              <select
+              <SearchablePicker
                 id="item-ledger-select"
                 value={effectiveItemCode}
-                onChange={(e) => setSelectedItemCode(e.target.value)}
-                className="flex-1 min-h-[42px] px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#084c35]"
-              >
-                {snapshot.stockLedgerRows.length === 0 ? (
-                  <option value="">No items in catalog</option>
-                ) : (
-                  snapshot.stockLedgerRows.map((row) => (
-                    <option key={row.itemId} value={row.code}>
-                      {row.code} - {row.itemName}
-                    </option>
-                  ))
-                )}
-              </select>
+                onChange={(val) => setSelectedItemCode(val)}
+                options={snapshot.stockLedgerRows.map((row) => ({
+                  value: row.code,
+                  label: row.itemName,
+                  code: row.code,
+                  group: row.category || undefined,
+                  meta: `Bal: ${row.currentBalance} ${row.uom}`,
+                  searchText: `${row.code} ${row.itemName} ${row.category || ''} ${row.uom}`,
+                }))}
+                placeholder={snapshot.stockLedgerRows.length === 0 ? 'No items in catalog' : 'Select item...'}
+                searchPlaceholder="Search item by name, SKU code, or group..."
+                headerLabel="Select Item"
+                disabled={snapshot.stockLedgerRows.length === 0}
+                className="flex-1 min-w-0"
+                buttonClassName="w-full min-h-[44px] sm:min-h-[42px] px-3 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#084c35] cursor-pointer"
+              />
               {snapshot.stockLedgerRows.length > 0 && (
                 <button
                   type="button"

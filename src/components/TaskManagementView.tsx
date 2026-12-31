@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
+import { SearchablePicker } from './SearchablePicker';
 import {
   Plus,
   Bell,
@@ -797,19 +798,25 @@ export const TaskManagementView: React.FC<TaskManagementViewProps> = ({
           </div>
 
           {/* Filter by Employee */}
-          <select
-            aria-label="Filter by employee"
+          <SearchablePicker
+            ariaLabel="Filter by employee"
             value={employeeFilter}
-            onChange={(e) => setEmployeeFilter(e.target.value)}
-            className="px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#115e38] cursor-pointer"
-          >
-            <option value="">All Employees</option>
-            {employees.map((emp) => (
-              <option key={emp.id} value={emp.id}>
-                {emp.name} ({emp.role})
-              </option>
-            ))}
-          </select>
+            onChange={(val) => setEmployeeFilter(val)}
+            options={employees.map((emp) => ({
+              value: emp.id,
+              label: emp.name,
+              code: emp.userId,
+              group: emp.role,
+              searchText: `${emp.name} ${emp.userId} ${emp.role}`,
+            }))}
+            emptyOptionLabel="All Employees"
+            placeholder="All Employees"
+            searchPlaceholder="Search employee..."
+            headerLabel="Filter by Employee"
+            allowClear
+            size="sm"
+            className="min-w-[165px]"
+          />
 
           {/* Filter by Department */}
           <select

@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { SearchablePicker } from '../SearchablePicker';
 import {
   ShoppingCart,
   Plus,
@@ -255,19 +256,23 @@ export const PrivatePurchaseTab: React.FC<PrivatePurchaseTabProps> = ({
                 <label htmlFor="ppur-supplier" className="block text-[11px] font-semibold text-slate-700 mb-1">
                   Private Supplier <span className="text-rose-600">*</span>
                 </label>
-                <select
+                <SearchablePicker
                   id="ppur-supplier"
                   value={supplierId || state.suppliers[0]?.id || ''}
-                  onChange={(e) => setSupplierId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-orange-500"
-                >
-                  <option value="">-- Select Private Supplier --</option>
-                  {state.suppliers.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.supplierName}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(val) => setSupplierId(val)}
+                  options={state.suppliers.map((s) => ({
+                    value: s.id,
+                    label: s.supplierName,
+                    subtitle: s.mobileNumber || undefined,
+                    group: 'Private Supplier',
+                    searchText: `${s.supplierName} ${s.mobileNumber || ''}`,
+                  }))}
+                  emptyOptionLabel="-- Select Private Supplier --"
+                  placeholder="-- Select Private Supplier --"
+                  searchPlaceholder="Search private supplier..."
+                  headerLabel="Select Private Supplier"
+                  size="sm"
+                />
               </div>
 
               <div>
@@ -328,19 +333,24 @@ export const PrivatePurchaseTab: React.FC<PrivatePurchaseTabProps> = ({
                     {lines.map((line, index) => (
                       <tr key={line.key}>
                         <td className="py-2 px-3">
-                          <select
-                            aria-label={`Purchase item row ${index + 1}`}
+                          <SearchablePicker
+                            ariaLabel={`Purchase item row ${index + 1}`}
                             value={line.itemId}
-                            onChange={(e) => handleSelectLineItem(line.key, e.target.value)}
-                            className="w-full px-2.5 py-1.5 text-xs bg-white border border-slate-300 rounded-md focus:outline-none focus:ring-1 focus:ring-orange-500"
-                          >
-                            <option value="">-- Select Item --</option>
-                            {state.items.map((item) => (
-                              <option key={item.id} value={item.id}>
-                                {item.itemCode} — {item.itemName} ({item.unit})
-                              </option>
-                            ))}
-                          </select>
+                            onChange={(val) => handleSelectLineItem(line.key, val)}
+                            options={state.items.map((item) => ({
+                              value: item.id,
+                              label: item.itemName,
+                              code: item.itemCode,
+                              group: item.category || undefined,
+                              meta: item.unit,
+                              searchText: `${item.itemCode} ${item.itemName} ${item.category || ''} ${item.unit}`,
+                            }))}
+                            emptyOptionLabel="-- Select Item --"
+                            placeholder="-- Select Item --"
+                            searchPlaceholder="Search item by name, code, or group..."
+                            headerLabel="Select Private Item"
+                            size="sm"
+                          />
                         </td>
                         <td className="py-2 px-3">
                           <input

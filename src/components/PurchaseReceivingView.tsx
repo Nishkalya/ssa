@@ -34,6 +34,7 @@ import {
   normalizeVendorName,
   validateGrnSubmission,
 } from '../utils/purchaseOrders';
+import { SearchablePicker } from './SearchablePicker';
 import {
   fetchErpStoreFromSupabase,
   syncErpStoreToSupabase,
@@ -1173,35 +1174,37 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                   </span>
                 )}
               </div>
-              <div className="relative">
-                <select
-                  aria-label="Vendor / Party Name"
-                  value={isVendorLocked ? lockedVendorName : selectedVendor}
-                  disabled={isVendorLocked}
-                  onChange={(e) => {
-                    if (isVendorLocked) return;
-                    setSelectedVendor(e.target.value);
-                    setFormError(null);
-                  }}
-                  className={`w-full px-3.5 py-2.5 text-xs border rounded-xl appearance-none pr-9 focus:outline-none focus:ring-1 focus:ring-[#115e38] ${
-                    isVendorLocked
-                      ? 'bg-emerald-50/50 border-emerald-200 text-slate-900 font-semibold cursor-not-allowed'
-                      : 'bg-white border-[#e2e8f0] text-slate-700 cursor-pointer'
-                  }`}
-                >
-                  <option value="">Auto-filled on PO select or pick vendor...</option>
-                  {vendorDropdownOptions.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                {isVendorLocked ? (
-                  <Lock className="w-3.5 h-3.5 text-[#115e38] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                ) : (
-                  <ChevronsUpDown className="w-4 h-4 text-slate-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                )}
-              </div>
+              <SearchablePicker
+                ariaLabel="Vendor / Party Name"
+                value={isVendorLocked ? lockedVendorName : selectedVendor}
+                disabled={isVendorLocked}
+                onChange={(val) => {
+                  if (isVendorLocked) return;
+                  setSelectedVendor(val);
+                  setFormError(null);
+                }}
+                options={vendorDropdownOptions.map((opt) => {
+                  const party = partyList.find((p) => p.name === opt.value);
+                  return {
+                    value: opt.value,
+                    label: opt.label,
+                    code: party?.code || undefined,
+                    group: party?.partyType || undefined,
+                    subtitle: party?.phoneNumber || undefined,
+                    searchText: `${opt.label} ${opt.value} ${party?.code || ''} ${party?.partyType || ''}`,
+                  };
+                })}
+                emptyOptionLabel="Auto-filled on PO select or pick vendor..."
+                placeholder="Auto-filled on PO select or pick vendor..."
+                searchPlaceholder="Search vendor by name, code, or group..."
+                headerLabel="Select Vendor / Party"
+                allowClear={!isVendorLocked}
+                buttonClassName={`w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs border rounded-xl text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-1 focus:ring-[#115e38] ${
+                  isVendorLocked
+                    ? 'bg-emerald-50/50 border-emerald-200 text-slate-900 font-semibold cursor-not-allowed'
+                    : 'bg-white border-[#e2e8f0] text-slate-700 cursor-pointer'
+                }`}
+              />
             </div>
 
             <div>
@@ -1311,26 +1314,31 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                   >
                     Target Customer / Recipient Party
                   </label>
-                  <select
+                  <SearchablePicker
                     id="grn-target-customer"
                     value={targetCustomerName}
-                    onChange={(e) => {
-                      const val = e.target.value;
+                    onChange={(val) => {
                       setTargetCustomerName(val);
                       const party = partyList.find((p) => p.name === val);
                       if (party?.address) {
                         setTargetDeliveryAddress(party.address);
                       }
                     }}
-                    className="w-full px-3.5 py-2.5 text-xs bg-white border border-blue-200 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer"
-                  >
-                    <option value="">Select recipient customer...</option>
-                    {partyList.map((p) => (
-                      <option key={p.id} value={p.name}>
-                        {p.name} ({p.code} · {p.partyType})
-                      </option>
-                    ))}
-                  </select>
+                    options={partyList.map((p) => ({
+                      value: p.name,
+                      label: p.name,
+                      code: p.code || undefined,
+                      group: p.partyType || undefined,
+                      subtitle: p.phoneNumber || undefined,
+                      searchText: `${p.name} ${p.code} ${p.partyType || ''} ${p.phoneNumber || ''}`,
+                    }))}
+                    emptyOptionLabel="Select recipient customer..."
+                    placeholder="Select recipient customer..."
+                    searchPlaceholder="Search customer by name, code, or group..."
+                    headerLabel="Select Target Customer"
+                    allowClear
+                    buttonClassName="w-full min-h-[44px] sm:min-h-[40px] px-3.5 py-2 text-xs bg-white border border-blue-200 rounded-xl text-slate-900 text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-1 focus:ring-blue-600 cursor-pointer"
+                  />
                 </div>
 
                 <div>
@@ -1708,46 +1716,26 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                 </button>
               </div>
               <div className="p-4 space-y-3">
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    autoFocus
-                    value={extraItemSearch}
-                    onChange={(e) => setExtraItemSearch(e.target.value)}
-                    placeholder="Search item by name, code, or size..."
-                    className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-1 focus:ring-[#115e38] focus:bg-white"
-                  />
-                </div>
-                <div className="max-h-64 overflow-y-auto divide-y divide-slate-100">
-                  {itemsList
-                    .filter((item) => {
-                      const q = extraItemSearch.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        item.name.toLowerCase().includes(q) ||
-                        item.code.toLowerCase().includes(q) ||
-                        item.size.toLowerCase().includes(q)
-                      );
-                    })
-                    .map((item) => (
-                      <div
-                        key={item.id}
-                        onClick={() => handleAddExtraItem(item)}
-                        className="p-2.5 hover:bg-emerald-50/50 cursor-pointer flex items-center justify-between text-xs rounded-lg"
-                      >
-                        <div>
-                          <div className="font-bold text-slate-900">{item.name}</div>
-                          <div className="text-[11px] text-slate-400 font-mono">
-                            {item.code} · Size: {item.size} · UoM: {item.uom}
-                          </div>
-                        </div>
-                        <span className="text-xs font-semibold text-[#115e38] flex items-center gap-1">
-                          <Plus className="w-3.5 h-3.5" /> Add
-                        </span>
-                      </div>
-                    ))}
-                </div>
+                <SearchablePicker
+                  value=""
+                  onChange={(code) => {
+                    const found = itemsList.find((it) => it.code === code);
+                    if (found) handleAddExtraItem(found);
+                  }}
+                  options={itemsList.map((item) => ({
+                    value: item.code,
+                    label: item.name,
+                    code: item.code,
+                    group: item.category || item.size || undefined,
+                    subtitle: `Size: ${item.size} · UoM: ${item.uom}`,
+                    meta: '+ Add',
+                    searchText: `${item.name} ${item.code} ${item.size} ${item.category || ''} ${item.uom}`,
+                  }))}
+                  placeholder="Select extra item to add..."
+                  searchPlaceholder="Search item by name, SKU code, or group..."
+                  headerLabel="Add Extra Material / Item"
+                  showValueAsPlaceholder
+                />
               </div>
             </div>
           </div>
