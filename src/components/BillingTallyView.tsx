@@ -40,11 +40,13 @@ import {
   buildLocalBillingVouchers,
   calculateBillingTallyMetrics,
   canPunchBillingRow,
-  DUPLICATE_TALLY_VOUCHER_MESSAGE,
   findExistingTallyVoucher,
+  formatDisplayDateDMY,
+  formatDuplicateTallyMessage,
   generateTallyJsonPackage,
   generateTallyPrimeXml,
   normalizeCloudErpPayload,
+  normalizeVoucherNo,
   reconcileLocalWithCloudErp,
 } from '../utils/billingTally';
 import {
@@ -88,7 +90,9 @@ interface BillingTallyViewProps {
   currentUser: ERPUser;
   onUpdateCloudConfig: (next: CloudErpConnectionConfig) => void;
   onUpdateCloudRecords: (records: CloudErpVoucherRecord[]) => void;
-  onVerifyVoucher: (row: BillingReconciliationRow) => void;
+  onVerifyVoucher: (
+    row: BillingReconciliationRow
+  ) => Promise<{ ok: boolean; error?: string } | void> | { ok: boolean; error?: string } | void;
   onPunchVouchers: (rows: BillingReconciliationRow[], exportFormat: 'xml' | 'json') => void;
   onRefreshData: () => Promise<void> | void;
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
@@ -691,15 +695,18 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
 
   const handlePunchFromModal = async (row: BillingReconciliationRow) => {
     const duplicateVoucher =
-      row.duplicateInTally ||
-      (cloudRecords.length > 0 ? Boolean(findExistingTallyVoucher(row.local, cloudRecords)) : false);
-    if (duplicateVoucher) {
+      cloudRecords.length > 0 ? findExistingTallyVoucher(row.local, cloudRecords) : null;
+    if (row.duplicateInTally || duplicateVoucher) {
+      const dupMsg = formatDuplicateTallyMessage(
+        duplicateVoucher?.voucherNo || row.cloud?.voucherNo || row.local.voucherNo,
+        duplicateVoucher?.date || row.cloud?.date || row.local.date
+      );
       setModalPunchFeedback({
         state: 'error',
-        message: DUPLICATE_TALLY_VOUCHER_MESSAGE,
+        message: dupMsg,
         detail: 'A Tally voucher with the same normalized number and date already exists.',
       });
-      onNotify?.('warning', DUPLICATE_TALLY_VOUCHER_MESSAGE);
+      onNotify?.('warning', dupMsg);
       return;
     }
 
@@ -1463,19 +1470,43 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                       {/* Reconciliation Check */}
                       <td className="py-3 px-3 align-top">
                         {!cloudConfig.connected ? (
-                          <div className="text-[11px] text-slate-500">
-                            <div className="font-medium text-slate-700">Local ERP Ready</div>
-                            <div className="text-[10px] text-slate-400 mt-0.5">
-                              {canConfigureDeveloperSettings
-                                ? 'Cloud feed not connected'
-                                : 'Verify line items in modal'}
+                          <div className="text-[11px] text-slate-600">
+                            <div className="font-medium text-amber-800">
+                              {effectiveCloudConfig.lastError &&
+                              /timeout|timed out/i.test(effectiveCloudConfig.lastError)
+                                ? 'Timeout'
+                                : effectiveCloudConfig.lastError &&
+                                  /company not loaded/i.test(effectiveCloudConfig.lastError)
+                                ? 'Company not loaded'
+                                : 'Tally not connected'}
+                            </div>
+                            <div className="text-[10px] text-slate-500 mt-0.5 line-clamp-2 max-w-[230px]">
+                              {syncDiagnostic && !syncDiagnostic.ok
+                                ? syncDiagnostic.summary
+                                : effectiveCloudConfig.lastError ||
+                                  'Open invoice to review line items & verify'}
+                            </div>
+                          </div>
+                        ) : row.duplicateInTally ? (
+                          <div className="flex items-start gap-1.5 text-amber-800">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600" />
+                            <div>
+                              <div className="text-[11px] font-semibold">
+                                {formatDuplicateTallyMessage(
+                                  row.cloud?.voucherNo || row.local.voucherNo,
+                                  row.cloud?.date || row.local.date
+                                )}
+                              </div>
+                              <div className="text-[10px] text-amber-700/90 mt-0.5">
+                                Duplicate punch blocked
+                              </div>
                             </div>
                           </div>
                         ) : row.matchState === 'Matched' ? (
                           <div className="flex items-start gap-1.5 text-[#115e38]">
                             <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                             <div>
-                              <div className="text-[11px] font-semibold">Matched with Cloud</div>
+                              <div className="text-[11px] font-semibold">Matched with Tally</div>
                               <div className="text-[10px] font-mono text-slate-500 mt-0.5">
                                 {row.cloud?.voucherNo} · {formatINR(row.cloud?.totalAmount || 0)}
                               </div>
@@ -1485,9 +1516,23 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                           <div className="flex items-start gap-1.5 text-rose-700">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                             <div>
-                              <div className="text-[11px] font-semibold">Missing in Cloud</div>
-                              <div className="text-[10px] text-rose-600/80 mt-0.5">
-                                Review invoice before punching
+                              <div className="text-[11px] font-semibold">
+                                {row.diffs.length > 1
+                                  ? `Partial match (${row.diffs.length - 1} diff${row.diffs.length - 1 === 1 ? '' : 's'})`
+                                  : `Invoice ${normalizeVoucherNo(row.local.voucherNo) || row.local.voucherNo} not in Tally`}
+                              </div>
+                              <div className="text-[10px] text-rose-700/90 mt-0.5 max-w-[240px]">
+                                {row.diffs.length > 1
+                                  ? row.diffs
+                                      .filter((d) => d.field !== 'Invoice Number')
+                                      .slice(0, 2)
+                                      .map((d) =>
+                                        d.delta !== undefined
+                                          ? `${d.field} ${d.delta > 0 ? '+' : ''}₹${d.delta.toFixed(0)}`
+                                          : `${d.field}: ${d.cloudValue}`
+                                      )
+                                      .join(' · ')
+                                  : `No voucher ${normalizeVoucherNo(row.local.voucherNo) || row.local.voucherNo} on ${formatDisplayDateDMY(row.local.date)}`}
                               </div>
                             </div>
                           </div>
@@ -2020,6 +2065,9 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           totalRows={inspectedNavList.length}
           tallyCompanyName={effectiveCloudConfig.tallyCompanyName || 'Shobhit Enterprises'}
           cloudConnected={effectiveCloudConfig.connected}
+          cloudRecords={cloudRecords}
+          syncDiagnostic={syncDiagnostic}
+          lastError={effectiveCloudConfig.lastError}
           providerName={effectiveCloudConfig.providerName || 'Shobhit TallyCloud'}
           isPushingTally={isPushingTally}
           punchFeedback={modalPunchFeedback}
@@ -2028,9 +2076,12 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           canDownload={canDownloadBilling}
           onClose={handleCloseInvoiceModal}
           onNavigateRow={handleNavigateModalRow}
-          onVerifyVoucher={(row) => {
-            onVerifyVoucher(row);
-            setModalPunchFeedback(IDLE_PUNCH_FEEDBACK);
+          onVerifyVoucher={async (row) => {
+            const res = await onVerifyVoucher(row);
+            if (!res || res.ok !== false) {
+              setModalPunchFeedback(IDLE_PUNCH_FEEDBACK);
+            }
+            return res;
           }}
           onPunchRow={handlePunchFromModal}
           onDownloadRowFile={handleDownloadRowFile}

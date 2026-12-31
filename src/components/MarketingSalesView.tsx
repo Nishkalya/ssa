@@ -37,7 +37,7 @@ import {
   getTodayIsoDate,
   validateMarketingInvoiceInput,
   validateMarketingPayment,
-  validateStockIssue,
+  validateStockIssueBatch,
 } from '../utils/marketingSales';
 import { hasPermission } from '../utils/permissions';
 
@@ -52,6 +52,7 @@ interface MarketingSalesViewProps {
   onCreateInvoice: (input: CreateMarketingInvoiceInput) => { ok: boolean; error?: string };
   onRecordPayment: (input: RecordMarketingPaymentInput) => { ok: boolean; error?: string };
   onIssueStock: (input: IssueStockInput) => { ok: boolean; error?: string };
+  onIssueStockBatch?: (inputs: IssueStockInput[]) => { ok: boolean; error?: string; count?: number };
   onReturnStock: (params: {
     employeeId: string;
     itemCode: string;
@@ -60,6 +61,12 @@ interface MarketingSalesViewProps {
     uom: string;
     quantity: number;
   }) => { ok: boolean; error?: string };
+}
+
+interface DraftAllocItem {
+  itemId: string;
+  itemCode: string;
+  qty: string;
 }
 
 interface DraftLine {
@@ -83,6 +90,7 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
   onCreateInvoice,
   onRecordPayment,
   onIssueStock,
+  onIssueStockBatch,
   onReturnStock,
 }) => {
   const canAddMarketing = hasPermission(currentUser, 'marketing_sales.workspace.add');
@@ -90,10 +98,10 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
 
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Self-Allocate modal state
+  // Self-Allocate modal state (supports multiple items + quick search trigger)
   const [isSelfAllocateOpen, setIsSelfAllocateOpen] = useState(false);
-  const [allocItemId, setAllocItemId] = useState('');
-  const [allocQty, setAllocQty] = useState('');
+  const [allocItems, setAllocItems] = useState<DraftAllocItem[]>([]);
+  const [allocPickerOpenSignal, setAllocPickerOpenSignal] = useState(0);
   const [allocDate, setAllocDate] = useState(getTodayIsoDate());
   const [allocNotes, setAllocNotes] = useState('');
   const [allocError, setAllocError] = useState<string | null>(null);
@@ -345,56 +353,130 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
     [itemsList]
   );
 
-  const selectedAllocItem = useMemo(
-    () => activeMasterItems.find((i) => i.id === allocItemId) || null,
-    [activeMasterItems, allocItemId]
+  const allocItemMap = useMemo(() => {
+    const map = new Map<string, ItemRecord>();
+    for (const item of activeMasterItems) {
+      map.set(item.id, item);
+    }
+    return map;
+  }, [activeMasterItems]);
+
+  const allocItemIdsSet = useMemo(
+    () => new Set(allocItems.map((entry) => entry.itemId)),
+    [allocItems]
   );
 
-  const allocItemCode = selectedAllocItem ? selectedAllocItem.code.trim().toUpperCase() : '';
-  const mainStockForAlloc = allocItemCode ? Math.max(0, Number(warehouseStock[allocItemCode] ?? 0)) : 0;
+  const totalAllocUnits = useMemo(
+    () =>
+      Number(
+        allocItems
+          .reduce((sum, entry) => {
+            const q = Number(entry.qty);
+            return sum + (Number.isFinite(q) && q > 0 ? q : 0);
+          }, 0)
+          .toFixed(2)
+      ),
+    [allocItems]
+  );
 
   const handleOpenSelfAllocate = () => {
-    if (activeMasterItems.length > 0) {
-      setAllocItemId(activeMasterItems[0].id);
-    }
-    setAllocQty('');
+    const preferred =
+      activeMasterItems.find((it) => Number(warehouseStock[it.code.trim().toUpperCase()] ?? 0) > 0) ||
+      activeMasterItems[0];
+    setAllocItems(
+      preferred
+        ? [{ itemId: preferred.id, itemCode: preferred.code.trim().toUpperCase(), qty: '1' }]
+        : []
+    );
     setAllocDate(getTodayIsoDate());
     setAllocNotes('');
     setAllocError(null);
     setIsSelfAllocateOpen(true);
   };
 
+  const handleAddAllocItem = (itemId: string) => {
+    if (!itemId) return;
+    const found = allocItemMap.get(itemId);
+    if (!found) return;
+    setAllocError(null);
+    setAllocItems((prev) => {
+      if (prev.some((entry) => entry.itemId === itemId)) {
+        return prev;
+      }
+      return [
+        ...prev,
+        {
+          itemId: found.id,
+          itemCode: found.code.trim().toUpperCase(),
+          qty: '1',
+        },
+      ];
+    });
+  };
+
+  const handleUpdateAllocItemQty = (itemId: string, qty: string) => {
+    setAllocError(null);
+    setAllocItems((prev) =>
+      prev.map((entry) => (entry.itemId === itemId ? { ...entry, qty } : entry))
+    );
+  };
+
+  const handleRemoveAllocItem = (itemId: string) => {
+    setAllocError(null);
+    setAllocItems((prev) => prev.filter((entry) => entry.itemId !== itemId));
+  };
+
   const handleConfirmSelfAllocate = (e: React.FormEvent) => {
     e.preventDefault();
     setAllocError(null);
-    if (!selectedAllocItem) {
-      setAllocError('Please select a master item.');
+
+    if (allocItems.length === 0) {
+      setAllocError('Search and select at least one master item to allocate.');
       return;
     }
-    const qtyNum = Number(allocQty);
-    const payload: IssueStockInput = {
-      employeeId: currentUser.id,
-      itemId: selectedAllocItem.id,
-      itemCode: selectedAllocItem.code,
-      itemName: selectedAllocItem.name,
-      itemSize: selectedAllocItem.size,
-      uom: selectedAllocItem.uom,
-      quantity: qtyNum,
-      issueDate: allocDate,
-      notes: allocNotes.trim() || 'Self-allocated by employee',
-      allowMainStockOverride: false,
-    };
 
-    const validation = validateStockIssue(payload, warehouseStock);
+    const payloads: IssueStockInput[] = [];
+    for (const entry of allocItems) {
+      const item = allocItemMap.get(entry.itemId);
+      if (!item) {
+        setAllocError('One of the selected items is no longer available.');
+        return;
+      }
+      const qtyNum = Number(entry.qty);
+      payloads.push({
+        employeeId: currentUser.id,
+        itemId: item.id,
+        itemCode: item.code,
+        itemName: item.name,
+        itemSize: item.size,
+        uom: item.uom,
+        quantity: qtyNum,
+        issueDate: allocDate,
+        notes: allocNotes.trim() || 'Self-allocated by employee',
+        allowMainStockOverride: false,
+      });
+    }
+
+    const validation = validateStockIssueBatch(payloads, warehouseStock);
     if (!validation.valid) {
       setAllocError(validation.error || 'Invalid stock allocation.');
       return;
     }
 
-    const res = onIssueStock(payload);
-    if (!res.ok) {
-      setAllocError(res.error || 'Failed to allocate stock.');
-      return;
+    if (onIssueStockBatch) {
+      const res = onIssueStockBatch(payloads);
+      if (!res.ok) {
+        setAllocError(res.error || 'Failed to allocate stock.');
+        return;
+      }
+    } else {
+      for (const payload of payloads) {
+        const res = onIssueStock(payload);
+        if (!res.ok) {
+          setAllocError(res.error || 'Failed to allocate stock.');
+          return;
+        }
+      }
     }
 
     setIsSelfAllocateOpen(false);
@@ -1430,7 +1512,7 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
           aria-modal="true"
           aria-labelledby="self-allocate-modal-title"
         >
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-lg max-h-[92vh] flex flex-col overflow-hidden">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-2">
               <div>
                 <h3
@@ -1440,7 +1522,7 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                   Self-Allocate Stock
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Take stock directly from available main warehouse inventory.
+                  Search and pick one or more items to allocate from main warehouse inventory.
                 </p>
               </div>
               <button
@@ -1461,68 +1543,176 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Select Master Item *
-                </label>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-slate-700">
+                    Select Master Items *
+                  </label>
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-semibold text-emerald-700 tabular-nums">
+                      {allocItems.length} item{allocItems.length === 1 ? '' : 's'} selected
+                    </span>
+                    {allocItems.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAllocItems([]);
+                          setAllocError(null);
+                        }}
+                        className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        Clear all
+                      </button>
+                    )}
+                  </div>
+                </div>
                 {activeMasterItems.length === 0 ? (
                   <div className="text-xs text-rose-600">No active items found in master catalog.</div>
                 ) : (
-                  <SearchablePicker
-                    required
-                    value={allocItemId}
-                    onChange={(val) => {
-                      setAllocItemId(val);
-                      setAllocError(null);
-                    }}
-                    options={activeMasterItems.map((it) => {
-                      const code = it.code.trim().toUpperCase();
-                      const avail = Math.max(0, Number(warehouseStock[code] ?? 0));
-                      return {
-                        value: it.id,
-                        label: it.name,
-                        code: it.code,
-                        group: it.category || it.size || undefined,
-                        meta: `Avail: ${avail} ${it.uom}`,
-                        searchText: `${it.name} ${it.code} ${it.category || ''} ${it.size || ''} ${it.uom}`,
-                      };
-                    })}
-                    ariaLabel="Select Master Item"
-                    placeholder="Select master item..."
-                    searchPlaceholder="Search item by name, SKU code, or group..."
-                    headerLabel="Select Master Item"
-                  />
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <SearchablePicker
+                      className="flex-1 min-w-0"
+                      value=""
+                      onChange={handleAddAllocItem}
+                      closeOnSelect={false}
+                      showValueAsPlaceholder
+                      openSignal={allocPickerOpenSignal}
+                      options={activeMasterItems.map((it) => {
+                        const code = it.code.trim().toUpperCase();
+                        const avail = Math.max(0, Number(warehouseStock[code] ?? 0));
+                        const added = allocItemIdsSet.has(it.id);
+                        return {
+                          value: it.id,
+                          label: it.name,
+                          code: it.code,
+                          group: it.category || it.size || undefined,
+                          meta: added ? `Added · Avail: ${avail} ${it.uom}` : `Avail: ${avail} ${it.uom}`,
+                          searchText: `${it.name} ${it.code} ${it.category || ''} ${it.size || ''} ${it.uom}`,
+                        };
+                      })}
+                      ariaLabel="Select Master Items"
+                      placeholder="Select master item to add..."
+                      searchPlaceholder="Search item by name, SKU code, or group..."
+                      headerLabel="Search & Add Master Items"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setAllocPickerOpenSignal((n) => n + 1)}
+                      data-testid="self-allocate-search-btn"
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] sm:min-h-[40px] px-4 py-2 rounded-xl bg-[#115e38] hover:bg-[#0d4a2c] text-white text-xs sm:text-sm font-semibold shrink-0 transition-colors cursor-pointer"
+                    >
+                      <Search className="w-4 h-4 shrink-0" />
+                      <span>Search Items</span>
+                    </button>
+                  </div>
                 )}
               </div>
 
-              {selectedAllocItem && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-3.5 py-2.5 text-xs flex items-center justify-between text-emerald-900">
-                  <span>
-                    Main Warehouse Stock for <span className="font-mono font-bold">{selectedAllocItem.code}</span>
-                  </span>
-                  <span className="font-bold tabular-nums">{mainStockForAlloc} {selectedAllocItem.uom}</span>
-                </div>
-              )}
+              {/* Multiple Items Flex Cards */}
+              <div className="space-y-2">
+                {allocItems.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-6 text-center text-xs text-slate-500">
+                    No items selected yet. Click <span className="font-semibold text-slate-700">Search Items</span> above to pick multiple items.
+                  </div>
+                ) : (
+                  <div
+                    className="flex flex-wrap gap-2.5"
+                    data-testid="self-allocate-items-flex"
+                  >
+                    {allocItems.map((entry) => {
+                      const item = allocItemMap.get(entry.itemId);
+                      if (!item) return null;
+                      const code = item.code.trim().toUpperCase();
+                      const avail = Math.max(0, Number(warehouseStock[code] ?? 0));
+                      const qtyNum = Number(entry.qty);
+                      const overStock = Number.isFinite(qtyNum) && qtyNum > avail;
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Allocation Quantity *
-                  </label>
-                  <input
-                    type="number"
-                    step="any"
-                    min="0.01"
-                    required
-                    value={allocQty}
-                    onChange={(e) => {
-                      setAllocQty(e.target.value);
-                      setAllocError(null);
-                    }}
-                    placeholder="Enter units"
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm tabular-nums"
-                  />
-                </div>
+                      return (
+                        <div
+                          key={entry.itemId}
+                          className={`basis-full sm:basis-[calc(50%-0.3125rem)] sm:grow-0 shrink-0 max-w-full rounded-xl border p-3 flex flex-col justify-between gap-2.5 transition-colors ${
+                            overStock || avail === 0
+                              ? 'border-rose-200 bg-rose-50/40'
+                              : 'border-emerald-200/80 bg-emerald-50/30'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-900 truncate">
+                                {item.name}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                <span className="font-mono text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600">
+                                  {item.code}
+                                </span>
+                                {item.size && (
+                                  <span className="text-[10px] text-slate-500 truncate">
+                                    {item.size}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAllocItem(entry.itemId)}
+                              aria-label={`Remove ${item.name}`}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-end justify-between gap-2.5">
+                            <div className="flex-1 min-w-0">
+                              <label
+                                htmlFor={`alloc-qty-${entry.itemId}`}
+                                className="block text-[10px] font-semibold uppercase tracking-wide text-slate-600 mb-1"
+                              >
+                                Qty ({item.uom}) *
+                              </label>
+                              <input
+                                id={`alloc-qty-${entry.itemId}`}
+                                type="number"
+                                step="any"
+                                min="0.01"
+                                required
+                                value={entry.qty}
+                                onChange={(e) =>
+                                  handleUpdateAllocItemQty(entry.itemId, e.target.value)
+                                }
+                                placeholder="Enter qty"
+                                className={`w-full px-2.5 py-1.5 rounded-lg border bg-white text-xs sm:text-sm font-semibold tabular-nums focus:outline-none focus:ring-2 ${
+                                  overStock
+                                    ? 'border-rose-300 text-rose-700 focus:ring-rose-500/20 focus:border-rose-500'
+                                    : 'border-slate-200 text-slate-900 focus:ring-emerald-500/20 focus:border-emerald-600'
+                                }`}
+                              />
+                            </div>
+                            <div className="text-right shrink-0 pb-1">
+                              <div className="text-[10px] text-slate-500">Available</div>
+                              <div
+                                className={`text-xs font-bold tabular-nums ${
+                                  avail === 0 || overStock ? 'text-rose-600' : 'text-emerald-700'
+                                }`}
+                              >
+                                {avail} {item.uom}
+                              </div>
+                            </div>
+                          </div>
+
+                          {overStock && (
+                            <p className="text-[11px] font-medium text-rose-600">
+                              Exceeds main warehouse stock ({avail} {item.uom})
+                            </p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     Allocation Date *
@@ -1535,36 +1725,47 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Remarks / Notes
+                  </label>
+                  <input
+                    type="text"
+                    value={allocNotes}
+                    onChange={(e) => setAllocNotes(e.target.value)}
+                    placeholder="Optional notes"
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Remarks / Notes
-                </label>
-                <input
-                  type="text"
-                  value={allocNotes}
-                  onChange={(e) => setAllocNotes(e.target.value)}
-                  placeholder="Optional notes"
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setIsSelfAllocateOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Take Stock / Allocate</span>
-                </button>
+              <div className="sticky -bottom-5 -mx-5 px-5 py-3 bg-white/95 backdrop-blur-xs flex flex-wrap items-center justify-between gap-2 border-t border-slate-100">
+                <div className="text-xs text-slate-500 tabular-nums">
+                  {allocItems.length > 0
+                    ? `${allocItems.length} item${allocItems.length === 1 ? '' : 's'} · ${totalAllocUnits} total units`
+                    : 'Pick at least one item to allocate'}
+                </div>
+                <div className="flex items-center gap-2 ml-auto">
+                  <button
+                    type="button"
+                    onClick={() => setIsSelfAllocateOpen(false)}
+                    className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={allocItems.length === 0}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-4 h-4" />
+                    <span>
+                      {allocItems.length > 1
+                        ? `Allocate ${allocItems.length} Items`
+                        : 'Take Stock / Allocate'}
+                    </span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

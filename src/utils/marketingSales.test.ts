@@ -5,6 +5,7 @@ import {
   applyMainInventoryDeduction,
   buildMarketingInvoiceAndInitialPayment,
   buildMarketingPaymentRecord,
+  buildStockIssueBatch,
   buildStockIssueRecord,
   computeAdminMarketingMetrics,
   computeEmployeeMarketingMetrics,
@@ -14,6 +15,7 @@ import {
   validateMarketingInvoiceInput,
   validateMarketingPayment,
   validateStockIssue,
+  validateStockIssueBatch,
 } from './marketingSales';
 
 const USERS: ERPUser[] = [
@@ -241,4 +243,68 @@ test('full lifecycle: stock issue -> employee invoice -> partial & final payment
   assert.equal(filterMarketingInvoices(finalEmp.invoices, 'Apex').length, 1);
   assert.equal(filterMarketingInvoices(finalEmp.invoices, 'NoMatch').length, 0);
   assert.equal(filterEmployeePerformanceRows(adminMetrics.employeeRows, 'mahesh').length, 1);
+});
+
+test('validateStockIssueBatch and buildStockIssueBatch handle multi-item allocation atomically', () => {
+  const warehouse = { 'ITM-01': 20, 'ITM-02': 10 };
+
+  assert.equal(validateStockIssueBatch([], warehouse).valid, false);
+
+  const dupExceeded = validateStockIssueBatch(
+    [
+      {
+        employeeId: 'user-1',
+        itemCode: 'ITM-01',
+        itemName: 'Pipe A',
+        itemSize: '1"',
+        uom: 'PCS',
+        quantity: 12,
+        issueDate: '2026-12-31',
+      },
+      {
+        employeeId: 'user-1',
+        itemCode: 'ITM-01',
+        itemName: 'Pipe A',
+        itemSize: '1"',
+        uom: 'PCS',
+        quantity: 10,
+        issueDate: '2026-12-31',
+      },
+    ],
+    warehouse
+  );
+  assert.equal(dupExceeded.valid, false);
+  assert.match(dupExceeded.error || '', /Total Requested: 22/);
+
+  const validBatch = [
+    {
+      employeeId: 'user-1',
+      itemCode: 'ITM-01',
+      itemName: 'Pipe A',
+      itemSize: '1"',
+      uom: 'PCS',
+      quantity: 8,
+      issueDate: '2026-12-31',
+    },
+    {
+      employeeId: 'user-1',
+      itemCode: 'ITM-02',
+      itemName: 'Elbow B',
+      itemSize: '2"',
+      uom: 'BOX',
+      quantity: 5,
+      issueDate: '2026-12-31',
+    },
+  ];
+  assert.equal(validateStockIssueBatch(validBatch, warehouse).valid, true);
+
+  const existing = [
+    buildStockIssueRecord(validBatch[0], USERS[0], [], 'Vishal'),
+  ];
+  const created = buildStockIssueBatch(validBatch, USERS[0], existing, 'Vishal');
+  assert.equal(created.length, 2);
+  assert.equal(created[0].issueNumber, 'ISS-002');
+  assert.equal(created[1].issueNumber, 'ISS-003');
+  assert.equal(created[1].itemCode, 'ITM-02');
+  assert.equal(created[1].quantity, 5);
 });

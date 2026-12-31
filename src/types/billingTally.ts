@@ -83,6 +83,7 @@ export interface CloudErpVoucherRecord {
   gstAmount: number;
   totalAmount: number;
   syncedAt: string;
+  lineItems?: BillingVoucherLineItem[];
 }
 
 export interface TallyPunchRecord {
@@ -98,6 +99,8 @@ export interface TallyPunchRecord {
   punchedByRole?: string;
   punchedAt?: string;
   tallyRef?: string;
+  resolvedMismatch?: boolean;
+  resolvedReason?: string;
 }
 
 export interface BillingVoucherLineItem {
@@ -144,10 +147,35 @@ export interface LocalBillingVoucher {
 }
 
 export interface ReconciliationDiff {
-  field: 'Amount' | 'GST' | 'Party' | 'Date' | 'Missing in Cloud';
+  field:
+    | 'Invoice Number'
+    | 'Amount'
+    | 'GST'
+    | 'Party'
+    | 'Date'
+    | 'Item / Qty / Rate'
+    | 'Tally Connection'
+    | 'Missing in Cloud';
   localValue: string;
   cloudValue: string;
   delta?: number;
+}
+
+export interface ReconciliationReason {
+  id: string;
+  category:
+    | 'connection'
+    | 'duplicate'
+    | 'number'
+    | 'party'
+    | 'date'
+    | 'amount'
+    | 'gst'
+    | 'item';
+  field: string;
+  message: string;
+  erpValue?: string;
+  tallyValue?: string;
 }
 
 export interface BillingReconciliationRow {

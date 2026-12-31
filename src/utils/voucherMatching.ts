@@ -158,3 +158,66 @@ export function findMatchedTallyVoucher<
 
   return null;
 }
+
+const MONTH_SHORT_NAMES = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+/**
+ * Formats an ISO or Tally date string as DD-MMM-YYYY (e.g. "2026-12-31" -> "31-Dec-2026").
+ */
+export function formatDisplayDateDMY(value?: string | null): string {
+  const iso = normalizeTallyDateToIso(String(value ?? '').trim());
+  if (!iso) return String(value ?? '').trim() || 'Unknown date';
+  const match = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return iso;
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  const day = match[3];
+  const monthLabel = MONTH_SHORT_NAMES[monthIdx] || match[2];
+  return `${day}-${monthLabel}-${year}`;
+}
+
+/**
+ * Builds the exact duplicate block message required when a voucher with the same
+ * normalized number and date already exists in Tally.
+ */
+export function formatDuplicateTallyMessage(
+  voucherNo?: string | null,
+  date?: string | null
+): string {
+  const normNo = normalizeVoucherNo(voucherNo) || String(voucherNo ?? '').trim() || 'Unknown';
+  const displayDate = formatDisplayDateDMY(date);
+  return `Already in Tally: voucher ${normNo} on ${displayDate}`;
+}
+
+/**
+ * Finds all Tally/cloud vouchers whose normalized voucher number matches the local voucher
+ * (regardless of party or date) so diagnostics can report exact field differences.
+ */
+export function findVouchersByNormalizedNo<T extends { voucherNo: string }>(
+  local: VoucherRefCandidate,
+  tallyVouchers: readonly T[]
+): T[] {
+  if (!tallyVouchers.length) return [];
+  const localNumbers = [
+    local.voucherNo,
+    ...(local.referenceTags || [])
+      .filter((t) => t.label === 'SO' || t.label === 'INV' || t.label === 'DN')
+      .map((t) => t.value),
+  ];
+  return tallyVouchers.filter((tv) =>
+    localNumbers.some((candidate) => voucherNumbersMatch(candidate, tv.voucherNo))
+  );
+}

@@ -241,6 +241,7 @@ import {
 import {
   buildMarketingInvoiceAndInitialPayment,
   buildMarketingPaymentRecord,
+  buildStockIssueBatch,
   buildStockIssueRecord,
   computeAdminMarketingMetrics,
   computeEmployeeStockBalances,
@@ -250,6 +251,7 @@ import {
   validateMarketingInvoiceInput,
   validateMarketingPayment,
   validateStockIssue,
+  validateStockIssueBatch,
 } from './utils/marketingSales';
 import { PurchaseOrder } from './types/purchaseOrders';
 import { INITIAL_PURCHASE_ORDERS } from './utils/purchaseOrders';
@@ -285,6 +287,8 @@ import {
   CLOUD_ERP_CONFIG_STORAGE_KEY,
   CLOUD_ERP_RECORDS_STORAGE_KEY,
   DEFAULT_CLOUD_ERP_CONFIG,
+  findExistingTallyVoucher,
+  formatDuplicateTallyMessage,
   TALLY_PUNCH_STORAGE_KEY,
 } from './utils/billingTally';
 import { migrateLegacyShobhitConfig } from './utils/tallyConnector';
@@ -530,8 +534,14 @@ export default function App() {
     useSupabaseCollection<DebitCreditNoteRecord>('ssa_debit_credit_notes', []);
 
   // Billing & Punch to Tally state (Tally sync log + Cloud ERP imported records + connector config)
-  const [tallyPunchRecords, setTallyPunchRecords, hydrateTallyPunchRecords] =
-    useSupabaseCollection<TallyPunchRecord>(TALLY_PUNCH_STORAGE_KEY, []);
+  const [
+    tallyPunchRecords,
+    setTallyPunchRecords,
+    hydrateTallyPunchRecords,
+    setLocalOnlyTallyPunchRecords,
+  ] = useSupabaseCollection<TallyPunchRecord>(TALLY_PUNCH_STORAGE_KEY, []);
+  const tallyPunchRecordsRef = useRef<TallyPunchRecord[]>(tallyPunchRecords);
+  tallyPunchRecordsRef.current = tallyPunchRecords;
 
   const [cloudErpRecords, setCloudErpRecords, hydrateCloudErpRecords] =
     useSupabaseCollection<CloudErpVoucherRecord>(CLOUD_ERP_RECORDS_STORAGE_KEY, []);
@@ -1603,27 +1613,68 @@ export default function App() {
     }
   };
 
-  const handleVerifyTallyVoucher = (row: BillingReconciliationRow) => {
+  const handleVerifyTallyVoucher = async (
+    row: BillingReconciliationRow
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const existingDuplicate =
+      cloudErpRecords.length > 0
+        ? findExistingTallyVoucher(row.local, cloudErpRecords)
+        : null;
+    if (existingDuplicate) {
+      const dupMsg = formatDuplicateTallyMessage(
+        existingDuplicate.voucherNo,
+        existingDuplicate.date
+      );
+      addToast('warning', dupMsg);
+      return { ok: false, error: dupMsg };
+    }
+
     const nowIso = new Date().toISOString();
     const recordId = `tp-${row.local.id}`;
-    setTallyPunchRecords((prev) => {
-      const existing = prev.find((p) => p.voucherId === row.local.id);
-      const updated: TallyPunchRecord = {
-        id: existing?.id || recordId,
-        voucherId: row.local.id,
-        voucherNo: row.local.voucherNo,
-        category: row.local.category,
-        status: 'Verified',
-        verifiedBy: currentUser.name,
-        verifiedByRole: currentUser.role,
-        verifiedAt: nowIso,
-        punchedBy: existing?.punchedBy,
-        punchedByRole: existing?.punchedByRole,
-        punchedAt: existing?.punchedAt,
-        tallyRef: existing?.tallyRef,
-      };
-      return [updated, ...prev.filter((p) => p.voucherId !== row.local.id)];
+    const prevRecords = tallyPunchRecordsRef.current;
+    const existing = prevRecords.find((p) => p.voucherId === row.local.id);
+    const isResolvingMismatch =
+      row.matchState === 'Mismatch' ||
+      row.matchState === 'Missing in Cloud' ||
+      row.syncStatus === 'Mismatch';
+    const updated: TallyPunchRecord = {
+      id: existing?.id || recordId,
+      voucherId: row.local.id,
+      voucherNo: row.local.voucherNo,
+      category: row.local.category,
+      status: 'Verified',
+      verifiedBy: currentUser.name,
+      verifiedByRole: currentUser.role,
+      verifiedAt: nowIso,
+      punchedBy: existing?.punchedBy,
+      punchedByRole: existing?.punchedByRole,
+      punchedAt: existing?.punchedAt,
+      tallyRef: existing?.tallyRef,
+      resolvedMismatch: isResolvingMismatch || existing?.resolvedMismatch,
+      resolvedReason: isResolvingMismatch
+        ? row.diffs.map((d) => `${d.field}: ${d.localValue} vs ${d.cloudValue}`).join('; ') ||
+          row.matchState
+        : existing?.resolvedReason,
+    };
+    const nextRecords = [
+      updated,
+      ...prevRecords.filter((p) => p.voucherId !== row.local.id),
+    ];
+
+    const saveRes = await syncErpStoreToSupabase(TALLY_PUNCH_STORAGE_KEY, nextRecords, {
+      changedRecords: [updated],
     });
+    if (!saveRes.ok) {
+      const errMsg =
+        saveRes.error ||
+        `Could not save Verified status for ${row.local.voucherNo}. Please try again.`;
+      addToast('warning', `Save failed: ${errMsg}`);
+      return { ok: false, error: errMsg };
+    }
+
+    tallyPunchRecordsRef.current = nextRecords;
+    setLocalOnlyTallyPunchRecords(nextRecords);
+
     logAuditEvent({
       action: 'APPROVED',
       moduleKey: 'billing-tally',
@@ -1638,7 +1689,8 @@ export default function App() {
         verifiedAt: nowIso,
       },
     });
-    addToast('success', `Verified ${row.local.voucherNo} (${row.local.partyName}) for Tally punch.`);
+    addToast('success', 'Verified and ready to punch');
+    return { ok: true };
   };
 
   const handlePunchToTally = (
@@ -2174,6 +2226,39 @@ export default function App() {
       `Issued ${record.quantity} ${record.uom} of ${record.itemName} to ${employee.name} (${record.issueNumber}).`
     );
     return { ok: true };
+  };
+
+  const handleIssueMarketingStockBatch = (
+    inputs: IssueStockInput[]
+  ): { ok: boolean; error?: string; count?: number } => {
+    if (!inputs.length) {
+      return { ok: false, error: 'Select at least one item to allocate.' };
+    }
+    const employee = users.find((u) => u.id === inputs[0].employeeId);
+    if (!employee) {
+      return { ok: false, error: 'Selected employee was not found.' };
+    }
+    const validation = validateStockIssueBatch(inputs, warehouseStock);
+    if (!validation.valid) {
+      return { ok: false, error: validation.error };
+    }
+    const records = buildStockIssueBatch(
+      inputs,
+      employee,
+      marketingStockIssues,
+      currentUser.name
+    );
+    setMarketingStockIssues((prev) => [...records, ...prev]);
+    const totalUnits = Number(
+      records.reduce((sum, r) => sum + r.quantity, 0).toFixed(2)
+    );
+    addToast(
+      'success',
+      records.length === 1
+        ? `Issued ${records[0].quantity} ${records[0].uom} of ${records[0].itemName} to ${employee.name} (${records[0].issueNumber}).`
+        : `Self-allocated ${records.length} items (${totalUnits} total units) to ${employee.name}.`
+    );
+    return { ok: true, count: records.length };
   };
 
   const handleReturnMarketingStock = (params: {
@@ -3526,6 +3611,7 @@ export default function App() {
                 onCreateInvoice={handleCreateMarketingInvoice}
                 onRecordPayment={handleRecordMarketingPayment}
                 onIssueStock={handleIssueMarketingStock}
+                onIssueStockBatch={handleIssueMarketingStockBatch}
                 onReturnStock={handleReturnMarketingStock}
               />
             ) : activeScreenId === 'marketing-sales-admin' ? (

@@ -7,6 +7,8 @@ import {
   CloudMatchState,
   LocalBillingVoucher,
   ReconciliationDiff,
+  ReconciliationReason,
+  TallyConnectionDiagnostic,
   TallyPunchRecord,
   TallySyncStatus,
   TallyVoucherCategory,
@@ -23,6 +25,9 @@ import {
   DUPLICATE_TALLY_VOUCHER_MESSAGE,
   findExistingTallyVoucher,
   findMatchedTallyVoucher,
+  findVouchersByNormalizedNo,
+  formatDisplayDateDMY,
+  formatDuplicateTallyMessage,
   normalizePartyName,
   normalizeVoucherNo,
   parseTallyPositiveNumber,
@@ -32,6 +37,9 @@ import {
 export {
   DUPLICATE_TALLY_VOUCHER_MESSAGE,
   findExistingTallyVoucher,
+  findVouchersByNormalizedNo,
+  formatDisplayDateDMY,
+  formatDuplicateTallyMessage,
   normalizeVoucherNo,
   parseTallyPositiveNumber,
   voucherNumbersMatch,
@@ -327,6 +335,140 @@ export function canPunchBillingRow(
   return row.syncStatus === 'Verified' || row.syncStatus === 'Punched to Tally';
 }
 
+function normalizeLineItemKey(item: Pick<BillingVoucherLineItem, 'itemCode' | 'itemName'>): string {
+  const code = (item.itemCode || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const name = (item.itemName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return name || code;
+}
+
+function compareVoucherLineItems(
+  localItems: BillingVoucherLineItem[] | undefined,
+  cloudItems: BillingVoucherLineItem[] | undefined
+): ReconciliationDiff[] {
+  if (!localItems?.length || !cloudItems?.length) return [];
+
+  const diffs: ReconciliationDiff[] = [];
+  const cloudRemaining = [...cloudItems];
+
+  const findCloudMatchIndex = (localItem: BillingVoucherLineItem): number => {
+    const localName = (localItem.itemName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    const localCode = (localItem.itemCode || '').trim().toLowerCase().replace(/\s+/g, ' ');
+    return cloudRemaining.findIndex((c) => {
+      const cName = (c.itemName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const cCode = (c.itemCode || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      if (localCode && cCode && localCode === cCode) return true;
+      return Boolean(localName && cName && localName === cName);
+    });
+  };
+
+  for (const li of localItems) {
+    const idx = findCloudMatchIndex(li);
+    if (idx < 0) {
+      diffs.push({
+        field: 'Item / Qty / Rate',
+        localValue: `${li.itemName}: ${li.quantity} ${li.uom} @ ₹${li.rate.toFixed(2)}`,
+        cloudValue: 'Missing in Tally voucher',
+      });
+      continue;
+    }
+    const ci = cloudRemaining.splice(idx, 1)[0];
+    const localQty = parseTallyPositiveNumber(li.quantity);
+    const cloudQty = parseTallyPositiveNumber(ci.quantity);
+    const localRate = parseTallyPositiveNumber(li.rate);
+    const cloudRate = parseTallyPositiveNumber(ci.rate);
+    const qtyDiffers = Math.abs(localQty - cloudQty) > 0.001;
+    const rateDiffers = Math.abs(localRate - cloudRate) > 0.5;
+    if (qtyDiffers || rateDiffers) {
+      const parts: string[] = [];
+      if (qtyDiffers) parts.push(`Qty ${localQty} vs ${cloudQty}`);
+      if (rateDiffers) parts.push(`Rate ₹${localRate.toFixed(2)} vs ₹${cloudRate.toFixed(2)}`);
+      diffs.push({
+        field: 'Item / Qty / Rate',
+        localValue: `${li.itemName}: ${localQty} ${li.uom} @ ₹${localRate.toFixed(2)}`,
+        cloudValue: `${ci.itemName}: ${cloudQty} ${ci.uom} @ ₹${cloudRate.toFixed(2)} (${parts.join(', ')})`,
+        delta: rateDiffers ? round2(localQty * localRate - cloudQty * cloudRate) : undefined,
+      });
+    }
+  }
+
+  for (const extra of cloudRemaining) {
+    const key = normalizeLineItemKey(extra);
+    if (!key) continue;
+    diffs.push({
+      field: 'Item / Qty / Rate',
+      localValue: 'Not in ERP invoice',
+      cloudValue: `${extra.itemName}: ${parseTallyPositiveNumber(extra.quantity)} ${extra.uom} @ ₹${parseTallyPositiveNumber(extra.rate).toFixed(2)}`,
+    });
+  }
+
+  return diffs;
+}
+
+function appendAmountGstPartyDateDiffs(
+  local: LocalBillingVoucher,
+  candidate: CloudErpVoucherRecord,
+  diffs: ReconciliationDiff[]
+) {
+  if (normalizePartyName(local.partyName) !== normalizePartyName(candidate.partyName)) {
+    diffs.push({
+      field: 'Party',
+      localValue: local.partyName,
+      cloudValue: candidate.partyName,
+    });
+  }
+  const localNormDate = normalizeTallyDateToIso(local.date) || normalizeIsoDate(local.date);
+  const cloudNormDate = normalizeTallyDateToIso(candidate.date) || normalizeIsoDate(candidate.date);
+  if (localNormDate !== cloudNormDate) {
+    diffs.push({
+      field: 'Date',
+      localValue: formatDisplayDateDMY(localNormDate),
+      cloudValue: formatDisplayDateDMY(cloudNormDate),
+    });
+  }
+  const localTotal = parseTallyPositiveNumber(local.totalAmount);
+  const cloudTotal = parseTallyPositiveNumber(candidate.totalAmount);
+  const amountDelta = round2(localTotal - cloudTotal);
+  if (Math.abs(amountDelta) > 0.5) {
+    diffs.push({
+      field: 'Amount',
+      localValue: `₹${localTotal.toFixed(2)}`,
+      cloudValue: `₹${cloudTotal.toFixed(2)}`,
+      delta: amountDelta,
+    });
+  }
+  const localGst = parseTallyPositiveNumber(local.gstAmount);
+  const cloudGst = parseTallyPositiveNumber(candidate.gstAmount);
+  const gstDelta = round2(localGst - cloudGst);
+  if (Math.abs(gstDelta) > 0.5) {
+    diffs.push({
+      field: 'GST',
+      localValue: `₹${localGst.toFixed(2)}`,
+      cloudValue: `₹${cloudGst.toFixed(2)}`,
+      delta: gstDelta,
+    });
+  }
+  const itemDiffs = compareVoucherLineItems(local.lineItems, candidate.lineItems);
+  for (const itemDiff of itemDiffs) {
+    diffs.push(itemDiff);
+  }
+}
+
+function pickClosestPartialCandidate(
+  local: LocalBillingVoucher,
+  candidates: CloudErpVoucherRecord[]
+): CloudErpVoucherRecord | null {
+  if (candidates.length === 0) return null;
+  const localDate = normalizeTallyDateToIso(local.date) || normalizeIsoDate(local.date);
+  const localParty = normalizePartyName(local.partyName);
+  const sameDate = candidates.find(
+    (c) => (normalizeTallyDateToIso(c.date) || normalizeIsoDate(c.date)) === localDate
+  );
+  if (sameDate) return sameDate;
+  const sameParty = candidates.find((c) => normalizePartyName(c.partyName) === localParty);
+  if (sameParty) return sameParty;
+  return candidates[0];
+}
+
 /**
  * Side-by-side dual-column reconciliation engine comparing Local ERP Data
  * against Cloud-Connected ERP / Tally Data.
@@ -354,6 +496,8 @@ export function reconcileLocalWithCloudErp(
         ? findMatchedTallyVoucher(local, cloudRecords)
         : null;
     const duplicateInTally = Boolean(existingDuplicate);
+    const normLocalNo = normalizeVoucherNo(local.voucherNo) || local.voucherNo;
+    const localDisplayDate = formatDisplayDateDMY(local.date);
 
     const diffs: ReconciliationDiff[] = [];
     let matchState: CloudMatchState = 'Not Connected';
@@ -361,66 +505,41 @@ export function reconcileLocalWithCloudErp(
     if (cloudConnected) {
       if (!cloud) {
         matchState = 'Missing in Cloud';
-        diffs.push({
-          field: 'Missing in Cloud',
-          localValue: local.voucherNo,
-          cloudValue: 'Not found in cloud ERP',
-        });
+        const partialMatches = findVouchersByNormalizedNo(local, cloudRecords);
+        const partial = pickClosestPartialCandidate(local, partialMatches);
+        if (partial) {
+          diffs.push({
+            field: 'Invoice Number',
+            localValue: `${local.voucherNo} (normalized: ${normLocalNo})`,
+            cloudValue: `${partial.voucherNo} (found in Tally)`,
+          });
+          appendAmountGstPartyDateDiffs(local, partial, diffs);
+        } else {
+          diffs.push({
+            field: 'Invoice Number',
+            localValue: `${local.voucherNo} (normalized: ${normLocalNo})`,
+            cloudValue: `Not in Tally on ${localDisplayDate}`,
+          });
+        }
       } else {
-        const localTotal = parseTallyPositiveNumber(local.totalAmount);
-        const cloudTotal = parseTallyPositiveNumber(cloud.totalAmount);
-        const amountDelta = round2(localTotal - cloudTotal);
-        if (Math.abs(amountDelta) > 0.5) {
-          diffs.push({
-            field: 'Amount',
-            localValue: `₹${localTotal.toFixed(2)}`,
-            cloudValue: `₹${cloudTotal.toFixed(2)}`,
-            delta: amountDelta,
-          });
-        }
-        const localGst = parseTallyPositiveNumber(local.gstAmount);
-        const cloudGst = parseTallyPositiveNumber(cloud.gstAmount);
-        const gstDelta = round2(localGst - cloudGst);
-        if (Math.abs(gstDelta) > 0.5) {
-          diffs.push({
-            field: 'GST',
-            localValue: `₹${localGst.toFixed(2)}`,
-            cloudValue: `₹${cloudGst.toFixed(2)}`,
-            delta: gstDelta,
-          });
-        }
-        if (normalizePartyName(local.partyName) !== normalizePartyName(cloud.partyName)) {
-          diffs.push({
-            field: 'Party',
-            localValue: local.partyName,
-            cloudValue: cloud.partyName,
-          });
-        }
-        const localNormDate = normalizeTallyDateToIso(local.date) || normalizeIsoDate(local.date);
-        const cloudNormDate = normalizeTallyDateToIso(cloud.date) || normalizeIsoDate(cloud.date);
-        if (localNormDate !== cloudNormDate) {
-          diffs.push({
-            field: 'Date',
-            localValue: local.date,
-            cloudValue: cloudNormDate,
-          });
-        }
+        appendAmountGstPartyDateDiffs(local, cloud, diffs);
         matchState = diffs.length === 0 ? 'Matched' : 'Mismatch';
       }
     }
 
     // Derive final syncStatus:
     // - If already Punched to Tally -> 'Punched to Tally'
+    // - Else if explicitly verified by user -> 'Verified' (persists across reloads & overrides mismatch;
+    //   duplicate vouchers remain strictly blocked from punching by canPunchBillingRow)
     // - Else if Cloud connected & has discrepancy/missing -> 'Mismatch'
-    // - Else if explicitly verified by user -> 'Verified'
     // - Else -> 'Pending'
     let syncStatus: TallySyncStatus = 'Pending';
     if (punchRecord?.status === 'Punched to Tally') {
       syncStatus = 'Punched to Tally';
-    } else if (cloudConnected && (matchState === 'Mismatch' || matchState === 'Missing in Cloud')) {
-      syncStatus = 'Mismatch';
     } else if (punchRecord?.status === 'Verified') {
       syncStatus = 'Verified';
+    } else if (cloudConnected && (matchState === 'Mismatch' || matchState === 'Missing in Cloud')) {
+      syncStatus = 'Mismatch';
     } else {
       syncStatus = 'Pending';
     }
@@ -436,6 +555,193 @@ export function reconcileLocalWithCloudErp(
       duplicateInTally,
     };
   });
+}
+
+export interface ReconciliationReasonsOptions {
+  cloudConnected: boolean;
+  cloudRecords: readonly CloudErpVoucherRecord[];
+  diagnostic?: TallyConnectionDiagnostic | null;
+  lastError?: string | null;
+  tallyCompanyName?: string;
+}
+
+function classifyConnectionIssueLabel(
+  cloudConnected: boolean,
+  diagnostic?: TallyConnectionDiagnostic | null,
+  lastError?: string | null
+): { label: string; detail: string } | null {
+  if (diagnostic && !diagnostic.ok) {
+    const code = diagnostic.code;
+    if (code === 'TALLY_TIMEOUT' || code === 'TIMEOUT') {
+      return {
+        label: 'Timeout',
+        detail: diagnostic.summary || lastError || 'Tally server did not respond in time.',
+      };
+    }
+    if (code === 'TALLY_COMPANY_NOT_LOADED') {
+      return {
+        label: 'Company not loaded',
+        detail: diagnostic.summary || lastError || 'Required company is not open in TallyPrime.',
+      };
+    }
+    return {
+      label: 'Tally not connected',
+      detail: diagnostic.summary || lastError || 'Unable to reach TallyPrime server.',
+    };
+  }
+  if (!cloudConnected) {
+    const errText = (lastError || '').trim();
+    if (/timeout|timed out|aborted/i.test(errText)) {
+      return { label: 'Timeout', detail: errText };
+    }
+    if (/company not loaded|company not open/i.test(errText)) {
+      return { label: 'Company not loaded', detail: errText };
+    }
+    return {
+      label: 'Tally not connected',
+      detail: errText || 'Tally connection is currently offline or not configured.',
+    };
+  }
+  if (lastError && lastError.trim()) {
+    const errText = lastError.trim();
+    if (/timeout|timed out|aborted/i.test(errText)) {
+      return { label: 'Timeout', detail: errText };
+    }
+    if (/company not loaded|company not open/i.test(errText)) {
+      return { label: 'Company not loaded', detail: errText };
+    }
+    return { label: 'Tally not connected', detail: errText };
+  }
+  return null;
+}
+
+/**
+ * Builds exact, human-readable numbered reasons explaining why an invoice is not ready
+ * to punch to Tally, including field names, ERP values, Tally values, and real connection errors.
+ */
+export function buildReconciliationReasons(
+  row: BillingReconciliationRow,
+  options: ReconciliationReasonsOptions
+): ReconciliationReason[] {
+  const reasons: ReconciliationReason[] = [];
+  const normNo = normalizeVoucherNo(row.local.voucherNo) || row.local.voucherNo;
+  const erpDisplayDate = formatDisplayDateDMY(row.local.date);
+
+  // 1. Duplicate voucher check (same normalized number & date in Tally)
+  const existingDup =
+    options.cloudRecords.length > 0
+      ? findExistingTallyVoucher(row.local, options.cloudRecords)
+      : null;
+  if (row.duplicateInTally || existingDup) {
+    const dupVoucherNo = existingDup?.voucherNo || row.cloud?.voucherNo || row.local.voucherNo;
+    const dupDate = existingDup?.date || row.cloud?.date || row.local.date;
+    reasons.push({
+      id: `${row.id}-reason-duplicate`,
+      category: 'duplicate',
+      field: 'Duplicate in Tally',
+      message: formatDuplicateTallyMessage(dupVoucherNo, dupDate),
+      erpValue: `${row.local.voucherNo} (${erpDisplayDate})`,
+      tallyValue: `${dupVoucherNo} (${formatDisplayDateDMY(dupDate)})`,
+    });
+  }
+
+  // 2. Tally connection state reason (when disconnected, company not loaded, or timed out)
+  const connIssue = classifyConnectionIssueLabel(
+    options.cloudConnected,
+    options.diagnostic,
+    options.lastError
+  );
+  if (connIssue) {
+    reasons.push({
+      id: `${row.id}-reason-connection`,
+      category: 'connection',
+      field: 'Tally Connection',
+      message: `${connIssue.label}: ${connIssue.detail}`,
+      erpValue: options.tallyCompanyName || 'Local ERP',
+      tallyValue: connIssue.label,
+    });
+  }
+
+  // 3. Exact field comparison reasons (missing in Tally, partial match, or mismatched fields)
+  if (options.cloudConnected) {
+    if (!row.cloud) {
+      const partialMatches = findVouchersByNormalizedNo(row.local, options.cloudRecords);
+      const partial = pickClosestPartialCandidate(row.local, partialMatches);
+      if (partial) {
+        reasons.push({
+          id: `${row.id}-reason-number-partial`,
+          category: 'number',
+          field: 'Invoice Number',
+          message: `Invoice number matched partially: ERP ${row.local.voucherNo} (${normNo}) vs Tally ${partial.voucherNo} on ${formatDisplayDateDMY(partial.date)}`,
+          erpValue: `${row.local.voucherNo} → ${normNo}`,
+          tallyValue: partial.voucherNo,
+        });
+        for (let i = 0; i < row.diffs.length; i++) {
+          const d = row.diffs[i];
+          if (d.field === 'Invoice Number') continue;
+          const categoryMap: Record<ReconciliationDiff['field'], ReconciliationReason['category']> = {
+            'Invoice Number': 'number',
+            Party: 'party',
+            Date: 'date',
+            Amount: 'amount',
+            GST: 'gst',
+            'Item / Qty / Rate': 'item',
+            'Tally Connection': 'connection',
+            'Missing in Cloud': 'number',
+          };
+          const deltaSuffix =
+            d.delta !== undefined
+              ? ` (diff ${d.delta > 0 ? '+' : ''}₹${d.delta.toFixed(2)})`
+              : '';
+          reasons.push({
+            id: `${row.id}-reason-diff-${i}`,
+            category: categoryMap[d.field],
+            field: d.field,
+            message: `${d.field} mismatch: ERP ${d.localValue} vs Tally ${d.cloudValue}${deltaSuffix}`,
+            erpValue: d.localValue,
+            tallyValue: d.cloudValue,
+          });
+        }
+      } else {
+        reasons.push({
+          id: `${row.id}-reason-missing`,
+          category: 'number',
+          field: 'Invoice Number',
+          message: `Invoice ${normNo} not found in Tally — invoice number ${normNo} not in Tally (ERP: ${row.local.voucherNo} → ${normNo}; Tally day book has no voucher ${normNo} on ${erpDisplayDate})`,
+          erpValue: `${row.local.voucherNo} → ${normNo}`,
+          tallyValue: `No voucher ${normNo} on ${erpDisplayDate}`,
+        });
+      }
+    } else if (row.diffs.length > 0) {
+      for (let i = 0; i < row.diffs.length; i++) {
+        const d = row.diffs[i];
+        const categoryMap: Record<ReconciliationDiff['field'], ReconciliationReason['category']> = {
+          'Invoice Number': 'number',
+          Party: 'party',
+          Date: 'date',
+          Amount: 'amount',
+          GST: 'gst',
+          'Item / Qty / Rate': 'item',
+          'Tally Connection': 'connection',
+          'Missing in Cloud': 'number',
+        };
+        const deltaSuffix =
+          d.delta !== undefined
+            ? ` (diff ${d.delta > 0 ? '+' : ''}₹${d.delta.toFixed(2)})`
+            : '';
+        reasons.push({
+          id: `${row.id}-reason-diff-${i}`,
+          category: categoryMap[d.field],
+          field: d.field,
+          message: `${d.field} mismatch: ERP ${d.localValue} vs Tally ${d.cloudValue}${deltaSuffix}`,
+          erpValue: d.localValue,
+          tallyValue: d.cloudValue,
+        });
+      }
+    }
+  }
+
+  return reasons;
 }
 
 export function calculateBillingTallyMetrics(
@@ -679,6 +985,39 @@ export function normalizeCloudErpPayload(raw: unknown): CloudErpVoucherRecord[] 
       parseTallyPositiveNumber((item.totalAmount ?? item.grandTotal ?? subtotal + gstAmount) as string | number)
     );
 
+    const rawLineItems = Array.isArray(item.lineItems) ? item.lineItems : null;
+    const lineItems: BillingVoucherLineItem[] | undefined = rawLineItems
+      ? rawLineItems
+          .map((rawLine, lineIdx) => {
+            const li = rawLine as Record<string, unknown>;
+            if (!li || typeof li !== 'object') return null;
+            const itemName = String(li.itemName || li.stockItemName || li.name || '').trim();
+            if (!itemName) return null;
+            const quantity = parseTallyPositiveNumber(
+              (li.quantity ?? li.qty ?? li.billedQty ?? 0) as string | number
+            );
+            const rate = parseTallyPositiveNumber((li.rate ?? 0) as string | number);
+            const lineTotal = round2(
+              parseTallyPositiveNumber(
+                (li.lineTotal ?? li.amount ?? quantity * rate) as string | number
+              )
+            );
+            return {
+              id: String(li.id || `cloud-vch-${i + 1}-line-${lineIdx + 1}`),
+              itemCode: li.itemCode ? String(li.itemCode) : undefined,
+              itemName,
+              uom: String(li.uom || 'PCS'),
+              quantity,
+              rate,
+              taxableAmount: lineTotal,
+              gstPercent: Number(li.gstPercent) || 0,
+              gstAmount: round2(parseTallyPositiveNumber((li.gstAmount ?? 0) as string | number)),
+              lineTotal,
+            } as BillingVoucherLineItem;
+          })
+          .filter((entry): entry is BillingVoucherLineItem => Boolean(entry))
+      : undefined;
+
     normalized.push({
       id: String(item.id || `cloud-vch-${i + 1}-${voucherNo}`),
       voucherNo,
@@ -693,6 +1032,7 @@ export function normalizeCloudErpPayload(raw: unknown): CloudErpVoucherRecord[] 
       gstAmount,
       totalAmount,
       syncedAt: String(item.syncedAt || nowIso),
+      ...(lineItems && lineItems.length > 0 ? { lineItems } : {}),
     });
   }
 

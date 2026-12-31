@@ -16,12 +16,15 @@ import {
 } from 'lucide-react';
 import {
   BillingReconciliationRow,
+  CloudErpVoucherRecord,
   TallyConnectionDiagnostic,
   TallySyncStatus,
 } from '../types/billingTally';
 import {
+  buildReconciliationReasons,
   canPunchBillingRow,
-  DUPLICATE_TALLY_VOUCHER_MESSAGE,
+  findExistingTallyVoucher,
+  formatDuplicateTallyMessage,
   generateTallyPrimeXml,
 } from '../utils/billingTally';
 import { formatINR } from '../utils/purchaseOrders';
@@ -42,6 +45,9 @@ interface BillingInvoicePunchModalProps {
   totalRows: number;
   tallyCompanyName: string;
   cloudConnected: boolean;
+  cloudRecords?: CloudErpVoucherRecord[];
+  syncDiagnostic?: TallyConnectionDiagnostic | null;
+  lastError?: string | null;
   providerName: string;
   isPushingTally: boolean;
   punchFeedback: ModalPunchFeedback;
@@ -50,7 +56,9 @@ interface BillingInvoicePunchModalProps {
   canDownload?: boolean;
   onClose: () => void;
   onNavigateRow: (direction: 'prev' | 'next') => void;
-  onVerifyVoucher: (row: BillingReconciliationRow) => void;
+  onVerifyVoucher: (
+    row: BillingReconciliationRow
+  ) => Promise<{ ok: boolean; error?: string } | void> | { ok: boolean; error?: string } | void;
   onPunchRow: (row: BillingReconciliationRow) => Promise<void> | void;
   onDownloadRowFile: (row: BillingReconciliationRow, format: 'xml' | 'json') => void;
 }
@@ -75,7 +83,9 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
   totalRows,
   tallyCompanyName,
   cloudConnected,
-  providerName,
+  cloudRecords = [],
+  syncDiagnostic = null,
+  lastError = null,
   isPushingTally,
   punchFeedback,
   canVerify = true,
@@ -88,15 +98,72 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
   onDownloadRowFile,
 }) => {
   const [showXmlPayload, setShowXmlPayload] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [verifiedSuccessId, setVerifiedSuccessId] = useState<string | null>(null);
 
-  const isDuplicateInTally = Boolean(row.duplicateInTally);
-  const isEligibleToPunch = canPunchBillingRow(row);
+  const existingDuplicate = useMemo(
+    () =>
+      cloudRecords.length > 0 ? findExistingTallyVoucher(row.local, cloudRecords) : null,
+    [row.local, cloudRecords]
+  );
+  const isDuplicateInTally = Boolean(row.duplicateInTally || existingDuplicate);
+  const duplicateMessage = useMemo(
+    () =>
+      formatDuplicateTallyMessage(
+        existingDuplicate?.voucherNo || row.cloud?.voucherNo || row.local.voucherNo,
+        existingDuplicate?.date || row.cloud?.date || row.local.date
+      ),
+    [existingDuplicate, row.cloud, row.local]
+  );
+
+  const reasons = useMemo(
+    () =>
+      buildReconciliationReasons(row, {
+        cloudConnected,
+        cloudRecords,
+        diagnostic: syncDiagnostic,
+        lastError,
+        tallyCompanyName,
+      }),
+    [row, cloudConnected, cloudRecords, syncDiagnostic, lastError, tallyCompanyName]
+  );
+
+  const isEligibleToPunch = canPunchBillingRow(row, cloudRecords);
   const isPunched = row.syncStatus === 'Punched to Tally';
+  const isVerifiedStatus = row.syncStatus === 'Verified';
   const isMismatch =
-    row.syncStatus === 'Mismatch' ||
-    row.matchState === 'Mismatch' ||
-    row.matchState === 'Missing in Cloud';
+    !isVerifiedStatus &&
+    !isPunched &&
+    (row.syncStatus === 'Mismatch' ||
+      row.matchState === 'Mismatch' ||
+      row.matchState === 'Missing in Cloud');
   const hasUnresolvedMismatch = isMismatch && !isEligibleToPunch;
+  const showVerifiedSuccessBanner =
+    verifiedSuccessId === row.id && isVerifiedStatus && !isDuplicateInTally;
+
+  const handleVerifyClick = async () => {
+    if (isVerifying || isDuplicateInTally) return;
+    setIsVerifying(true);
+    setVerifyError(null);
+    setVerifiedSuccessId(null);
+    try {
+      const result = await onVerifyVoucher(row);
+      if (result && result.ok === false) {
+        setVerifyError(result.error || 'Could not save Verified status. Please try again.');
+        return;
+      }
+      setVerifiedSuccessId(row.id);
+    } catch (err) {
+      setVerifyError(
+        err instanceof Error
+          ? err.message
+          : 'Could not save Verified status. Please try again.'
+      );
+    } finally {
+      setIsVerifying(false);
+    }
+  };
 
   const lineItems = useMemo(() => {
     if (row.local.lineItems && row.local.lineItems.length > 0) {
@@ -145,9 +212,11 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [onClose, onNavigateRow, rowIndex, totalRows]);
 
-  // Reset XML drawer when switching invoice
+  // Reset drawer & verification banner when switching invoice
   useEffect(() => {
     setShowXmlPayload(false);
+    setVerifyError(null);
+    setVerifiedSuccessId(null);
   }, [row.id]);
 
   return (
@@ -287,12 +356,39 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                   >
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-bold">{DUPLICATE_TALLY_VOUCHER_MESSAGE}</p>
+                      <p className="font-bold">{duplicateMessage}</p>
                       <p className="text-amber-900/85 mt-0.5">
-                        A Tally voucher with the same normalized number and date was found
-                        {row.cloud?.voucherNo ? ` (Tally Voucher ${row.cloud.voucherNo})` : ''}.
-                        Duplicate punching is disabled.
+                        A Tally voucher with the same normalized number and date already exists
+                        {existingDuplicate?.partyName || row.cloud?.partyName
+                          ? ` (${existingDuplicate?.partyName || row.cloud?.partyName})`
+                          : ''}
+                        . Duplicate punching is blocked.
                       </p>
+                    </div>
+                  </div>
+                )}
+
+                {showVerifiedSuccessBanner && (
+                  <div
+                    role="status"
+                    data-testid="modal-verified-success-banner"
+                    className="flex items-start gap-2 text-xs text-emerald-950 bg-emerald-100/80 border border-emerald-300 rounded-lg px-3 py-2"
+                  >
+                    <CheckCircle2 className="w-4 h-4 text-[#115e38] shrink-0 mt-0.5" />
+                    <span className="font-bold">Verified and ready to punch</span>
+                  </div>
+                )}
+
+                {verifyError && (
+                  <div
+                    role="alert"
+                    data-testid="modal-verify-error-banner"
+                    className="flex items-start gap-2 text-xs text-rose-950 bg-rose-100/80 border border-rose-300 rounded-lg px-3 py-2"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">Failed to save Verified status</p>
+                      <p className="text-rose-900 mt-0.5">{verifyError}</p>
                     </div>
                   </div>
                 )}
@@ -302,13 +398,13 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                     <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                     <div>
                       <p className="font-bold">
-                        {row.matchState === 'Missing in Cloud'
-                          ? `Not yet found in ${providerName || 'Cloud ERP'} feed`
-                          : `${row.diffs.length} mismatch check(s) require operator review`}
+                        {reasons.length > 0
+                          ? `${reasons.length} exact reason${reasons.length === 1 ? '' : 's'} blocking Tally match`
+                          : 'Discrepancy requires operator review'}
                       </p>
                       <p className="text-rose-800/90 mt-0.5">
-                        Review the invoice line items and discrepancy summary below. Once confirmed,
-                        mark this invoice verified to unlock Punch to Tally.
+                        Review each exact ERP vs Tally reason below. Once confirmed, click Resolve
+                        Mismatch &amp; Verify to save and unlock Punch to Tally.
                       </p>
                     </div>
                   </div>
@@ -330,9 +426,7 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                   <div className="flex items-start gap-2 text-xs text-emerald-950">
                     <ShieldCheck className="w-4 h-4 text-[#115e38] shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-bold">
-                        Verification clear — ready to punch to TallyPrime
-                      </p>
+                      <p className="font-bold">Verified and ready to punch</p>
                       <p className="text-emerald-900/80 mt-0.5">
                         {row.punchRecord?.verifiedBy
                           ? `Verified by ${row.punchRecord.verifiedBy}${
@@ -340,6 +434,9 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                                 ? ` · ${formatAttributionTimestamp(row.punchRecord.verifiedAt)}`
                                 : ''
                             }. `
+                          : ''}
+                        {row.punchRecord?.resolvedMismatch
+                          ? 'Saved after operator mismatch review. '
                           : ''}
                         Inspect the line items below and click Punch to Tally when ready.
                       </p>
@@ -352,58 +449,95 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                       <p className="font-bold">Pending verification before punching to Tally</p>
                       <p className="text-amber-900/85 mt-0.5">
                         Confirm party details, line items, and GST totals below, then click Verify
-                        Invoice to enable the Punch to Tally button.
+                        Invoice to save and enable Punch to Tally.
                       </p>
                     </div>
                   </div>
                 )}
               </div>
 
-              {!isEligibleToPunch && canVerify && (!isDuplicateInTally || hasUnresolvedMismatch) && (
+              {!isEligibleToPunch && !isDuplicateInTally && canVerify && (
                 <button
                   type="button"
                   data-testid="modal-verify-inline-btn"
-                  onClick={() => onVerifyVoucher(row)}
-                  className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold shrink-0 cursor-pointer transition-colors ${
+                  disabled={isVerifying}
+                  onClick={() => void handleVerifyClick()}
+                  className={`inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-wait ${
                     hasUnresolvedMismatch
                       ? 'bg-rose-700 hover:bg-rose-800 text-white'
                       : 'bg-slate-900 hover:bg-slate-800 text-white'
                   }`}
                 >
-                  <ShieldCheck className="w-4 h-4" />
+                  {isVerifying ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ShieldCheck className="w-4 h-4" />
+                  )}
                   <span>
-                    {hasUnresolvedMismatch ? 'Resolve Mismatch & Verify' : 'Mark Invoice Verified'}
+                    {isVerifying
+                      ? 'Saving...'
+                      : hasUnresolvedMismatch
+                      ? 'Resolve Mismatch & Verify'
+                      : 'Mark Invoice Verified'}
                   </span>
                 </button>
               )}
             </div>
 
-            {/* Side-by-side Mismatch Details Table */}
-            {cloudConnected && row.diffs.length > 0 && (
-              <div className="mt-3 bg-white border border-rose-200 rounded-lg overflow-hidden">
-                <table className="w-full text-left text-xs border-collapse">
+            {/* Numbered Reasons Summary List (Always visible when any reason exists) */}
+            {reasons.length > 0 && !isPunched && (
+              <div
+                data-testid="modal-reasons-list"
+                className="mt-3 bg-white border border-rose-200 rounded-lg p-3 space-y-1.5"
+              >
+                <div className="text-[11px] font-bold uppercase tracking-wider text-rose-900">
+                  Reasons ({reasons.length})
+                </div>
+                <ul className="space-y-1.5 text-xs text-slate-800">
+                  {reasons.map((reason, idx) => (
+                    <li
+                      key={reason.id}
+                      data-testid={`modal-reason-${idx + 1}`}
+                      className="flex items-start gap-2 leading-snug"
+                    >
+                      <span className="font-mono font-bold text-rose-700 shrink-0">
+                        Reason {idx + 1}:
+                      </span>
+                      <span>{reason.message}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Side-by-side ERP vs Tally Field Comparison Table */}
+            {row.diffs.length > 0 && !isPunched && (
+              <div className="mt-3 bg-white border border-rose-200 rounded-lg overflow-x-auto">
+                <table className="w-full min-w-[520px] text-left text-xs border-collapse">
                   <thead>
                     <tr className="bg-rose-50/60 border-b border-rose-200 text-[11px] font-semibold text-rose-900">
-                      <th className="py-2 px-3">Check Field</th>
-                      <th className="py-2 px-3">Local ERP Value</th>
-                      <th className="py-2 px-3">Cloud / Tally Value</th>
-                      <th className="py-2 px-3 text-right">Difference</th>
+                      <th className="py-2 px-3 whitespace-nowrap">Check Field</th>
+                      <th className="py-2 px-3">ERP Value</th>
+                      <th className="py-2 px-3">Tally Value</th>
+                      <th className="py-2 px-3 text-right whitespace-nowrap">Difference</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-rose-100">
                     {row.diffs.map((diff, idx) => (
                       <tr key={`${diff.field}-${idx}`}>
-                        <td className="py-2 px-3 font-semibold text-slate-900">{diff.field}</td>
+                        <td className="py-2 px-3 font-semibold text-slate-900 whitespace-nowrap">
+                          {diff.field}
+                        </td>
                         <td className="py-2 px-3 font-mono tabular-nums text-slate-800">
                           {diff.localValue}
                         </td>
                         <td className="py-2 px-3 font-mono tabular-nums text-rose-700">
                           {diff.cloudValue}
                         </td>
-                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-rose-700">
+                        <td className="py-2 px-3 text-right font-mono tabular-nums font-semibold text-rose-700 whitespace-nowrap">
                           {diff.delta !== undefined
                             ? `${diff.delta > 0 ? '+' : ''}₹${diff.delta.toFixed(2)}`
-                            : 'Needs review'}
+                            : 'Mismatch'}
                         </td>
                       </tr>
                     ))}
@@ -714,7 +848,7 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                 className="text-[11px] font-medium text-amber-700"
                 data-testid="modal-duplicate-tally-msg"
               >
-                {DUPLICATE_TALLY_VOUCHER_MESSAGE}
+                {duplicateMessage}
               </span>
             ) : !isEligibleToPunch && canPunch ? (
               <span className="text-[11px] text-slate-500">
@@ -722,19 +856,30 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
               </span>
             ) : null}
 
-            {!isEligibleToPunch && canVerify && (!isDuplicateInTally || hasUnresolvedMismatch) && (
+            {!isEligibleToPunch && !isDuplicateInTally && canVerify && (
               <button
                 type="button"
                 data-testid="modal-verify-btn"
-                onClick={() => onVerifyVoucher(row)}
-                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                disabled={isVerifying}
+                onClick={() => void handleVerifyClick()}
+                className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 disabled:cursor-wait ${
                   hasUnresolvedMismatch
                     ? 'bg-rose-700 hover:bg-rose-800 text-white'
                     : 'bg-slate-900 hover:bg-slate-800 text-white'
                 }`}
               >
-                <ShieldCheck className="w-4 h-4" />
-                <span>{hasUnresolvedMismatch ? 'Resolve & Verify' : 'Verify Invoice'}</span>
+                {isVerifying ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ShieldCheck className="w-4 h-4" />
+                )}
+                <span>
+                  {isVerifying
+                    ? 'Saving...'
+                    : hasUnresolvedMismatch
+                    ? 'Resolve & Verify'
+                    : 'Verify Invoice'}
+                </span>
               </button>
             )}
 
@@ -746,7 +891,7 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                 onClick={() => void onPunchRow(row)}
                 title={
                   isDuplicateInTally
-                    ? DUPLICATE_TALLY_VOUCHER_MESSAGE
+                    ? duplicateMessage
                     : !isEligibleToPunch
                     ? 'Complete verification & mismatch checks before punching to Tally'
                     : `Punch ${row.local.voucherNo} to TallyPrime`

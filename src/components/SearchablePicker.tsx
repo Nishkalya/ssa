@@ -37,6 +37,8 @@ export interface SearchablePickerProps {
   closeOnSelect?: boolean;
   /** Keeps search query empty in trigger (useful for "Search to add item" pickers). */
   showValueAsPlaceholder?: boolean;
+  /** Increment to programmatically open and focus the picker search input. */
+  openSignal?: number;
 }
 
 interface PopoverCoords {
@@ -69,6 +71,7 @@ export const SearchablePicker: React.FC<SearchablePickerProps> = ({
   renderValue,
   closeOnSelect = true,
   showValueAsPlaceholder = false,
+  openSignal,
 }) => {
   const autoId = useId();
   const listboxId = `${autoId}-listbox`;
@@ -159,6 +162,16 @@ export const SearchablePicker: React.FC<SearchablePickerProps> = ({
   combinedOptionsRef.current = combinedOptions;
   const valueRef = useRef(value);
   valueRef.current = value;
+
+  // Allow external Search buttons to programmatically open and focus the picker
+  const prevOpenSignalRef = useRef(openSignal ?? 0);
+  useEffect(() => {
+    const nextSignal = openSignal ?? 0;
+    if (nextSignal > prevOpenSignalRef.current && !disabled) {
+      setIsOpen(true);
+    }
+    prevOpenSignalRef.current = nextSignal;
+  }, [openSignal, disabled]);
 
   // Focus search box when opened, reset query & slice ONLY on open transition
   useEffect(() => {

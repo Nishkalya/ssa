@@ -346,6 +346,76 @@ export function buildStockIssueRecord(
   };
 }
 
+export function validateStockIssueBatch(
+  inputs: IssueStockInput[],
+  warehouseStock: WarehouseStockMap
+): { valid: boolean; error?: string } {
+  if (!Array.isArray(inputs) || inputs.length === 0) {
+    return { valid: false, error: 'Select at least one item to allocate.' };
+  }
+
+  const requestedByCode = new Map<string, { total: number; override: boolean; label: string }>();
+
+  for (const input of inputs) {
+    const check = validateStockIssue(input, warehouseStock);
+    if (!check.valid) {
+      return { valid: false, error: check.error };
+    }
+    const code = (input.itemCode || '').trim().toUpperCase();
+    const prev = requestedByCode.get(code) || {
+      total: 0,
+      override: false,
+      label: input.itemName?.trim() || code,
+    };
+    const nextTotal = roundMoney(prev.total + input.quantity);
+    const allOverride = prev.override && Boolean(input.allowMainStockOverride);
+    const overrideFlag = requestedByCode.has(code)
+      ? allOverride
+      : Boolean(input.allowMainStockOverride);
+    requestedByCode.set(code, { total: nextTotal, override: overrideFlag, label: prev.label });
+
+    const avail = Number.isFinite(warehouseStock[code]) ? Math.max(0, warehouseStock[code]) : 0;
+    if (!overrideFlag && nextTotal > avail) {
+      return {
+        valid: false,
+        error: `Insufficient Main Inventory stock for ${code} (${prev.label}) — Available: ${avail}, Total Requested: ${nextTotal}.`,
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
+export function buildStockIssueBatch(
+  inputs: IssueStockInput[],
+  employee: Pick<ERPUser, 'id' | 'name' | 'userId'>,
+  existingIssues: MarketingStockIssue[],
+  issuedByName: string
+): MarketingStockIssue[] {
+  const baseSeq = existingIssues.filter((i) => i.quantity > 0).length;
+  const nowIso = new Date().toISOString();
+  const stamp = Date.now();
+
+  return inputs.map((input, idx) => ({
+    id: `mki-${stamp}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+    issueNumber: `ISS-${String(baseSeq + idx + 1).padStart(3, '0')}`,
+    employeeId: employee.id,
+    employeeName: employee.name,
+    employeeUserId: employee.userId,
+    itemId: input.itemId,
+    itemCode: input.itemCode.trim().toUpperCase(),
+    itemName: input.itemName.trim(),
+    itemSize: input.itemSize.trim(),
+    uom: input.uom.trim() || 'PCS',
+    quantity: roundMoney(input.quantity),
+    issueDate: input.issueDate || getTodayIsoDate(),
+    issuedByName,
+    notes: input.notes?.trim() || undefined,
+    deductedFromMainInventory: !input.allowMainStockOverride,
+    createdAt: nowIso,
+  }));
+}
+
 export function applyMainInventoryDeduction(
   warehouseStock: WarehouseStockMap,
   itemCode: string,

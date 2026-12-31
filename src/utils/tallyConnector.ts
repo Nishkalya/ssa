@@ -1,4 +1,5 @@
 import {
+  BillingVoucherLineItem,
   CloudErpConnectionConfig,
   CloudErpVoucherRecord,
   CloudSyncRoutingMode,
@@ -338,6 +339,38 @@ export function parseTallyXmlVouchers(xmlText: string): CloudErpVoucherRecord[] 
     const roundedGst = round2(gstAmount);
     const subtotal = round2(baseSubtotal || Math.max(0, totalAmount - roundedGst));
 
+    // Extract optional inventory line items when returned by Tally XML for item/qty/rate checks
+    const invRegex =
+      /<(?:ALLINVENTORYENTRIES|INVENTORYENTRIES)\.LIST\b[^>]*>([\s\S]*?)<\/(?:ALLINVENTORYENTRIES|INVENTORYENTRIES)\.LIST>/gi;
+    const lineItems: BillingVoucherLineItem[] = [];
+    let invMatch: RegExpExecArray | null;
+    let invIdx = 0;
+    while ((invMatch = invRegex.exec(block)) !== null) {
+      const invBlock = invMatch[1];
+      const itemName = extractXmlTag(invBlock, 'STOCKITEMNAME');
+      if (!itemName) continue;
+      invIdx += 1;
+      const qtyRaw =
+        extractXmlTag(invBlock, 'BILLEDQTY') || extractXmlTag(invBlock, 'ACTUALQTY');
+      const uomMatch = qtyRaw.match(/[A-Za-z]+$/);
+      const quantity = parseTallyPositiveNumber(qtyRaw);
+      const rate = parseTallyPositiveNumber(extractXmlTag(invBlock, 'RATE'));
+      const amount = round2(
+        parseTallyPositiveNumber(extractXmlTag(invBlock, 'AMOUNT')) || quantity * rate
+      );
+      lineItems.push({
+        id: `tally-xml-${index}-${voucherNo}-line-${invIdx}`,
+        itemName,
+        uom: uomMatch ? uomMatch[0].toUpperCase() : 'PCS',
+        quantity,
+        rate,
+        taxableAmount: amount,
+        gstPercent: 0,
+        gstAmount: 0,
+        lineTotal: amount,
+      });
+    }
+
     records.push({
       id: `tally-xml-${index}-${voucherNo}`,
       voucherNo,
@@ -350,6 +383,7 @@ export function parseTallyXmlVouchers(xmlText: string): CloudErpVoucherRecord[] 
       gstAmount: roundedGst,
       totalAmount,
       syncedAt: nowIso,
+      ...(lineItems.length > 0 ? { lineItems } : {}),
     });
   }
 

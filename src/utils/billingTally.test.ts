@@ -2,13 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildLocalBillingVouchers,
+  buildReconciliationReasons,
   calculateBillingTallyMetrics,
   canPunchBillingRow,
+  formatDuplicateTallyMessage,
   generateTallyJsonPackage,
   generateTallyPrimeXml,
   normalizeCloudErpPayload,
   reconcileLocalWithCloudErp,
 } from './billingTally';
+import { parseTallyXmlVouchers } from './tallyConnector';
 import type { VendorBillRecord } from '../components/PurchaseReceivingView';
 import { SaleOrder } from '../types/saleOrders';
 import { DebitCreditNoteRecord } from '../types/debitCredit';
@@ -368,3 +371,196 @@ test('buildLocalBillingVouchers preserves full invoice line items and canPunchBi
   assert.equal(canPunchBillingRow(mismatchSales), false);
 });
 
+test('INV-927 missing in Tally reports exact invoice number reason and persists Verified status after resolution', () => {
+  const locals = buildLocalBillingVouchers({
+    vendorBills: [],
+    saleOrders: [
+      {
+        ...SALE_ORDERS[0],
+        id: 'so-927',
+        soNumber: '927',
+        orderDate: '2026-12-31',
+        customerName: 'Apex Distributors',
+        subtotal: 10000,
+        totalGst: 500,
+        grandTotal: 10500,
+      },
+    ],
+    debitCreditNotes: [],
+    partyList: PARTIES,
+    paymentTransactions: [],
+  });
+
+  // Before verification: Missing in Cloud -> Mismatch with exact INV-927 reason
+  const [beforeRow] = reconcileLocalWithCloudErp(locals, [], true, []);
+  assert.equal(beforeRow.local.voucherNo, 'INV-927');
+  assert.equal(beforeRow.matchState, 'Missing in Cloud');
+  assert.equal(beforeRow.syncStatus, 'Mismatch');
+  assert.equal(beforeRow.diffs[0].field, 'Invoice Number');
+  assert.equal(canPunchBillingRow(beforeRow, []), false);
+
+  const beforeReasons = buildReconciliationReasons(beforeRow, {
+    cloudConnected: true,
+    cloudRecords: [],
+    tallyCompanyName: 'Shobhit Enterprises',
+  });
+  assert.equal(beforeReasons.length, 1);
+  assert.match(beforeReasons[0].message, /invoice number 927 not in Tally/i);
+  assert.match(beforeReasons[0].message, /31-Dec-2026/);
+
+  const beforeMetrics = calculateBillingTallyMetrics([beforeRow]);
+  assert.equal(beforeMetrics.verifiedCount, 0);
+  assert.equal(beforeMetrics.mismatchCount, 1);
+
+  // After "Resolve Mismatch & Verify" is saved -> Verified persists & Verified · Ready increments by 1
+  const verifiedPunch: TallyPunchRecord[] = [
+    {
+      id: 'tp-so-927',
+      voucherId: 'so-927',
+      voucherNo: 'INV-927',
+      category: 'Sales Invoice',
+      status: 'Verified',
+      verifiedBy: 'Admin',
+      verifiedAt: '2026-12-31T10:00:00.000Z',
+      resolvedMismatch: true,
+      resolvedReason: beforeReasons[0].message,
+    },
+  ];
+  const [afterRow] = reconcileLocalWithCloudErp(locals, [], true, verifiedPunch);
+  assert.equal(afterRow.syncStatus, 'Verified');
+  assert.equal(canPunchBillingRow(afterRow, []), true);
+
+  const afterMetrics = calculateBillingTallyMetrics([afterRow]);
+  assert.equal(afterMetrics.verifiedCount, 1);
+  assert.equal(afterMetrics.mismatchCount, 0);
+});
+
+test('buildReconciliationReasons reports exact partial match, line item/qty/rate, connection, and duplicate reasons', () => {
+  const locals = buildLocalBillingVouchers({
+    vendorBills: [],
+    saleOrders: [
+      {
+        ...SALE_ORDERS[0],
+        id: 'so-927-p',
+        soNumber: '927',
+        orderDate: '2026-12-31',
+        customerName: 'Apex Distributors',
+        subtotal: 2000,
+        totalGst: 100,
+        grandTotal: 2100,
+        items: [
+          {
+            id: 'li-1',
+            itemName: 'Turmeric 500g',
+            itemCode: 'SKU-001',
+            itemSize: '500g',
+            qty: 10,
+            rate: 200,
+            uom: 'PCS',
+            gstPercent: 5,
+            amount: 2100,
+          },
+        ],
+      },
+    ],
+    debitCreditNotes: [],
+    partyList: PARTIES,
+    paymentTransactions: [],
+  });
+
+  // Partial match in Tally: same normalized number 927, different party, date, amount, and line qty/rate
+  const tallyXml = `
+    <ENVELOPE><VOUCHER>
+      <DATE>20261230</DATE>
+      <VOUCHERTYPENAME>Sales</VOUCHERTYPENAME>
+      <VOUCHERNUMBER>927</VOUCHERNUMBER>
+      <PARTYLEDGERNAME>Other Party</PARTYLEDGERNAME>
+      <AMOUNT>-1890.00</AMOUNT>
+      <ALLINVENTORYENTRIES.LIST>
+        <STOCKITEMNAME>Turmeric 500g</STOCKITEMNAME>
+        <BILLEDQTY>-8 PCS</BILLEDQTY>
+        <RATE>-225.00/PCS</RATE>
+        <AMOUNT>-1800.00</AMOUNT>
+      </ALLINVENTORYENTRIES.LIST>
+    </VOUCHER></ENVELOPE>
+  `;
+  const parsedTally = parseTallyXmlVouchers(tallyXml);
+  assert.equal(parsedTally.length, 1);
+  assert.equal(parsedTally[0].lineItems?.[0].quantity, 8);
+  assert.equal(parsedTally[0].lineItems?.[0].rate, 225);
+
+  const [partialRow] = reconcileLocalWithCloudErp(locals, parsedTally, true, []);
+  assert.equal(partialRow.matchState, 'Missing in Cloud');
+  assert.ok(partialRow.diffs.some((d) => d.field === 'Party'));
+  assert.ok(partialRow.diffs.some((d) => d.field === 'Date'));
+  assert.ok(partialRow.diffs.some((d) => d.field === 'Amount'));
+  assert.ok(partialRow.diffs.some((d) => d.field === 'Item / Qty / Rate'));
+
+  const partialReasons = buildReconciliationReasons(partialRow, {
+    cloudConnected: true,
+    cloudRecords: parsedTally,
+    tallyCompanyName: 'Shobhit Enterprises',
+  });
+  assert.ok(partialReasons.some((r) => r.message.includes('Party mismatch')));
+  assert.ok(partialReasons.some((r) => r.message.includes('31-Dec-2026') && r.message.includes('30-Dec-2026')));
+  assert.ok(partialReasons.some((r) => r.message.includes('Qty 10 vs 8') && r.message.includes('Rate ₹200.00 vs ₹225.00')));
+
+  // Connection error classification: Timeout, Company not loaded, Tally not connected
+  const timeoutReasons = buildReconciliationReasons(partialRow, {
+    cloudConnected: false,
+    cloudRecords: [],
+    diagnostic: {
+      ok: false,
+      code: 'TALLY_TIMEOUT',
+      via: 'server-proxy',
+      targetUrl: 'http://103.49.124.156:9472',
+      summary: 'Timed out after 8s',
+      actionHint: '',
+    },
+  });
+  assert.ok(timeoutReasons.some((r) => r.message.startsWith('Timeout: Timed out after 8s')));
+
+  const companyReasons = buildReconciliationReasons(partialRow, {
+    cloudConnected: false,
+    cloudRecords: [],
+    diagnostic: {
+      ok: false,
+      code: 'TALLY_COMPANY_NOT_LOADED',
+      via: 'server-proxy',
+      targetUrl: 'http://103.49.124.156:9472',
+      summary: 'Shobhit Enterprises not open in Tally',
+      actionHint: '',
+    },
+  });
+  assert.ok(companyReasons.some((r) => r.message.startsWith('Company not loaded:')));
+
+  const disconnectedReasons = buildReconciliationReasons(partialRow, {
+    cloudConnected: false,
+    cloudRecords: [],
+    lastError: 'ECONNREFUSED',
+  });
+  assert.ok(disconnectedReasons.some((r) => r.message.startsWith('Tally not connected: ECONNREFUSED')));
+
+  // Duplicate voucher on same normalized number and date blocks punching with exact message
+  assert.equal(formatDuplicateTallyMessage('INV-927', '2026-12-31'), 'Already in Tally: voucher 927 on 31-Dec-2026');
+  const dupCloud: CloudErpVoucherRecord[] = [
+    { ...parsedTally[0], date: '2026-12-31' },
+  ];
+  const [dupRow] = reconcileLocalWithCloudErp(locals, dupCloud, true, [
+    {
+      id: 'tp-dup',
+      voucherId: 'so-927-p',
+      voucherNo: 'INV-927',
+      category: 'Sales Invoice',
+      status: 'Verified',
+      verifiedAt: '2026-12-31T10:00:00.000Z',
+    },
+  ]);
+  assert.equal(dupRow.duplicateInTally, true);
+  assert.equal(canPunchBillingRow(dupRow, dupCloud), false);
+  const dupReasons = buildReconciliationReasons(dupRow, {
+    cloudConnected: true,
+    cloudRecords: dupCloud,
+  });
+  assert.ok(dupReasons.some((r) => r.message === 'Already in Tally: voucher 927 on 31-Dec-2026'));
+});
