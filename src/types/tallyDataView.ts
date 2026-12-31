@@ -115,6 +115,8 @@ export interface TallyDayBookVoucherItem {
   narration?: string;
   amount: number;
   isCancelled?: boolean;
+  enteredBy?: string;
+  voucherTime?: string;
   inventoryEntries?: TallyVoucherInventoryEntry[];
 }
 

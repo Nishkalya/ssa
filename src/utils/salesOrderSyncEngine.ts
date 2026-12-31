@@ -12,6 +12,10 @@ import {
   TallySalesOrderXmlRecord,
   TallyStockItemMasterRef,
 } from '../types/adminAndSalesSync';
+import {
+  normalizeVoucherNo,
+  parseTallyPositiveNumber,
+} from './voucherMatching';
 
 function escapeXml(raw: string): string {
   return String(raw || '')
@@ -175,11 +179,11 @@ export function canPushOrderToTally(
       reason: 'Only ERP-originated Sales Orders can be pushed to Tally.',
     };
   }
-  const normalizedNo = order.orderNumber.trim().toLowerCase();
+  const normalizedNo = normalizeVoucherNo(order.orderNumber);
   const alreadySynced = allOrders.some(
     (o) =>
       o.origin === 'erp' &&
-      o.orderNumber.trim().toLowerCase() === normalizedNo &&
+      normalizeVoucherNo(o.orderNumber) === normalizedNo &&
       o.status === 'synced'
   );
   if (alreadySynced) {
@@ -365,11 +369,11 @@ export function parseTallySalesOrdersXml(xmlText: string): TallySalesOrderXmlRec
         extractTag(ib, 'STOCKITEMGUID') || extractTag(ib, 'ITEMGUID') || undefined;
       const qtyRaw = extractTag(ib, 'ACTUALQTY') || extractTag(ib, 'BILLEDQTY');
       const qtyMatch = qtyRaw.match(/(-?[\d.,]+)\s*([A-Za-z]+)/);
-      const quantity = qtyMatch ? Math.abs(parseNumber(qtyMatch[1])) : Math.abs(parseNumber(qtyRaw));
+      const quantity = qtyMatch ? parseTallyPositiveNumber(qtyMatch[1]) : parseTallyPositiveNumber(qtyRaw);
       const unit = qtyMatch ? qtyMatch[2] : 'PCS';
       const rateRaw = extractTag(ib, 'RATE');
-      const rate = Math.abs(parseNumber(rateRaw.split('/')[0] || rateRaw));
-      const amount = Math.abs(parseNumber(extractTag(ib, 'AMOUNT'))) || Number((quantity * rate).toFixed(2));
+      const rate = parseTallyPositiveNumber(rateRaw.split('/')[0] || rateRaw);
+      const amount = parseTallyPositiveNumber(extractTag(ib, 'AMOUNT')) || Number((quantity * rate).toFixed(2));
       items.push({
         stockItemName,
         stockItemGuid,
@@ -433,7 +437,7 @@ export function evaluateTallyToErpSalesOrdersBatch(params: {
   );
   const existingOrderNoMap = new Map<string, SyncedSalesOrder>();
   for (const o of params.existingOrders) {
-    existingOrderNoMap.set(o.orderNumber.trim().toLowerCase(), o);
+    existingOrderNoMap.set(normalizeVoucherNo(o.orderNumber), o);
   }
 
   const partyByGuid = new Map<string, TallyPartyMasterRef>();
@@ -458,7 +462,7 @@ export function evaluateTallyToErpSalesOrdersBatch(params: {
     }
 
     const normGuid = rec.guid.trim().toLowerCase();
-    const normOrderNo = rec.orderNumber.trim().toLowerCase();
+    const normOrderNo = normalizeVoucherNo(rec.orderNumber);
     const totalAmount = Number(
       rec.items.reduce((sum, it) => sum + (Number(it.amount) || 0), 0).toFixed(2)
     );

@@ -1,5 +1,6 @@
 import { TallyDayBookVoucherItem } from '../types/tallyDataView';
 import { normalizeTallyDateToIso } from './tallyDataView';
+import { normalizePartyName, voucherNumbersMatch } from './voucherMatching';
 
 export { normalizeTallyDateToIso };
 
@@ -432,10 +433,11 @@ export function computeTallyDashboardMetrics(params: {
         ? isPurchaseVoucherType(tv.voucherType)
         : isSalesVoucherType(tv.voucherType);
       const noMatch =
-        billNo &&
-        normalizeName(tv.voucherNumber || tv.reference || '') === normalizeName(billNo);
-      const partyMatch = party && normalizeName(tv.partyName) === normalizeName(party);
-      return typeMatch && (Boolean(noMatch) || Boolean(partyMatch));
+        Boolean(billNo) &&
+        voucherNumbersMatch(tv.voucherNumber || tv.reference || '', billNo);
+      const partyMatch =
+        Boolean(party) && normalizePartyName(tv.partyName) === normalizePartyName(party);
+      return typeMatch && noMatch && partyMatch;
     });
 
     if (matched) punchedCount += 1;

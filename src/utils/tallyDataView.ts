@@ -106,9 +106,9 @@ export const TALLY_DATA_MODULES: TallyDataModuleDefinition[] = [
   },
   {
     id: 'dashboard',
-    label: 'Dashboard',
-    shortLabel: 'Dashboard',
-    description: 'Tally vs ERP live comparison, metrics, sales by item/party, and today punching pending',
+    label: 'आज का हिसाब',
+    shortLabel: 'आज का हिसाब',
+    description: 'Aaj Ka Hisab — Today at a Glance (बिक्री, खरीद, पैसा आया, पैसा गया)',
     shortcutKey: '0',
     group: 'reports',
   },
@@ -481,7 +481,7 @@ export function buildTallyVoucherStatsRequestXml(
         <TDLMESSAGE>
           <COLLECTION NAME="ERPTallyVoucherSummary" ISMODIFY="No">
             <TYPE>Voucher</TYPE>
-            <FETCH>DATE, VOUCHERTYPENAME, VOUCHERNUMBER, PARTYLEDGERNAME, AMOUNT, NARRATION, REFERENCE, ISCANCELLED, ALLINVENTORYENTRIES.LIST.STOCKITEMNAME, ALLINVENTORYENTRIES.LIST.ACTUALQTY, ALLINVENTORYENTRIES.LIST.BILLEDQTY, ALLINVENTORYENTRIES.LIST.RATE, ALLINVENTORYENTRIES.LIST.AMOUNT, INVENTORYENTRIES.LIST.STOCKITEMNAME, INVENTORYENTRIES.LIST.ACTUALQTY, INVENTORYENTRIES.LIST.BILLEDQTY, INVENTORYENTRIES.LIST.RATE, INVENTORYENTRIES.LIST.AMOUNT</FETCH>
+            <FETCH>DATE, VOUCHERTYPENAME, VOUCHERNUMBER, PARTYLEDGERNAME, AMOUNT, NARRATION, REFERENCE, ISCANCELLED, ENTEREDBY, ALTEREDBY, AUDITLIST.LIST, ALLINVENTORYENTRIES.LIST.STOCKITEMNAME, ALLINVENTORYENTRIES.LIST.ACTUALQTY, ALLINVENTORYENTRIES.LIST.BILLEDQTY, ALLINVENTORYENTRIES.LIST.RATE, ALLINVENTORYENTRIES.LIST.AMOUNT, INVENTORYENTRIES.LIST.STOCKITEMNAME, INVENTORYENTRIES.LIST.ACTUALQTY, INVENTORYENTRIES.LIST.BILLEDQTY, INVENTORYENTRIES.LIST.RATE, INVENTORYENTRIES.LIST.AMOUNT</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -813,6 +813,38 @@ export function parseTallyDayBookVouchersXml(xmlText: string): TallyDayBookVouch
 
     const inventoryEntries = parseTallyInventoryEntries(block);
 
+    // Optional creator/user metadata from TallyPrime Edit Log or voucher header
+    let enteredBy = '';
+    let voucherTime = '';
+    const auditMatches = block.match(/<AUDITLIST\.LIST\b[\s\S]*?<\/AUDITLIST\.LIST>/gi) || [];
+    if (auditMatches.length > 0) {
+      const latestAudit = auditMatches[auditMatches.length - 1];
+      enteredBy =
+        extractXmlTag(latestAudit, 'ENTEREDBY') ||
+        extractXmlTag(latestAudit, 'USERNAME') ||
+        extractXmlTag(latestAudit, 'ALTEREDBY') ||
+        '';
+      voucherTime =
+        extractXmlTag(latestAudit, 'TIME') ||
+        extractXmlTag(latestAudit, 'AUDITTIME') ||
+        '';
+    }
+    if (!enteredBy) {
+      enteredBy =
+        extractXmlTag(block, 'ENTEREDBY') ||
+        extractXmlTag(block, 'ALTEREDBY') ||
+        extractXmlTag(block, 'USERNAME') ||
+        '';
+    }
+    if (!voucherTime) {
+      voucherTime =
+        extractXmlTag(block, 'VOUCHERTIME') ||
+        extractXmlTag(block, 'ENTRYTIME') ||
+        '';
+    }
+    const cleanEnteredBy = enteredBy.trim() || undefined;
+    const cleanVoucherTime = voucherTime.trim() || undefined;
+
     results.push({
       id: `vch-${idx}-${voucherNumber.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       date,
@@ -823,11 +855,56 @@ export function parseTallyDayBookVouchersXml(xmlText: string): TallyDayBookVouch
       narration,
       amount: round2(amount),
       isCancelled,
+      ...(cleanEnteredBy ? { enteredBy: cleanEnteredBy } : {}),
+      ...(cleanVoucherTime ? { voucherTime: cleanVoucherTime } : {}),
       ...(inventoryEntries.length > 0 ? { inventoryEntries } : {}),
     });
   }
 
   return results.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+}
+
+/**
+ * Merges an incoming Tally snapshot with the previous good saved snapshot so that
+ * empty arrays from transient/partial responses never wipe out last good saved data.
+ */
+export function mergePreservingLastGoodSnapshot(
+  prev: TallyDataSnapshot,
+  incoming: TallyDataSnapshot
+): TallyDataSnapshot {
+  const prevVouchers = Array.isArray(prev.vouchers) ? prev.vouchers : [];
+  const nextVouchers = Array.isArray(incoming.vouchers) ? incoming.vouchers : [];
+  const keepPrevVouchers = nextVouchers.length === 0 && prevVouchers.length > 0;
+
+  const keepPrevLedgers = incoming.ledgers.length === 0 && prev.ledgers.length > 0;
+  const keepPrevBills = incoming.outstandingBills.length === 0 && prev.outstandingBills.length > 0;
+  const keepPrevStock = incoming.stockSummary.length === 0 && prev.stockSummary.length > 0;
+  const keepPrevCost = incoming.costCenters.length === 0 && prev.costCenters.length > 0;
+
+  const mergedVouchers = keepPrevVouchers ? prevVouchers : nextVouchers;
+  const hasAnyIncomingData =
+    nextVouchers.length > 0 ||
+    incoming.ledgers.length > 0 ||
+    incoming.outstandingBills.length > 0 ||
+    incoming.stockSummary.length > 0 ||
+    incoming.costCenters.length > 0;
+
+  return {
+    ...incoming,
+    companyName: incoming.companyName || prev.companyName,
+    serverName: incoming.serverName || prev.serverName,
+    serverUrl: incoming.serverUrl || prev.serverUrl,
+    fetchedAt: hasAnyIncomingData ? incoming.fetchedAt : prev.fetchedAt || incoming.fetchedAt,
+    ledgers: keepPrevLedgers ? prev.ledgers : incoming.ledgers,
+    outstandingBills: keepPrevBills ? prev.outstandingBills : incoming.outstandingBills,
+    stockSummary: keepPrevStock ? prev.stockSummary : incoming.stockSummary,
+    costCenters: keepPrevCost ? prev.costCenters : incoming.costCenters,
+    vouchers: mergedVouchers,
+    voucherStats:
+      keepPrevVouchers && prev.voucherStats.totalVouchers > 0
+        ? prev.voucherStats
+        : incoming.voucherStats,
+  };
 }
 
 export function getBillAgingBucket(overdueDays: number): 'Current' | '1-30d' | '31-60d' | '61-90d' | '90+d' {

@@ -40,6 +40,8 @@ import {
   buildLocalBillingVouchers,
   calculateBillingTallyMetrics,
   canPunchBillingRow,
+  DUPLICATE_TALLY_VOUCHER_MESSAGE,
+  findExistingTallyVoucher,
   generateTallyJsonPackage,
   generateTallyPrimeXml,
   normalizeCloudErpPayload,
@@ -688,7 +690,20 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
   };
 
   const handlePunchFromModal = async (row: BillingReconciliationRow) => {
-    if (!canPunchBillingRow(row)) {
+    const duplicateVoucher =
+      row.duplicateInTally ||
+      (cloudRecords.length > 0 ? Boolean(findExistingTallyVoucher(row.local, cloudRecords)) : false);
+    if (duplicateVoucher) {
+      setModalPunchFeedback({
+        state: 'error',
+        message: DUPLICATE_TALLY_VOUCHER_MESSAGE,
+        detail: 'A Tally voucher with the same normalized number and date already exists.',
+      });
+      onNotify?.('warning', DUPLICATE_TALLY_VOUCHER_MESSAGE);
+      return;
+    }
+
+    if (!canPunchBillingRow(row, cloudRecords)) {
       setModalPunchFeedback({
         state: 'error',
         message: 'Verification required before punching to Tally.',

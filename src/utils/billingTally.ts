@@ -17,7 +17,25 @@ import { PartyRecord } from '../types/partyManagement';
 import { DebitCreditNoteRecord } from '../types/debitCredit';
 import type { VendorBillRecord } from '../components/PurchaseReceivingView';
 import { normalizeIsoDate } from './paymentLedger';
+import { normalizeTallyDateToIso } from './tallyDataView';
 import { SHOBHIT_ENTERPRISES_TALLY_PROFILE } from './tallyConnector';
+import {
+  DUPLICATE_TALLY_VOUCHER_MESSAGE,
+  findExistingTallyVoucher,
+  findMatchedTallyVoucher,
+  normalizePartyName,
+  normalizeVoucherNo,
+  parseTallyPositiveNumber,
+  voucherNumbersMatch,
+} from './voucherMatching';
+
+export {
+  DUPLICATE_TALLY_VOUCHER_MESSAGE,
+  findExistingTallyVoucher,
+  normalizeVoucherNo,
+  parseTallyPositiveNumber,
+  voucherNumbersMatch,
+};
 
 export const CLOUD_ERP_CONFIG_STORAGE_KEY = 'ssa_cloud_erp_config';
 export const CLOUD_ERP_RECORDS_STORAGE_KEY = 'ssa_cloud_erp_records';
@@ -294,14 +312,25 @@ export function buildLocalBillingVouchers(
 /**
  * Determines whether a billing reconciliation row has cleared verification/mismatch
  * checks and is eligible to be punched to Tally from inside the invoice inspection modal.
+ * Blocks duplicate punches when a Tally voucher with the same normalized number and date exists.
  */
-export function canPunchBillingRow(row: BillingReconciliationRow): boolean {
+export function canPunchBillingRow(
+  row: BillingReconciliationRow,
+  cloudRecords?: readonly CloudErpVoucherRecord[]
+): boolean {
+  if (row.duplicateInTally) {
+    return false;
+  }
+  if (cloudRecords && cloudRecords.length > 0 && findExistingTallyVoucher(row.local, cloudRecords)) {
+    return false;
+  }
   return row.syncStatus === 'Verified' || row.syncStatus === 'Punched to Tally';
 }
 
 /**
  * Side-by-side dual-column reconciliation engine comparing Local ERP Data
- * against Cloud-Connected ERP Data.
+ * against Cloud-Connected ERP / Tally Data.
+ * Matches strictly by normalized voucher number, party name (ignoring case & extra spaces), and date.
  */
 export function reconcileLocalWithCloudErp(
   localVouchers: LocalBillingVoucher[],
@@ -314,25 +343,18 @@ export function reconcileLocalWithCloudErp(
     punchByVoucherId.set(pr.voucherId, pr);
   }
 
-  const cloudByVoucherNo = new Map<string, CloudErpVoucherRecord>();
-  for (const cr of cloudRecords) {
-    cloudByVoucherNo.set(norm(cr.voucherNo), cr);
-  }
-
   return localVouchers.map((local) => {
     const punchRecord = punchByVoucherId.get(local.id);
-    let cloud: CloudErpVoucherRecord | null = null;
-    if (cloudConnected) {
-      cloud = cloudByVoucherNo.get(norm(local.voucherNo)) || null;
-      if (!cloud) {
-        const altTag = local.referenceTags.find(
-          (t) => t.label === 'SO' || t.label === 'INV' || t.label === 'DN'
-        );
-        if (altTag) {
-          cloud = cloudByVoucherNo.get(norm(altTag.value)) || null;
-        }
-      }
-    }
+    const existingDuplicate =
+      cloudConnected && cloudRecords.length > 0
+        ? findExistingTallyVoucher(local, cloudRecords)
+        : null;
+    const cloud =
+      cloudConnected && cloudRecords.length > 0
+        ? findMatchedTallyVoucher(local, cloudRecords)
+        : null;
+    const duplicateInTally = Boolean(existingDuplicate);
+
     const diffs: ReconciliationDiff[] = [];
     let matchState: CloudMatchState = 'Not Connected';
 
@@ -345,36 +367,42 @@ export function reconcileLocalWithCloudErp(
           cloudValue: 'Not found in cloud ERP',
         });
       } else {
-        const amountDelta = round2(local.totalAmount - cloud.totalAmount);
+        const localTotal = parseTallyPositiveNumber(local.totalAmount);
+        const cloudTotal = parseTallyPositiveNumber(cloud.totalAmount);
+        const amountDelta = round2(localTotal - cloudTotal);
         if (Math.abs(amountDelta) > 0.5) {
           diffs.push({
             field: 'Amount',
-            localValue: `₹${local.totalAmount.toFixed(2)}`,
-            cloudValue: `₹${cloud.totalAmount.toFixed(2)}`,
+            localValue: `₹${localTotal.toFixed(2)}`,
+            cloudValue: `₹${cloudTotal.toFixed(2)}`,
             delta: amountDelta,
           });
         }
-        const gstDelta = round2(local.gstAmount - cloud.gstAmount);
+        const localGst = parseTallyPositiveNumber(local.gstAmount);
+        const cloudGst = parseTallyPositiveNumber(cloud.gstAmount);
+        const gstDelta = round2(localGst - cloudGst);
         if (Math.abs(gstDelta) > 0.5) {
           diffs.push({
             field: 'GST',
-            localValue: `₹${local.gstAmount.toFixed(2)}`,
-            cloudValue: `₹${cloud.gstAmount.toFixed(2)}`,
+            localValue: `₹${localGst.toFixed(2)}`,
+            cloudValue: `₹${cloudGst.toFixed(2)}`,
             delta: gstDelta,
           });
         }
-        if (norm(local.partyName) !== norm(cloud.partyName)) {
+        if (normalizePartyName(local.partyName) !== normalizePartyName(cloud.partyName)) {
           diffs.push({
             field: 'Party',
             localValue: local.partyName,
             cloudValue: cloud.partyName,
           });
         }
-        if (normalizeIsoDate(local.date) !== normalizeIsoDate(cloud.date)) {
+        const localNormDate = normalizeTallyDateToIso(local.date) || normalizeIsoDate(local.date);
+        const cloudNormDate = normalizeTallyDateToIso(cloud.date) || normalizeIsoDate(cloud.date);
+        if (localNormDate !== cloudNormDate) {
           diffs.push({
             field: 'Date',
             localValue: local.date,
-            cloudValue: normalizeIsoDate(cloud.date),
+            cloudValue: cloudNormDate,
           });
         }
         matchState = diffs.length === 0 ? 'Matched' : 'Mismatch';
@@ -405,6 +433,7 @@ export function reconcileLocalWithCloudErp(
       diffs,
       syncStatus,
       punchRecord,
+      duplicateInTally,
     };
   });
 }
@@ -644,15 +673,19 @@ export function normalizeCloudErpPayload(raw: unknown): CloudErpVoucherRecord[] 
     if (rawCat.includes('sale') || rawCat.includes('inv')) category = 'Sales Invoice';
     else if (rawCat.includes('debit') || rawCat.includes('dn')) category = 'Debit Note';
 
-    const subtotal = round2(Number(item.subtotal ?? item.taxableAmount ?? 0));
-    const gstAmount = round2(Number(item.gstAmount ?? item.totalGst ?? 0));
-    const totalAmount = round2(Number(item.totalAmount ?? item.grandTotal ?? subtotal + gstAmount));
+    const subtotal = round2(parseTallyPositiveNumber((item.subtotal ?? item.taxableAmount ?? 0) as string | number));
+    const gstAmount = round2(parseTallyPositiveNumber((item.gstAmount ?? item.totalGst ?? 0) as string | number));
+    const totalAmount = round2(
+      parseTallyPositiveNumber((item.totalAmount ?? item.grandTotal ?? subtotal + gstAmount) as string | number)
+    );
 
     normalized.push({
       id: String(item.id || `cloud-vch-${i + 1}-${voucherNo}`),
       voucherNo,
       category,
-      date: normalizeIsoDate(String(item.date || item.billDate || nowIso)),
+      date:
+        normalizeTallyDateToIso(String(item.date || item.billDate || nowIso)) ||
+        normalizeIsoDate(String(item.date || item.billDate || nowIso)),
       partyName: String(item.partyName || item.vendorName || item.customerName || 'Unknown Party'),
       partyGstin: item.partyGstin ? String(item.partyGstin) : undefined,
       sourceRef: String(item.sourceRef || item.reference || voucherNo),

@@ -21,6 +21,7 @@ import {
 } from '../types/billingTally';
 import {
   canPunchBillingRow,
+  DUPLICATE_TALLY_VOUCHER_MESSAGE,
   generateTallyPrimeXml,
 } from '../utils/billingTally';
 import { formatINR } from '../utils/purchaseOrders';
@@ -88,6 +89,7 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
 }) => {
   const [showXmlPayload, setShowXmlPayload] = useState(false);
 
+  const isDuplicateInTally = Boolean(row.duplicateInTally);
   const isEligibleToPunch = canPunchBillingRow(row);
   const isPunched = row.syncStatus === 'Punched to Tally';
   const isMismatch =
@@ -278,6 +280,23 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                   </span>
                 </div>
 
+                {isDuplicateInTally && (
+                  <div
+                    className="flex items-start gap-2 text-xs text-amber-950"
+                    data-testid="modal-duplicate-tally-banner"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">{DUPLICATE_TALLY_VOUCHER_MESSAGE}</p>
+                      <p className="text-amber-900/85 mt-0.5">
+                        A Tally voucher with the same normalized number and date was found
+                        {row.cloud?.voucherNo ? ` (Tally Voucher ${row.cloud.voucherNo})` : ''}.
+                        Duplicate punching is disabled.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {hasUnresolvedMismatch ? (
                   <div className="flex items-start gap-2 text-xs text-rose-900">
                     <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
@@ -293,7 +312,7 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                       </p>
                     </div>
                   </div>
-                ) : isPunched ? (
+                ) : isDuplicateInTally ? null : isPunched ? (
                   <div className="flex items-start gap-2 text-xs text-emerald-950">
                     <CheckCircle2 className="w-4 h-4 text-[#115e38] shrink-0 mt-0.5" />
                     <div>
@@ -340,7 +359,7 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                 )}
               </div>
 
-              {!isEligibleToPunch && canVerify && (
+              {!isEligibleToPunch && canVerify && (!isDuplicateInTally || hasUnresolvedMismatch) && (
                 <button
                   type="button"
                   data-testid="modal-verify-inline-btn"
@@ -690,13 +709,20 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
-            {!isEligibleToPunch && canPunch && (
+            {isDuplicateInTally && canPunch ? (
+              <span
+                className="text-[11px] font-medium text-amber-700"
+                data-testid="modal-duplicate-tally-msg"
+              >
+                {DUPLICATE_TALLY_VOUCHER_MESSAGE}
+              </span>
+            ) : !isEligibleToPunch && canPunch ? (
               <span className="text-[11px] text-slate-500">
                 Verify invoice checks first to enable Punch to Tally
               </span>
-            )}
+            ) : null}
 
-            {!isEligibleToPunch && canVerify && (
+            {!isEligibleToPunch && canVerify && (!isDuplicateInTally || hasUnresolvedMismatch) && (
               <button
                 type="button"
                 data-testid="modal-verify-btn"
@@ -719,7 +745,9 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                 disabled={!isEligibleToPunch || isPushingTally}
                 onClick={() => void onPunchRow(row)}
                 title={
-                  !isEligibleToPunch
+                  isDuplicateInTally
+                    ? DUPLICATE_TALLY_VOUCHER_MESSAGE
+                    : !isEligibleToPunch
                     ? 'Complete verification & mismatch checks before punching to Tally'
                     : `Punch ${row.local.voucherNo} to TallyPrime`
                 }

@@ -158,6 +158,7 @@ export interface BillingReconciliationRow {
   diffs: ReconciliationDiff[];
   syncStatus: TallySyncStatus;
   punchRecord?: TallyPunchRecord;
+  duplicateInTally?: boolean;
 }
 
 export interface BillingTallyMetrics {

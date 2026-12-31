@@ -7,6 +7,7 @@ import {
   TallyVoucherCategory,
 } from '../types/billingTally';
 import { normalizeIsoDate } from './paymentLedger';
+import { parseTallyPositiveNumber } from './voucherMatching';
 
 export const SHOBHIT_ENTERPRISES_TALLY_PROFILE: CloudErpConnectionConfig = {
   connected: false,
@@ -315,7 +316,7 @@ export function parseTallyXmlVouchers(xmlText: string): CloudErpVoucherRecord[] 
     while ((entryMatch = ledgerEntryRegex.exec(block)) !== null) {
       const entry = entryMatch[1];
       const ledgerName = extractXmlTag(entry, 'LEDGERNAME');
-      const amt = Math.abs(parseFloat(extractXmlTag(entry, 'AMOUNT') || '0') || 0);
+      const amt = parseTallyPositiveNumber(extractXmlTag(entry, 'AMOUNT'));
       const lowerLedger = ledgerName.toLowerCase();
 
       if (lowerLedger === partyName.toLowerCase()) {
@@ -332,7 +333,7 @@ export function parseTallyXmlVouchers(xmlText: string): CloudErpVoucherRecord[] 
       }
     }
 
-    const fallbackAmount = Math.abs(parseFloat(extractXmlTag(block, 'AMOUNT') || '0') || 0);
+    const fallbackAmount = parseTallyPositiveNumber(extractXmlTag(block, 'AMOUNT'));
     const totalAmount = round2(partyTotal || fallbackAmount || baseSubtotal + gstAmount);
     const roundedGst = round2(gstAmount);
     const subtotal = round2(baseSubtotal || Math.max(0, totalAmount - roundedGst));

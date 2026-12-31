@@ -46,12 +46,14 @@ import {
   filterTallyOutstandingBills,
   filterTallyStockSummary,
   filterTallyTrialBalance,
+  mergePreservingLastGoodSnapshot,
   resolveSystemConnectivityDisplay,
   SYNC_FREQUENCY_MS,
   TALLY_DATA_MODULES,
   TALLY_DATA_SNAPSHOT_STORAGE_KEY,
   TALLY_DATA_SYNC_FREQ_STORAGE_KEY,
 } from '../utils/tallyDataView';
+import { computeAajKaHisabSummary } from '../utils/aajKaHisab';
 import {
   isLegacyShobhitEndpoint,
   migrateLegacyShobhitConfig,
@@ -399,27 +401,31 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
         setSyncDiagnostic(result.diagnostic);
 
         if (result.diagnostic.ok && result.snapshot) {
-          const nextSnapshot: TallyDataSnapshot = {
+          const incomingSnapshot: TallyDataSnapshot = {
             ...result.snapshot,
             companyName: result.snapshot.companyName || activeCompanyName,
             serverName: result.snapshot.serverName || activeServerName,
             serverUrl: result.snapshot.serverUrl || activeServerUrl,
             vouchers: Array.isArray(result.snapshot.vouchers) ? result.snapshot.vouchers : [],
           };
-          setSnapshot(nextSnapshot);
-          setLiveStatus(nextSnapshot.connectivity === 'degraded' ? 'degraded' : 'online');
-          setLiveLatencyMs(nextSnapshot.latencyMs || result.diagnostic.latencyMs || null);
-          try {
-            localStorage.setItem(TALLY_DATA_SNAPSHOT_STORAGE_KEY, JSON.stringify(nextSnapshot));
-          } catch {
-            // ignore storage quota errors
-          }
+          let savedSnapshot = incomingSnapshot;
+          setSnapshot((prev) => {
+            savedSnapshot = mergePreservingLastGoodSnapshot(prev, incomingSnapshot);
+            try {
+              localStorage.setItem(TALLY_DATA_SNAPSHOT_STORAGE_KEY, JSON.stringify(savedSnapshot));
+            } catch {
+              // ignore storage quota errors
+            }
+            return savedSnapshot;
+          });
+          setLiveStatus(savedSnapshot.connectivity === 'degraded' ? 'degraded' : 'online');
+          setLiveLatencyMs(savedSnapshot.latencyMs || result.diagnostic.latencyMs || null);
           if (!silent) {
             onNotify?.(
-              nextSnapshot.connectivity === 'degraded' ? 'warning' : 'success',
-              nextSnapshot.connectivity === 'degraded' && nextSnapshot.partialWarnings?.length
-                ? `Synced ${nextSnapshot.ledgers.length} ledgers (partial: ${nextSnapshot.partialWarnings[0]}).`
-                : `Synced ${nextSnapshot.ledgers.length} ledgers, ${nextSnapshot.outstandingBills.length} bills, ${nextSnapshot.stockSummary.length} stock items, and ${nextSnapshot.vouchers?.length || 0} vouchers from TallyPrime.`
+              savedSnapshot.connectivity === 'degraded' ? 'warning' : 'success',
+              savedSnapshot.connectivity === 'degraded' && savedSnapshot.partialWarnings?.length
+                ? `Synced ${savedSnapshot.ledgers.length} ledgers (partial: ${savedSnapshot.partialWarnings[0]}).`
+                : `Synced ${savedSnapshot.ledgers.length} ledgers, ${savedSnapshot.outstandingBills.length} bills, ${savedSnapshot.stockSummary.length} stock items, and ${savedSnapshot.vouchers?.length || 0} vouchers from TallyPrime.`
             );
           }
         } else if (
@@ -523,6 +529,11 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
     return base.filter((r) => r.category === gstCategory);
   }, [allGstReports, filters, gstCategory]);
 
+  const todayAajKaHisabCount = useMemo(
+    () => computeAajKaHisabSummary({ vouchers: allDayBook, day: 'today' }).totalCount,
+    [allDayBook]
+  );
+
   const moduleCounts: Record<TallyDataTab, number> = useMemo(
     () => ({
       ledgers: filteredLedgers.length,
@@ -534,7 +545,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
       'godown-stock': filteredGodownStock.length,
       'gst-reports': filteredGstReports.length,
       'history-changes': historyChangeCount,
-      dashboard: 6,
+      dashboard: todayAajKaHisabCount,
     }),
     [
       filteredLedgers.length,
@@ -546,6 +557,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
       filteredGodownStock.length,
       filteredGstReports.length,
       historyChangeCount,
+      todayAajKaHisabCount,
     ]
   );
 
@@ -1129,6 +1141,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           <TallyDashboardTab
             snapshot={snapshot}
             vouchers={allDayBook}
+            connectivityState={liveStatus}
             isSyncing={isSyncing}
             saleOrders={saleOrders}
             vendorBills={vendorBills}
