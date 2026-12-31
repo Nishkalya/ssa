@@ -151,7 +151,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     htmlFor="login-user-id"
                     className="block text-xs font-semibold text-slate-800 mb-1.5"
                   >
-                    User ID
+                    Username / User ID
                   </label>
                   <input
                     id="login-user-id"
@@ -164,7 +164,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       setUserId(e.target.value);
                       if (error) setError(null);
                     }}
-                    placeholder="Enter User ID"
+                    placeholder="Enter username or linked email"
                     className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder:text-slate-400 font-mono focus:outline-none focus:ring-2 focus:ring-emerald-700/20 focus:border-[#084c35] transition-shadow"
                   />
                 </div>

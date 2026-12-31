@@ -272,6 +272,24 @@ import {
 } from './types/permanentLifecycleAudit';
 import { recordLoginAudit } from './utils/adminAndSalesSyncClient';
 import {
+  buildLinkedUserPatch,
+  buildUnlinkedUserPatch,
+  ErpAuthMethod,
+  findErpUserByLoginInput,
+  findErpUserBySupabaseSession,
+  isAdminUserForStage2,
+  isEmailLike,
+  resolveSupabaseEmailForLogin,
+} from './utils/supabaseAuth';
+import {
+  deleteErpUserProfileBestEffort,
+  getActiveSupabaseAuthUser,
+  signInWithSupabasePassword,
+  signOutSupabaseAuth,
+  signUpSupabaseAuthUser,
+  upsertErpUserProfileBestEffort,
+} from './lib/supabaseAuthClient';
+import {
   DELETION_AUDIT_STORAGE_KEY,
   mergeImmutableAuditLogs,
   PERMANENT_AUDIT_STORAGE_KEY,
@@ -676,10 +694,19 @@ export default function App() {
 
   // Active authenticated user session (stored in sessionStorage for tab-refresh continuity; cleared on Sign Out)
   const ACTIVE_SESSION_STORAGE_KEY = 'ssa_erp_active_user_id';
+  const AUTH_METHOD_STORAGE_KEY = 'ssa_erp_auth_method';
   const [activeSessionUserId, setActiveSessionUserId] = useState<string | null>(() => {
     try {
       const saved = sessionStorage.getItem('ssa_erp_active_user_id');
       return saved && saved.trim() ? saved.trim() : null;
+    } catch {
+      return null;
+    }
+  });
+  const [activeAuthMethod, setActiveAuthMethod] = useState<ErpAuthMethod | null>(() => {
+    try {
+      const saved = sessionStorage.getItem('ssa_erp_auth_method');
+      return saved === 'supabase' || saved === 'legacy' ? saved : null;
     } catch {
       return null;
     }
@@ -2497,13 +2524,15 @@ export default function App() {
   };
 
   const activateLoggedInUser = useCallback(
-    (user: ERPUser) => {
+    (user: ERPUser, method: ErpAuthMethod = 'legacy', toastOverride?: string) => {
       try {
         sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, user.id);
+        sessionStorage.setItem(AUTH_METHOD_STORAGE_KEY, method);
       } catch {
         // ignore sessionStorage quota errors
       }
       setActiveSessionUserId(user.id);
+      setActiveAuthMethod(method);
       setAuthNotice(null);
       setMobileMenuOpen(false);
       const landing = getDefaultLandingScreen(user);
@@ -2516,10 +2545,47 @@ export default function App() {
           setActiveTab('users');
         }
       }
-      addToast('success', `Signed in as ${user.name} (${user.role}).`);
+      addToast(
+        'success',
+        toastOverride ||
+          (method === 'supabase'
+            ? `Signed in via Supabase Auth as ${user.name} (${user.role}).`
+            : `Signed in as ${user.name} (${user.role}).`)
+      );
     },
     [addToast]
   );
+
+  // Restore an active Supabase Auth session for a linked Active Admin account on tab load
+  const hasAttemptedSupabaseRestoreRef = useRef(false);
+  useEffect(() => {
+    if (!hasCompletedInitialUserHydration || activeSessionUserId || !isSupabaseConfigured) {
+      return;
+    }
+    if (hasAttemptedSupabaseRestoreRef.current) return;
+    hasAttemptedSupabaseRestoreRef.current = true;
+
+    let cancelled = false;
+    void (async () => {
+      const activeAuth = await getActiveSupabaseAuthUser();
+      if (cancelled || !activeAuth) return;
+      const linked = findErpUserBySupabaseSession(users, activeAuth.authUserId, activeAuth.email);
+      if (linked && linked.status === 'Active' && isAdminUserForStage2(linked)) {
+        try {
+          sessionStorage.setItem(ACTIVE_SESSION_STORAGE_KEY, linked.id);
+          sessionStorage.setItem(AUTH_METHOD_STORAGE_KEY, 'supabase');
+        } catch {
+          // ignore
+        }
+        setActiveSessionUserId(linked.id);
+        setActiveAuthMethod('supabase');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasCompletedInitialUserHydration, activeSessionUserId, users]);
 
   const handleDatabaseLogin = useCallback(
     async (rawUserId: string, rawPassword: string) => {
@@ -2534,14 +2600,167 @@ export default function App() {
         }
       }
 
+      const matched = findErpUserByLoginInput(directory, rawUserId);
+      const candidateEmail = resolveSupabaseEmailForLogin(rawUserId, matched);
+
+      // Stage 2: Try Supabase Auth first for linked accounts (or direct email input)
+      let triedSupabase = false;
+      if (isSupabaseConfigured && candidateEmail && rawPassword) {
+        triedSupabase = true;
+        const authRes = await signInWithSupabasePassword(candidateEmail, rawPassword);
+        if (authRes.ok && authRes.authUserId) {
+          const linkedUser = findErpUserBySupabaseSession(
+            directory,
+            authRes.authUserId,
+            authRes.email || candidateEmail
+          );
+          if (linkedUser) {
+            if (linkedUser.status === 'Locked') {
+              return {
+                ok: false as const,
+                code: 'LOCKED' as const,
+                message: `Account "${linkedUser.userId}" is locked. Contact your Administrator.`,
+                user: linkedUser,
+              };
+            }
+            if (linkedUser.status === 'Inactive') {
+              return {
+                ok: false as const,
+                code: 'INACTIVE' as const,
+                message: `Account "${linkedUser.userId}" is inactive. Contact your Administrator.`,
+                user: linkedUser,
+              };
+            }
+            activateLoggedInUser(linkedUser, 'supabase');
+            void recordLoginAudit(linkedUser);
+            return { ok: true as const, user: linkedUser };
+          }
+          // Authenticated with Supabase Auth, but email is not linked to any ERP account yet
+          await signOutSupabaseAuth();
+          return {
+            ok: false as const,
+            code: 'NOT_FOUND' as const,
+            message: `Supabase Auth verified ${authRes.email || candidateEmail}, but it is not linked to any ERP account yet. Sign in with your existing username & password, then link your Admin account in User Management.`,
+          };
+        }
+      }
+
+      // Stage 2 fallback: Keep existing username/password login working seamlessly
       const result = await authenticateErpUser(directory, rawUserId, rawPassword);
       if (result.ok) {
-        activateLoggedInUser(result.user);
+        activateLoggedInUser(
+          result.user,
+          'legacy',
+          triedSupabase
+            ? `Signed in with existing login fallback as ${result.user.name} (${result.user.role}).`
+            : undefined
+        );
         void recordLoginAudit(result.user);
+        return result;
       }
+
+      // If user typed an unlinked email and Supabase Auth was tried, show clear guidance
+      if (triedSupabase && isEmailLike(rawUserId) && result.code === 'NOT_FOUND') {
+        return {
+          ok: false as const,
+          code: 'WRONG_PASSWORD' as const,
+          message: 'Invalid email or password. You can also sign in using your existing ERP username.',
+        };
+      }
+
       return result;
     },
     [users, hasCompletedInitialUserHydration, hydrateUsers, activateLoggedInUser]
+  );
+
+  const handleLinkSupabaseAuth = useCallback(
+    async (
+      erpUserId: string,
+      email: string,
+      password: string,
+      mode: 'link' | 'create'
+    ): Promise<{ ok: boolean; message?: string; error?: string; updatedUser?: ERPUser }> => {
+      const target = users.find((u) => u.id === erpUserId);
+      if (!target) {
+        return { ok: false, error: 'ERP user account not found.' };
+      }
+      if (!isAdminUserForStage2(target)) {
+        return {
+          ok: false,
+          error: 'Stage 2 restricts Supabase Auth linking to the Active Admin account only.',
+        };
+      }
+
+      let authUserId: string | undefined;
+      let authEmail: string | undefined;
+      let needsConfirm = false;
+
+      if (mode === 'create') {
+        const signUpRes = await signUpSupabaseAuthUser(email, password, target);
+        if (!signUpRes.ok || !signUpRes.authUserId) {
+          return { ok: false, error: signUpRes.error || 'Could not create Supabase Auth user.' };
+        }
+        authUserId = signUpRes.authUserId;
+        authEmail = signUpRes.email || email.trim().toLowerCase();
+        needsConfirm = Boolean(signUpRes.needsEmailConfirmation);
+      } else {
+        const signInRes = await signInWithSupabasePassword(email, password);
+        if (!signInRes.ok || !signInRes.authUserId) {
+          return { ok: false, error: signInRes.error || 'Could not verify Supabase Auth login.' };
+        }
+        authUserId = signInRes.authUserId;
+        authEmail = signInRes.email || email.trim().toLowerCase();
+      }
+
+      const patch = buildLinkedUserPatch(authUserId, authEmail);
+      const updatedUser: ERPUser = { ...target, ...patch };
+      setUsers((prev) => prev.map((u) => (u.id === erpUserId ? { ...u, ...patch } : u)));
+
+      const profileRes = await upsertErpUserProfileBestEffort({
+        authUserId,
+        erpUserId: target.id,
+        userId: target.userId,
+        role: target.role,
+        email: authEmail,
+      });
+
+      const baseMsg = needsConfirm
+        ? `Account created for ${authEmail}. Check your email to confirm before using Supabase Auth login. Existing login remains active.`
+        : `Linked ${authEmail} to Admin "${target.userId}". Existing login remains active as a fallback.`;
+      const fullMsg = profileRes.warning ? `${baseMsg} (${profileRes.warning})` : baseMsg;
+
+      addToast('success', fullMsg);
+      return { ok: true, message: fullMsg, updatedUser };
+    },
+    [users, setUsers, addToast]
+  );
+
+  const handleUnlinkSupabaseAuth = useCallback(
+    async (
+      erpUserId: string
+    ): Promise<{ ok: boolean; message?: string; error?: string; updatedUser?: ERPUser }> => {
+      const target = users.find((u) => u.id === erpUserId);
+      if (!target) {
+        return { ok: false, error: 'ERP user account not found.' };
+      }
+      const patch = buildUnlinkedUserPatch();
+      const updatedUser: ERPUser = { ...target, ...patch };
+      setUsers((prev) => prev.map((u) => (u.id === erpUserId ? { ...u, ...patch } : u)));
+      await deleteErpUserProfileBestEffort(erpUserId);
+      if (activeAuthMethod === 'supabase' && activeSessionUserId === erpUserId) {
+        await signOutSupabaseAuth();
+        try {
+          sessionStorage.setItem(AUTH_METHOD_STORAGE_KEY, 'legacy');
+        } catch {
+          // ignore
+        }
+        setActiveAuthMethod('legacy');
+      }
+      const message = `Unlinked Supabase Auth from "${target.userId}". Existing username/password login remains active.`;
+      addToast('info', message);
+      return { ok: true, message, updatedUser };
+    },
+    [users, setUsers, activeAuthMethod, activeSessionUserId, addToast]
   );
 
   const handleSetupInitialPassword = useCallback(
@@ -2559,7 +2778,7 @@ export default function App() {
       setUsers((prev) =>
         prev.map((u) => (u.id === userId ? { ...u, passwordHash } : u))
       );
-      activateLoggedInUser(updatedUser);
+      activateLoggedInUser(updatedUser, 'legacy');
       return { ok: true };
     },
     [users, setUsers, activateLoggedInUser]
@@ -2568,10 +2787,13 @@ export default function App() {
   const handleSignOut = useCallback(() => {
     try {
       sessionStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+      sessionStorage.removeItem(AUTH_METHOD_STORAGE_KEY);
     } catch {
       // ignore
     }
+    void signOutSupabaseAuth();
     setActiveSessionUserId(null);
+    setActiveAuthMethod(null);
     setMobileMenuOpen(false);
     setPermissionsUser(null);
     setEditUser(null);
@@ -3722,8 +3944,11 @@ export default function App() {
             user={editUser}
             currentUserId={currentUser.id}
             isOpen={!!editUser}
+            isSupabaseConfigured={isSupabaseConfigured}
             onClose={() => setEditUser(null)}
             onSave={handleSaveEdit}
+            onLinkSupabaseAuth={handleLinkSupabaseAuth}
+            onUnlinkSupabaseAuth={handleUnlinkSupabaseAuth}
           />
         )}
 

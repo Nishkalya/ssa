@@ -1042,11 +1042,27 @@ export function mapRowToErpUser(row: Record<string, any>): ERPUser {
     }
   }
 
+  const authUserId =
+    typeof row.auth_user_id === 'string' && row.auth_user_id.trim()
+      ? row.auth_user_id.trim()
+      : undefined;
+  const authEmail =
+    typeof row.auth_email === 'string' && row.auth_email.trim()
+      ? row.auth_email.trim().toLowerCase()
+      : undefined;
+  const authLinkedAt =
+    typeof row.auth_linked_at === 'string' && row.auth_linked_at.trim()
+      ? row.auth_linked_at.trim()
+      : undefined;
+
   return {
     id: String(row.id || ''),
     name: String(row.name || ''),
     userId: String(row.user_id || ''),
     ...(passwordHash ? { passwordHash } : {}),
+    ...(authUserId ? { authUserId } : {}),
+    ...(authEmail ? { authEmail } : {}),
+    ...(authLinkedAt ? { authLinkedAt } : {}),
     role,
     status,
     isCurrentUser: Boolean(row.is_current_user),
@@ -1342,6 +1358,18 @@ export function mergeHydratedRecords<T extends Record<string, any>>(
       snapshot.passwordHash
     ) {
       nextRecord = { ...nextRecord, passwordHash: snapshot.passwordHash };
+    }
+    // Preserve Stage 2 Supabase Auth link metadata from snapshot if relational columns are not yet present
+    if (snapshot) {
+      if (!nextRecord.authUserId && typeof snapshot.authUserId === 'string' && snapshot.authUserId) {
+        nextRecord = { ...nextRecord, authUserId: snapshot.authUserId };
+      }
+      if (!nextRecord.authEmail && typeof snapshot.authEmail === 'string' && snapshot.authEmail) {
+        nextRecord = { ...nextRecord, authEmail: snapshot.authEmail };
+      }
+      if (!nextRecord.authLinkedAt && typeof snapshot.authLinkedAt === 'string' && snapshot.authLinkedAt) {
+        nextRecord = { ...nextRecord, authLinkedAt: snapshot.authLinkedAt };
+      }
     }
     // Preserve GRN delivery details, receiving photo, and Tally master metadata from snapshot if relational DB lacks newer columns
     if (snapshot) {

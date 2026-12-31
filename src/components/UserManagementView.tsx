@@ -405,7 +405,11 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                       <div className="text-slate-800 font-medium">{user.role}</div>
                       <div className="text-[11px] text-slate-400 tabular-nums mt-0.5">
                         {permittedCount}/{ERP_MODULES.length} modules ·{' '}
-                        {user.passwordHash ? 'Password active' : 'Setup on first login'}
+                        {user.authUserId || user.authEmail
+                          ? 'Supabase Auth linked'
+                          : user.passwordHash
+                          ? 'Password active'
+                          : 'Setup on first login'}
                       </div>
                     </td>
 
