@@ -13,6 +13,7 @@ import {
   TallySyncFrequency,
   TallyTrialBalanceRow,
   TallyVoucherBreakdown,
+  TallyVoucherInventoryEntry,
 } from '../types/tallyDataView';
 import { normalizeIsoDate } from './paymentLedger';
 
@@ -167,13 +168,140 @@ function parseTallyNumber(raw: string): number {
   return Number.isFinite(num) ? num : 0;
 }
 
-function parseTallyDate(raw: string): string {
-  const trimmed = String(raw || '').trim();
-  if (!trimmed) return '';
-  if (/^\d{8}$/.test(trimmed)) {
-    return `${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`;
+const MONTH_NAME_TO_NUM: Record<string, string> = {
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12',
+};
+
+function expandYear(rawYear: string): string {
+  const y = rawYear.trim();
+  if (y.length === 4) return y;
+  if (y.length === 2) {
+    const n = parseInt(y, 10);
+    return String(n >= 70 ? 1900 + n : 2000 + n);
   }
-  return normalizeIsoDate(trimmed);
+  return y;
+}
+
+function formatValidatedIso(yearStr: string, monthNum: number, dayNum: number): string {
+  const y = parseInt(yearStr, 10);
+  if (!Number.isFinite(y) || y < 1900 || y > 2200) return '';
+  if (monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) return '';
+  const dt = new Date(Date.UTC(y, monthNum - 1, dayNum));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== monthNum - 1 ||
+    dt.getUTCDate() !== dayNum
+  ) {
+    return '';
+  }
+  return `${String(y).padStart(4, '0')}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+}
+
+/**
+ * Normalizes any Tally or ERP date string to YYYY-MM-DD without UTC off-by-one shifts.
+ * Supports YYYYMMDD, YYYY-MM-DD, ISO timestamps (converted to Asia/Kolkata if zoned),
+ * YYYY/MM/DD, DD-MMM-YYYY, DD-MMM-YY, MMM DD, YYYY, DD/MM/YYYY, and DD-MM-YYYY.
+ * Returns '' if empty or unparseable.
+ */
+export function normalizeTallyDateToIso(raw?: string | number | null): string {
+  if (raw === undefined || raw === null) return '';
+  const trimmed = String(raw).trim();
+  if (!trimmed) return '';
+
+  // YYYYMMDD (e.g. 20261231)
+  if (/^\d{8}$/.test(trimmed)) {
+    return formatValidatedIso(
+      trimmed.slice(0, 4),
+      parseInt(trimmed.slice(4, 6), 10),
+      parseInt(trimmed.slice(6, 8), 10)
+    );
+  }
+
+  // Exact YYYY-MM-DD or YYYY/MM/DD or YYYY.MM.DD
+  const isoMatch = trimmed.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s](.*))?$/);
+  if (isoMatch) {
+    const rest = (isoMatch[4] || '').trim();
+    // If timestamp carries explicit timezone offset (Z or +hh:mm / -hh:mm), convert into Asia/Kolkata date
+    if (rest && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(rest)) {
+      const parsed = new Date(trimmed);
+      if (!Number.isNaN(parsed.getTime())) {
+        try {
+          return new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Asia/Kolkata',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(parsed);
+        } catch {
+          // fall through to literal date part
+        }
+      }
+    }
+    return formatValidatedIso(isoMatch[1], parseInt(isoMatch[2], 10), parseInt(isoMatch[3], 10));
+  }
+
+  // DD-MMM-YYYY, DD MMM YYYY, DD-MMM-YY (e.g. 31-Dec-2026, 5 Jan 26)
+  const dMonY = trimmed.match(/^(\d{1,2})[\s\-/.]([A-Za-z]+)[\s\-/.](\d{2,4})$/);
+  if (dMonY) {
+    const mon = MONTH_NAME_TO_NUM[dMonY[2].toLowerCase()];
+    if (mon) {
+      return formatValidatedIso(expandYear(dMonY[3]), parseInt(mon, 10), parseInt(dMonY[1], 10));
+    }
+  }
+
+  // MMM DD, YYYY (e.g. Dec 31, 2026)
+  const monDY = trimmed.match(/^([A-Za-z]+)[\s\-/.]+(\d{1,2}),?[\s\-/.]+(\d{2,4})$/);
+  if (monDY) {
+    const mon = MONTH_NAME_TO_NUM[monDY[1].toLowerCase()];
+    if (mon) {
+      return formatValidatedIso(expandYear(monDY[3]), parseInt(mon, 10), parseInt(monDY[2], 10));
+    }
+  }
+
+  // DD/MM/YYYY, DD-MM-YYYY, DD.MM.YYYY (Indian order default)
+  const dmy = trimmed.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
+  if (dmy) {
+    let day = parseInt(dmy[1], 10);
+    let month = parseInt(dmy[2], 10);
+    if (month > 12 && day <= 12) {
+      const tmp = day;
+      day = month;
+      month = tmp;
+    }
+    return formatValidatedIso(expandYear(dmy[3]), month, day);
+  }
+
+  // Last resort: check native Date.parse formatted in Asia/Kolkata (never toISOString!)
+  const fallbackParsed = Date.parse(trimmed);
+  if (!Number.isNaN(fallbackParsed)) {
+    try {
+      return new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(fallbackParsed));
+    } catch {
+      return normalizeIsoDate(trimmed);
+    }
+  }
+
+  return '';
+}
+
+function parseTallyDate(raw: string): string {
+  return normalizeTallyDateToIso(raw);
 }
 
 function toTallyCompactDate(isoDate?: string): string {
@@ -353,7 +481,7 @@ export function buildTallyVoucherStatsRequestXml(
         <TDLMESSAGE>
           <COLLECTION NAME="ERPTallyVoucherSummary" ISMODIFY="No">
             <TYPE>Voucher</TYPE>
-            <FETCH>DATE, VOUCHERTYPENAME, VOUCHERNUMBER, PARTYLEDGERNAME, AMOUNT, NARRATION, REFERENCE, ISCANCELLED</FETCH>
+            <FETCH>DATE, VOUCHERTYPENAME, VOUCHERNUMBER, PARTYLEDGERNAME, AMOUNT, NARRATION, REFERENCE, ISCANCELLED, ALLINVENTORYENTRIES.LIST.STOCKITEMNAME, ALLINVENTORYENTRIES.LIST.ACTUALQTY, ALLINVENTORYENTRIES.LIST.BILLEDQTY, ALLINVENTORYENTRIES.LIST.RATE, ALLINVENTORYENTRIES.LIST.AMOUNT, INVENTORYENTRIES.LIST.STOCKITEMNAME, INVENTORYENTRIES.LIST.ACTUALQTY, INVENTORYENTRIES.LIST.BILLEDQTY, INVENTORYENTRIES.LIST.RATE, INVENTORYENTRIES.LIST.AMOUNT</FETCH>
           </COLLECTION>
         </TDLMESSAGE>
       </TDL>
@@ -611,6 +739,39 @@ export function parseTallyVoucherStatsXml(xmlText: string): TallyVoucherBreakdow
   return stats;
 }
 
+function parseTallyInventoryEntries(block: string): TallyVoucherInventoryEntry[] {
+  const entryRegex =
+    /<(?:ALLINVENTORYENTRIES\.LIST|INVENTORYENTRIES\.LIST|INVENTORYENTRIESIN\.LIST|INVENTORYENTRIESOUT\.LIST)\b[^>]*>([\s\S]*?)<\/(?:ALLINVENTORYENTRIES\.LIST|INVENTORYENTRIES\.LIST|INVENTORYENTRIESIN\.LIST|INVENTORYENTRIESOUT\.LIST)>/gi;
+  const entries: TallyVoucherInventoryEntry[] = [];
+  let entryMatch: RegExpExecArray | null;
+  while ((entryMatch = entryRegex.exec(block)) !== null) {
+    const entryBlock = entryMatch[1] || '';
+    const itemName = extractXmlTag(entryBlock, 'STOCKITEMNAME').trim();
+    if (!itemName) continue;
+    const rawQty =
+      extractXmlTag(entryBlock, 'ACTUALQTY') ||
+      extractXmlTag(entryBlock, 'BILLEDQTY') ||
+      '';
+    const qty = Math.abs(parseTallyNumber(rawQty));
+    const unitMatch = rawQty.trim().match(/[A-Za-z]+(?:\.[A-Za-z]+)?$/);
+    const unit = unitMatch ? unitMatch[0] : undefined;
+    const rawRate = extractXmlTag(entryBlock, 'RATE');
+    const rate = rawRate ? Math.abs(parseTallyNumber(rawRate)) : undefined;
+    const rawAmt = extractXmlTag(entryBlock, 'AMOUNT');
+    const amount = rawAmt ? Math.abs(parseTallyNumber(rawAmt)) : undefined;
+    if (qty > 0 || (amount && amount > 0)) {
+      entries.push({
+        itemName,
+        quantity: round2(qty),
+        ...(unit ? { unit } : {}),
+        ...(rate !== undefined && rate > 0 ? { rate: round2(rate) } : {}),
+        ...(amount !== undefined && amount > 0 ? { amount: round2(amount) } : {}),
+      });
+    }
+  }
+  return entries;
+}
+
 export function parseTallyDayBookVouchersXml(xmlText: string): TallyDayBookVoucherItem[] {
   if (!xmlText || typeof xmlText !== 'string') return [];
   const voucherRegex = /<VOUCHER\b([^>]*)>([\s\S]*?)<\/VOUCHER>/gi;
@@ -650,6 +811,8 @@ export function parseTallyDayBookVouchersXml(xmlText: string): TallyDayBookVouch
       }
     }
 
+    const inventoryEntries = parseTallyInventoryEntries(block);
+
     results.push({
       id: `vch-${idx}-${voucherNumber.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
       date,
@@ -660,6 +823,7 @@ export function parseTallyDayBookVouchersXml(xmlText: string): TallyDayBookVouch
       narration,
       amount: round2(amount),
       isCancelled,
+      ...(inventoryEntries.length > 0 ? { inventoryEntries } : {}),
     });
   }
 

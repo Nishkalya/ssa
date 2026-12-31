@@ -7,6 +7,8 @@ interface PrivateInvoiceModalProps {
   invoice: PrivateInvoice;
   settings: PrivateSettings;
   initialMode: 'INVOICE' | 'CHALLAN';
+  canDownload?: boolean;
+  canPrint?: boolean;
   onClose: () => void;
   onDownloadPdf: (invoice: PrivateInvoice, mode: 'INVOICE' | 'CHALLAN') => void;
 }
@@ -15,6 +17,8 @@ export const PrivateInvoiceModal: React.FC<PrivateInvoiceModalProps> = ({
   invoice,
   settings,
   initialMode,
+  canDownload = true,
+  canPrint = true,
   onClose,
   onDownloadPdf,
 }) => {
@@ -72,22 +76,26 @@ export const PrivateInvoiceModal: React.FC<PrivateInvoiceModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onDownloadPdf(invoice, mode)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download PDF</span>
-            </button>
+            {canPrint && (
+              <button
+                type="button"
+                onClick={handlePrint}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-slate-900 hover:bg-slate-100 text-xs font-bold cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print</span>
+              </button>
+            )}
+            {canDownload && (
+              <button
+                type="button"
+                onClick={() => onDownloadPdf(invoice, mode)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download PDF</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

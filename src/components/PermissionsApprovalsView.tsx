@@ -7,9 +7,12 @@ import {
   getUserModulePermissions,
 } from '../utils/userManagement';
 
+import { hasPermission } from '../utils/permissions';
+
 interface PermissionsApprovalsViewProps {
   users: ERPUser[];
   currentUserId: string;
+  currentUser?: ERPUser | null;
   onOpenUserPermissions: (user: ERPUser) => void;
   onBackToUsers: () => void;
 }
@@ -17,9 +20,14 @@ interface PermissionsApprovalsViewProps {
 export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> = ({
   users,
   currentUserId,
+  currentUser,
   onOpenUserPermissions,
   onBackToUsers,
 }) => {
+  const actorUser = currentUser || users.find((u) => u.id === currentUserId) || null;
+  const canEditApprovals = actorUser
+    ? hasPermission(actorUser, 'approval.approve')
+    : false;
   return (
     <div className="space-y-6">
       {/* Function & Module Access Explanation Banner */}
@@ -91,7 +99,7 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                17 Enterprise Workspace Modules &amp; Approval Policy
+                {ERP_MODULES.length} Enterprise Workspace Modules &amp; Approval Policy
               </h2>
               <p className="text-xs text-slate-500">
                 Live RBAC module matrix enforced upon user sign-in
@@ -205,14 +213,16 @@ export const PermissionsApprovalsView: React.FC<PermissionsApprovalsViewProps> =
                   {u.role} · {permittedCount}/{ERP_MODULES.length} modules
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenUserPermissions(u)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-semibold hover:bg-teal-50 transition-colors shrink-0 cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                Tune Privileges
-              </button>
+              {canEditApprovals && (
+                <button
+                  type="button"
+                  onClick={() => onOpenUserPermissions(u)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-semibold hover:bg-teal-50 transition-colors shrink-0 cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  Tune Privileges
+                </button>
+              )}
             </div>
           );
         })}

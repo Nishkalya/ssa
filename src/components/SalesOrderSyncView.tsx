@@ -27,7 +27,7 @@ import {
   pushSyncedSalesOrderToTally,
   runSalesOrderTallySync,
 } from '../utils/adminAndSalesSyncClient';
-import { resolveEffectiveErpRole } from '../utils/userManagement';
+import { hasPermission } from '../utils/permissions';
 
 interface SalesOrderSyncViewProps {
   currentUser: ERPUser | null;
@@ -66,8 +66,10 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
   currentUser,
   onShowToast,
 }) => {
-  const effectiveRole = resolveEffectiveErpRole(currentUser);
-  const isReadOnly = effectiveRole === 'Viewer';
+  const canAddSyncedOrder = hasPermission(currentUser, 'sales_order_sync.orders.add');
+  const canRunLiveSync = hasPermission(currentUser, 'sales_order_sync.orders.import');
+  const canPushSyncedOrder = hasPermission(currentUser, 'sales_order_sync.orders.punch');
+  const isReadOnly = !canAddSyncedOrder && !canRunLiveSync && !canPushSyncedOrder;
 
   const [state, setState] = useState<SalesOrderSyncStateResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -275,7 +277,7 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {!isReadOnly && (
+            {canAddSyncedOrder && (
               <button
                 type="button"
                 onClick={openCreateModal}
@@ -295,7 +297,7 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
               <Eye className="w-4 h-4" />
               {dryRunning ? 'Running Dry Run…' : 'Dry Run (Tally → ERP)'}
             </button>
-            {!isReadOnly && (
+            {canRunLiveSync && (
               <button
                 type="button"
                 onClick={() => void handleSync(false)}
@@ -499,7 +501,7 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
                         {formatINR(order.totalAmount)}
                       </span>
                       <div>
-                        {!isReadOnly && order.origin === 'erp' && order.status === 'draft' && (
+                        {canPushSyncedOrder && order.origin === 'erp' && order.status === 'draft' && (
                           <button
                             type="button"
                             disabled={isBusy}
@@ -510,7 +512,7 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
                             {isBusy ? 'Pushing…' : 'Push to Tally'}
                           </button>
                         )}
-                        {!isReadOnly && order.origin === 'erp' && order.status === 'failed' && (
+                        {canPushSyncedOrder && order.origin === 'erp' && order.status === 'failed' && (
                           <button
                             type="button"
                             disabled={isBusy}
@@ -622,7 +624,7 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
                           )}
                         </td>
                         <td className="px-3 py-3 text-right whitespace-nowrap">
-                          {!isReadOnly && order.origin === 'erp' && order.status === 'draft' && (
+                          {canPushSyncedOrder && order.origin === 'erp' && order.status === 'draft' && (
                             <button
                               type="button"
                               disabled={isBusy}
@@ -633,7 +635,7 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
                               {isBusy ? 'Pushing…' : 'Push to Tally'}
                             </button>
                           )}
-                          {!isReadOnly && order.origin === 'erp' && order.status === 'failed' && (
+                          {canPushSyncedOrder && order.origin === 'erp' && order.status === 'failed' && (
                             <button
                               type="button"
                               disabled={isBusy}
@@ -970,15 +972,17 @@ export const SalesOrderSyncView: React.FC<SalesOrderSyncViewProps> = ({
                 >
                   Save Draft
                 </button>
-                <button
-                  type="button"
-                  disabled={creating}
-                  onClick={() => void handleCreateOrder(true)}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800"
-                >
-                  <Send className="w-4 h-4" />
-                  {creating ? 'Saving…' : 'Save & Push to Tally'}
-                </button>
+                {canPushSyncedOrder && (
+                  <button
+                    type="button"
+                    disabled={creating}
+                    onClick={() => void handleCreateOrder(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-700 text-white hover:bg-emerald-800"
+                  >
+                    <Send className="w-4 h-4" />
+                    {creating ? 'Saving…' : 'Save & Push to Tally'}
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -2380,10 +2380,16 @@ export default function App() {
     addToast('success', `Updated user information successfully.`);
   };
 
-  const handleSavePermissions = (userId: string, permissions: ERPUser['permissions']) => {
-    const updated = users.map((u) => (u.id === userId ? { ...u, permissions } : u));
+  const handleSavePermissions = (
+    userId: string,
+    permissions: ERPUser['permissions'],
+    actionPermissions?: Record<string, boolean>
+  ) => {
+    const updated = users.map((u) =>
+      u.id === userId ? { ...u, permissions, actionPermissions } : u
+    );
     setUsers(updated);
-    addToast('success', `Module permissions updated and applied.`);
+    addToast('success', `Module & action permissions updated and applied.`);
   };
 
   const handleResetPasswordSubmit = (userId: string, passwordHash: string) => {
@@ -3195,6 +3201,7 @@ export default function App() {
               </div>
             ) : activeScreenId === 'dashboard' ? (
               <ExecutiveDashboardView
+                currentUser={currentUser}
                 saleOrders={saleOrders}
                 purchaseOrders={purchaseOrders}
                 vendorBills={vendorBills}
@@ -3208,6 +3215,7 @@ export default function App() {
                 <ItemsManagementView
                   items={itemsList}
                   actorName={currentUser.name}
+                  currentUser={currentUser}
                   onBackToDashboard={() => setMasterSubView('dashboard')}
                   onToggleStatus={handleToggleItemStatus}
                   onUpdateItems={setItemsList}
@@ -3217,6 +3225,7 @@ export default function App() {
               ) : masterSubView === 'party' ? (
                 <PartyManagementView
                   parties={partyList}
+                  currentUser={currentUser}
                   onBackToDashboard={() => setMasterSubView('dashboard')}
                   onToggleStatus={handleTogglePartyStatus}
                   onUpdateParties={setPartyList}
@@ -3226,6 +3235,7 @@ export default function App() {
                 <UomManagementView
                   baseUnits={baseUnits}
                   converters={converters}
+                  currentUser={currentUser}
                   onUpdateBaseUnits={setBaseUnits}
                   onUpdateConverters={setConverters}
                   onBackToDashboard={() => setMasterSubView('dashboard')}
@@ -3237,6 +3247,7 @@ export default function App() {
                   items={itemsList}
                   parties={partyList}
                   actorName={currentUser.name}
+                  currentUser={currentUser}
                   onUpdateItems={setItemsList}
                   onUpdateParties={setPartyList}
                   onCommitScannedItems={setItemsListLocalOnly}
@@ -3264,6 +3275,7 @@ export default function App() {
                 <UserManagementView
                   users={users}
                   currentUserId={currentUser.id}
+                  currentUser={currentUser}
                   stats={stats}
                   activeTab={activeTab}
                   onTabChange={setActiveTab}
@@ -3278,6 +3290,7 @@ export default function App() {
                 <PermissionsApprovalsView
                   users={users}
                   currentUserId={currentUser.id}
+                  currentUser={currentUser}
                   onOpenUserPermissions={(u) => setPermissionsUser(u)}
                   onBackToUsers={() => setActiveTab('users')}
                 />
@@ -3285,7 +3298,7 @@ export default function App() {
             ) : activeScreenId === 'company-detail' ? (
               <CompanyDetailView
                 companies={companyProfiles}
-                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                currentUser={currentUser}
                 canDeleteCompany={
                   currentUser.role === 'Admin' &&
                   getUserModulePermissions(currentUser, 'company-detail').canDelete
@@ -3303,6 +3316,7 @@ export default function App() {
                 grnRecords={grnRecords}
                 manualMovements={manualStockMovements}
                 currentUserName={currentUser.name}
+                currentUser={currentUser}
                 onRecordMovement={handleRecordManualMovement}
                 onDeleteManualMovement={handleDeleteManualMovement}
                 onUpdateItems={setItemsList}
@@ -3318,7 +3332,7 @@ export default function App() {
                 vendorBills={vendorBills}
                 paymentTransactions={paymentTransactions}
                 debitCreditNotes={debitCreditNotes}
-                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                currentUser={currentUser}
                 canDeletePO={
                   currentUser.role === 'Admin' &&
                   getUserModulePermissions(currentUser, 'purchase-orders').canDelete
@@ -3351,7 +3365,7 @@ export default function App() {
                 activeCompany={activeCompanyProfile}
                 externalGrnRecords={grnRecords}
                 externalVendorBills={vendorBills}
-                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                currentUser={currentUser}
                 canDeleteGRN={
                   currentUser.role === 'Admin' &&
                   getUserModulePermissions(currentUser, 'purchase-receiving').canDelete
@@ -3385,7 +3399,7 @@ export default function App() {
                 partyList={partyList}
                 activeCompany={activeCompanyProfile}
                 warehouseStock={warehouseStock}
-                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                currentUser={currentUser}
                 canDeleteSO={
                   currentUser.role === 'Admin' &&
                   getUserModulePermissions(currentUser, 'sale-orders').canDelete
@@ -3404,6 +3418,7 @@ export default function App() {
                 activeCompany={activeCompanyProfile}
                 transactions={paymentTransactions}
                 mastersError={mastersLoadError}
+                currentUser={currentUser}
                 onRecordTransaction={handleRecordPaymentTransaction}
                 onRefreshData={handleRefreshPaymentData}
                 onNotify={addToast}
@@ -3449,7 +3464,7 @@ export default function App() {
                 cloudConfig={cloudErpConfig}
                 cloudRecords={cloudErpRecords}
                 punchRecords={tallyPunchRecords}
-                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                currentUser={currentUser}
                 onUpdateCloudConfig={handleUpdateCloudConfig}
                 onUpdateCloudRecords={setCloudErpRecords}
                 onVerifyVoucher={handleVerifyTallyVoucher}
@@ -3464,7 +3479,7 @@ export default function App() {
                 paymentTransactions={paymentTransactions}
                 debitCreditNotes={debitCreditNotes}
                 partyList={partyList}
-                currentUser={{ id: currentUser.id, name: currentUser.name, role: currentUser.role }}
+                currentUser={currentUser}
                 canCreateNote={getUserModulePermissions(currentUser, 'debit-credit-notes').canCreate}
                 canDeleteNote={
                   currentUser.role === 'Admin' &&
@@ -3528,6 +3543,7 @@ export default function App() {
               />
             ) : activeScreenId === 'report' ? (
               <ReportView
+                currentUser={currentUser}
                 purchaseOrders={purchaseOrders}
                 grnRecords={grnRecords}
                 vendorBills={vendorBills}

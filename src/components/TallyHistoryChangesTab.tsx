@@ -47,7 +47,7 @@ import {
   exportHistoryListToExcel,
   exportHistoryListToPdf,
 } from '../utils/tallyHistoryExport';
-import { canAccessDeveloperConfig } from '../utils/userManagement';
+import { hasPermission } from '../utils/permissions';
 import { ERPUser } from '../types/erp';
 import { TallyHistoryDetailPanel } from './TallyHistoryDetailPanel';
 import { TallyHistorySettingsPanel } from './TallyHistorySettingsPanel';
@@ -94,7 +94,12 @@ export const TallyHistoryChangesTab: React.FC<TallyHistoryChangesTabProps> = ({
   onNotify,
   onCountChange,
 }) => {
-  const isAdmin = canAccessDeveloperConfig(currentUser || null);
+  const isAdmin = hasPermission(currentUser, 'tally_data_view.history_changes.settings');
+  const canSyncHistory = hasPermission(currentUser, 'tally_data_view.history_changes.sync');
+  const canDownloadHistory = hasPermission(
+    currentUser,
+    'tally_data_view.history_changes.download'
+  );
   const [subTab, setSubTab] = useState<HistorySubTab>('changes');
   const [state, setState] = useState<TallyHistoryStateResponse | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -297,56 +302,64 @@ export const TallyHistoryChangesTab: React.FC<TallyHistoryChangesTabProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            data-testid="history-sync-now-btn"
-            disabled={isSyncing}
-            onClick={() => void handleManualSync()}
-            className="h-9 inline-flex items-center gap-1.5 px-3 bg-[#115e38] hover:bg-[#0d4d2e] disabled:opacity-60 text-white rounded-lg text-xs font-semibold cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'Syncing...' : 'Poll Changes'}</span>
-          </button>
+          {canSyncHistory && (
+            <>
+              <button
+                type="button"
+                data-testid="history-sync-now-btn"
+                disabled={isSyncing}
+                onClick={() => void handleManualSync()}
+                className="h-9 inline-flex items-center gap-1.5 px-3 bg-[#115e38] hover:bg-[#0d4d2e] disabled:opacity-60 text-white rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>{isSyncing ? 'Syncing...' : 'Poll Changes'}</span>
+              </button>
 
-          <button
-            type="button"
-            data-testid="history-reconcile-btn"
-            disabled={isReconciling}
-            onClick={() => void handleManualReconcile()}
-            className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-60 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-            title="Compare Tally GUIDs against ERP to detect deleted vouchers & masters"
-          >
-            <ShieldCheck className={`w-3.5 h-3.5 text-[#115e38] ${isReconciling ? 'animate-pulse' : ''}`} />
-            <span>{isReconciling ? 'Checking...' : 'Check Deletions'}</span>
-          </button>
+              <button
+                type="button"
+                data-testid="history-reconcile-btn"
+                disabled={isReconciling}
+                onClick={() => void handleManualReconcile()}
+                className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-60 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                title="Compare Tally GUIDs against ERP to detect deleted vouchers & masters"
+              >
+                <ShieldCheck className={`w-3.5 h-3.5 text-[#115e38] ${isReconciling ? 'animate-pulse' : ''}`} />
+                <span>{isReconciling ? 'Checking...' : 'Check Deletions'}</span>
+              </button>
+            </>
+          )}
 
-          <button
-            type="button"
-            data-testid="history-export-excel-btn"
-            disabled={filteredChanges.length === 0}
-            onClick={() => {
-              exportHistoryListToExcel(filteredChanges);
-              onNotify?.('info', `Exported ${filteredChanges.length} change(s) to Excel.`);
-            }}
-            className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-          >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-[#115e38]" />
-            <span>Excel</span>
-          </button>
+          {canDownloadHistory && (
+            <>
+              <button
+                type="button"
+                data-testid="history-export-excel-btn"
+                disabled={filteredChanges.length === 0}
+                onClick={() => {
+                  exportHistoryListToExcel(filteredChanges);
+                  onNotify?.('info', `Exported ${filteredChanges.length} change(s) to Excel.`);
+                }}
+                className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-[#115e38]" />
+                <span>Excel</span>
+              </button>
 
-          <button
-            type="button"
-            data-testid="history-export-pdf-btn"
-            disabled={filteredChanges.length === 0}
-            onClick={() => {
-              exportHistoryListToPdf(filteredChanges);
-              onNotify?.('info', `Exported ${filteredChanges.length} change(s) to PDF.`);
-            }}
-            className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5 text-rose-600" />
-            <span>PDF</span>
-          </button>
+              <button
+                type="button"
+                data-testid="history-export-pdf-btn"
+                disabled={filteredChanges.length === 0}
+                onClick={() => {
+                  exportHistoryListToPdf(filteredChanges);
+                  onNotify?.('info', `Exported ${filteredChanges.length} change(s) to PDF.`);
+                }}
+                className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 disabled:opacity-40 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5 text-rose-600" />
+                <span>PDF</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -1037,6 +1050,7 @@ export const TallyHistoryChangesTab: React.FC<TallyHistoryChangesTabProps> = ({
       <TallyHistoryDetailPanel
         record={selectedRecord}
         timeline={selectedTimeline}
+        canExport={canDownloadHistory}
         onClose={() => setSelectedRecord(null)}
         onSelectVersion={(ver) => setSelectedRecord(ver)}
         onOpenInTallyView={(rec) => {

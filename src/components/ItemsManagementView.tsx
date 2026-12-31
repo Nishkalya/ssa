@@ -20,7 +20,11 @@ import {
 import { scanAndImportTallyMasters } from '../utils/tallyMasterScanClient';
 import { TallyMasterScanListSummary } from '../utils/tallyMasterScanEngine';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+
 interface ItemsManagementViewProps {
+  currentUser?: ERPUser | null;
   items: ItemRecord[];
   actorName?: string;
   onBackToDashboard: () => void;
@@ -31,6 +35,7 @@ interface ItemsManagementViewProps {
 }
 
 export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
+  currentUser,
   items,
   actorName,
   onBackToDashboard,
@@ -39,6 +44,10 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
   onCommitScannedItems,
   onNotify,
 }) => {
+  const canImportItems = !currentUser || hasPermission(currentUser, 'master_creation.items.import');
+  const canAddItem = !currentUser || hasPermission(currentUser, 'master_creation.items.add');
+  const canEditItem = !currentUser || hasPermission(currentUser, 'master_creation.items.edit');
+  const canDeleteItem = !currentUser || hasPermission(currentUser, 'master_creation.items.delete');
   const [activeTab, setActiveTab] = useState<ItemFilterTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -65,7 +74,8 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
       scope: 'items',
       currentItems: items,
       currentParties: [],
-      actor: actorName || 'Admin',
+      actor: actorName || currentUser?.name || 'Admin',
+      user: currentUser,
       onProgress: (prog, text) => {
         setImportProgress(prog);
         setImportStatusText(text);
@@ -186,23 +196,29 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
             Items Management
           </h1>
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <button
-              onClick={handleImportFromTally}
-              disabled={isImporting}
-              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
-            >
-              <RefreshCw className={`w-4 h-4 ${isImporting ? 'animate-spin text-[#115e38]' : ''}`} />
-              <span>{isImporting ? 'Scanning Tally...' : 'Import from Tally'}</span>
-            </button>
-            <button
-              onClick={handleOpenAdd}
-              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Item</span>
-            </button>
-          </div>
+          {(canImportItems || canAddItem) && (
+            <div className="flex items-center gap-2.5 flex-wrap">
+              {canImportItems && (
+                <button
+                  onClick={handleImportFromTally}
+                  disabled={isImporting}
+                  className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isImporting ? 'animate-spin text-[#115e38]' : ''}`} />
+                  <span>{isImporting ? 'Scanning Tally...' : 'Import from Tally'}</span>
+                </button>
+              )}
+              {canAddItem && (
+                <button
+                  onClick={handleOpenAdd}
+                  className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Add Item</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Progress bar banner */}
@@ -379,46 +395,70 @@ export const ItemsManagementView: React.FC<ItemsManagementViewProps> = ({
                       {item.lastUpdated}
                     </td>
 
-                    {/* Status (Click to Toggle) */}
+                    {/* Status (Click to Toggle for Edit roles) */}
                     <td className="py-2.5 px-5 whitespace-nowrap">
-                      <button
-                        onClick={() => onToggleStatus(item.id)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
-                          isActive
-                            ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
-                            : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                      {canEditItem ? (
+                        <button
+                          onClick={() => onToggleStatus(item.id)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
+                            isActive
+                              ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
+                              : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
                           }`}
-                        />
-                        <span>{item.status}</span>
-                      </button>
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                            }`}
+                          />
+                          <span>{item.status}</span>
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            isActive
+                              ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                            }`}
+                          />
+                          <span>{item.status}</span>
+                        </span>
+                      )}
                     </td>
 
                     {/* Actions */}
                     <td className="py-2.5 px-5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(item)}
-                          aria-label={`Edit ${item.code} ${item.name}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-slate-600" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingItem(item)}
-                          aria-label={`Delete ${item.code} ${item.name}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Delete</span>
-                        </button>
+                        {canEditItem && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(item)}
+                            aria-label={`Edit ${item.code} ${item.name}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                        {canDeleteItem && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingItem(item)}
+                            aria-label={`Delete ${item.code} ${item.name}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                        {!canEditItem && !canDeleteItem && (
+                          <span className="text-[11px] text-slate-400">View only</span>
+                        )}
                       </div>
                     </td>
                   </tr>

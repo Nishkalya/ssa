@@ -5,6 +5,7 @@ import {
   ServerTallyEnvConfig,
   validateProxyTargetUrl,
 } from '../utils/tallyProxySecurity';
+import { hasServerRolePermission } from '../utils/permissions';
 import {
   buildTallyPingRequestXml,
   buildTallyVoucherExportRequestXml,
@@ -95,7 +96,8 @@ export function buildSafeCorsHeaders(
 ): Record<string, string> {
   const out: Record<string, string> = {
     'Access-Control-Allow-Methods': ALLOWED_PROXY_METHODS_HEADER,
-    'Access-Control-Allow-Headers': 'Content-Type, Accept, X-Requested-With, Authorization',
+    'Access-Control-Allow-Headers':
+      'Content-Type, Accept, X-Requested-With, Authorization, X-ERP-User-Role, X-ERP-User-Id',
     'Access-Control-Max-Age': '86400',
     'Cache-Control': 'no-store',
     Vary: 'Origin, Access-Control-Request-Method, Access-Control-Request-Headers',
@@ -1779,6 +1781,20 @@ export async function handleTallyProxyRequest(
     return { status: result.status, headers: jsonHeaders, body: result.body };
   }
   if (action === 'push') {
+    const roleHeader = getSingleHeader(input.headers, 'x-erp-user-role').trim();
+    if (roleHeader && !hasServerRolePermission(roleHeader, 'billing_tally.vouchers.punch')) {
+      return {
+        status: 403,
+        headers: jsonHeaders,
+        body: {
+          ok: false,
+          code: 'PERMISSION_DENIED',
+          via: 'server-proxy',
+          summary: 'Permission denied: your role cannot punch vouchers to Tally.',
+          actionHint: 'Ask an ERP Administrator to enable Billing & Punch to Tally permissions.',
+        },
+      };
+    }
     const result = await runTallyPush(params, envConfig, fetchImpl, transport);
     return { status: result.status, headers: jsonHeaders, body: result.body };
   }

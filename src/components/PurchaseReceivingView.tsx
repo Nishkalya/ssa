@@ -113,6 +113,10 @@ export interface GRNRecord {
   createdAt: string;
 }
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+import { canAccessModule } from '../utils/userManagement';
+
 interface PurchaseReceivingViewProps {
   orders: PurchaseOrder[];
   itemsList: ItemRecord[];
@@ -120,7 +124,7 @@ interface PurchaseReceivingViewProps {
   activeCompany?: import('../types/companyDetails').CompanyDetailProfile;
   externalGrnRecords?: GRNRecord[];
   externalVendorBills?: VendorBillRecord[];
-  currentUser?: { id: string; name: string; role: string };
+  currentUser?: ERPUser;
   canDeleteGRN?: boolean;
   onNavigateToPO: () => void;
   onNavigateToSO: () => void;
@@ -150,7 +154,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
   activeCompany,
   externalGrnRecords,
   externalVendorBills,
-  currentUser = { id: 'user-1', name: 'Admin', role: 'Admin' },
+  currentUser,
   canDeleteGRN = false,
   onNavigateToPO,
   onNavigateToSO,
@@ -784,8 +788,8 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
             receivingId: tempGrnId,
             rcvNumber: resolvedRcvNumber,
             pendingPhoto: receivingPhoto,
-            uploadedBy: currentUser.name,
-            uploadedByRole: currentUser.role,
+            uploadedBy: currentUser?.name || 'Admin',
+            uploadedByRole: currentUser?.role || 'Staff',
           });
           persistedPhotoUrl = uploadRes.record.photoUrl;
         } catch {
@@ -823,8 +827,8 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         totalAmount: createTotals.totalAmount,
         hasDiscrepancy: createTotals.hasDiscrepancy,
         status: 'Pending Approval',
-        createdBy: currentUser.name,
-        createdByRole: currentUser.role,
+        createdBy: currentUser?.name || 'Admin',
+        createdByRole: currentUser?.role || 'Staff',
         createdAt: new Date().toISOString(),
       };
 
@@ -947,8 +951,8 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         grandTotal: totals.totalAmount,
         items: targetGrn.items,
         status: 'Generated',
-        createdBy: currentUser.name,
-        createdByRole: currentUser.role,
+        createdBy: currentUser?.name || 'Admin',
+        createdByRole: currentUser?.role || 'Staff',
         createdAt: nowIso,
       };
       saveVendorBills([newBill, ...vendorBills]);
@@ -967,7 +971,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
         hasDiscrepancy: totals.hasDiscrepancy,
         status: 'Pending Send a Bill',
         generatedBillNumber: billNum,
-        approvedBy: currentUser.name,
+        approvedBy: currentUser?.name || 'Admin',
         approvedAt: nowIso,
       };
 
@@ -1284,7 +1288,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                 rcvNumber={rcvNumber}
                 challanNo={challanNo}
                 deliveryPersonName={deliveryPersonName}
-                uploadedBy={currentUser.name}
+                uploadedBy={currentUser?.name || 'Admin'}
                 disabled={isSubmittingGrn}
               />
             </div>
@@ -1780,23 +1784,27 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
             <span>View Purchase Orders (PO)</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onNavigateToSO}
-            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5 text-slate-600" />
-            <span>View Sale Orders (SO)</span>
-          </button>
+          {(!currentUser || canAccessModule(currentUser, 'sale-orders')) && (
+            <button
+              type="button"
+              onClick={onNavigateToSO}
+              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-slate-600" />
+              <span>View Sale Orders (SO)</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={handleOpenCreateReceiving}
-            className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Receiving</span>
-          </button>
+          {(!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.add')) && (
+            <button
+              type="button"
+              onClick={handleOpenCreateReceiving}
+              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Receiving</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1824,19 +1832,21 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
             Available POs to Receive ({availablePOs.length})
           </button>
 
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'Pending Approvals'}
-            onClick={() => setActiveTab('Pending Approvals')}
-            className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0 whitespace-nowrap ${
-              activeTab === 'Pending Approvals'
-                ? 'bg-[#115e38] text-white border border-[#115e38] font-semibold shadow-xs'
-                : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
-            }`}
-          >
-            Pending Approvals ({pendingApprovalGrns})
-          </button>
+          {(!currentUser || hasPermission(currentUser, 'purchase_receiving.approval.view')) && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'Pending Approvals'}
+              onClick={() => setActiveTab('Pending Approvals')}
+              className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer shrink-0 whitespace-nowrap ${
+                activeTab === 'Pending Approvals'
+                  ? 'bg-[#115e38] text-white border border-[#115e38] font-semibold shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
+              }`}
+            >
+              Pending Approvals ({pendingApprovalGrns})
+            </button>
+          )}
 
           <button
             type="button"
@@ -1904,22 +1914,26 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               Create or approve a Purchase Order first, or record a direct Goods Receipt.
             </p>
             <div className="pt-1 flex items-center justify-center gap-2">
-              <button
-                type="button"
-                onClick={onNavigateToPO}
-                className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs cursor-pointer"
-              >
-                <FileText className="w-3.5 h-3.5 text-slate-600" />
-                <span>View Purchase Orders</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleOpenCreateReceiving}
-                className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Create Receiving</span>
-              </button>
+              {(!currentUser || canAccessModule(currentUser, 'purchase-orders')) && (
+                <button
+                  type="button"
+                  onClick={onNavigateToPO}
+                  className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-800 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-slate-600" />
+                  <span>View Purchase Orders</span>
+                </button>
+              )}
+              {(!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.add')) && (
+                <button
+                  type="button"
+                  onClick={handleOpenCreateReceiving}
+                  className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Create Receiving</span>
+                </button>
+              )}
             </div>
           </div>
         ) : (
@@ -1959,14 +1973,18 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-5 text-center whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCreateReceivingForPO(po)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-xs"
-                        >
-                          <PackageCheck className="w-3.5 h-3.5" />
-                          <span>Receive PO</span>
-                        </button>
+                        {(!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.add')) ? (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCreateReceivingForPO(po)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-xs"
+                          >
+                            <PackageCheck className="w-3.5 h-3.5" />
+                            <span>Receive PO</span>
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-slate-400">View only</span>
+                        )}
                       </td>
                     </tr>
                   ))}
@@ -1987,16 +2005,18 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               ? 'No Goods Receipts pending bill dispatch'
               : 'No Goods Receipts created yet'}
           </h3>
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={handleOpenCreateReceiving}
-              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Create Receiving</span>
-            </button>
-          </div>
+          {(!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.add')) && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={handleOpenCreateReceiving}
+                className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create Receiving</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="bg-white border border-[#e2e8f0] rounded-xl shadow-xs overflow-hidden">
@@ -2083,10 +2103,14 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                             className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#115e38] text-[#115e38] hover:bg-emerald-50/60 rounded-lg text-[11px] font-semibold cursor-pointer"
                           >
                             <Eye className="w-3 h-3" />
-                            <span>{isPendingApproval ? 'Verify & Edit' : 'View'}</span>
+                            <span>
+                              {isPendingApproval && (!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.edit'))
+                                ? 'Verify & Edit'
+                                : 'View'}
+                            </span>
                           </button>
 
-                          {isPendingApproval && (
+                          {isPendingApproval && (!currentUser || hasPermission(currentUser, 'purchase_receiving.approval.approve')) && (
                             <button
                               type="button"
                               disabled={approvingGrnId === grn.id}
@@ -2113,7 +2137,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                             </button>
                           )}
 
-                          {canDeleteGRN && onDeleteGRN && (
+                          {canDeleteGRN && onDeleteGRN && (!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.delete')) && (
                             <button
                               type="button"
                               onClick={() => setDeleteTargetGrn(grn)}
@@ -2215,7 +2239,9 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {viewingGrn.items.map((item) => {
-                      const canEdit = viewingGrn.status === 'Pending Approval';
+                      const canEdit =
+                        viewingGrn.status === 'Pending Approval' &&
+                        (!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.edit'));
                       return (
                         <tr key={item.id}>
                           <td className="py-2.5 px-4 font-mono font-semibold text-[#115e38]">
@@ -2327,7 +2353,8 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                 >
                   Close
                 </button>
-                {viewingGrn.status === 'Pending Approval' && (
+                {viewingGrn.status === 'Pending Approval' &&
+                  (!currentUser || hasPermission(currentUser, 'purchase_receiving.approval.approve')) && (
                   <button
                     type="button"
                     disabled={approvingGrnId === viewingGrn.id}
@@ -2423,7 +2450,7 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
                   <div>
                     Created by:{' '}
                     <strong className="text-slate-900">
-                      {viewingBill.createdBy || currentUser.name}
+                      {viewingBill.createdBy || currentUser?.name || 'Admin'}
                     </strong>
                   </div>
                   {viewingBill.createdAt && (
@@ -2455,25 +2482,29 @@ export const PurchaseReceivingView: React.FC<PurchaseReceivingViewProps> = ({
               <div className="text-[11px] text-slate-500">
                 Created by:{' '}
                 <strong className="text-slate-800">
-                  {viewingBill.createdBy || currentUser.name}
+                  {viewingBill.createdBy || currentUser?.name || 'Admin'}
                 </strong>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => downloadVendorBillPdf(viewingBill, currentUser.name, activeCompany)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Download PDF</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-4 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
-                >
-                  Print Final Bill
-                </button>
+                {(!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.download')) && (
+                  <button
+                    type="button"
+                    onClick={() => downloadVendorBillPdf(viewingBill, currentUser?.name || 'Admin', activeCompany)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Download PDF</span>
+                  </button>
+                )}
+                {(!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.print')) && (
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="px-4 py-2 bg-white border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Print Final Bill
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setViewingBill(null)}

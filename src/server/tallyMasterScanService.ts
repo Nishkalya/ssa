@@ -11,6 +11,7 @@ import {
   parseTallyMasterScanPartiesXml,
   parseTallyMasterScanStockItemsXml,
 } from '../utils/tallyMasterScanEngine';
+import { hasServerRolePermission } from '../utils/permissions';
 
 export type TallyMasterScanScope = 'both' | 'items' | 'parties';
 
@@ -120,9 +121,16 @@ export function createTallyMasterScanRouter(): Router {
       req.headers as Record<string, string | string[] | undefined>,
       process.env
     );
+    corsHeaders['Access-Control-Allow-Headers'] =
+      'Content-Type, Accept, X-Requested-With, Authorization, X-ERP-User-Role, X-ERP-User-Id';
     for (const [k, v] of Object.entries(corsHeaders)) {
       res.setHeader(k, v);
     }
+  };
+
+  const getRequestRole = (req: Request): string => {
+    const raw = req.headers['x-erp-user-role'];
+    return String(Array.isArray(raw) ? raw[0] : raw || '').trim();
   };
 
   router.options('/scan-masters', (req, res) => {
@@ -132,6 +140,22 @@ export function createTallyMasterScanRouter(): Router {
 
   router.post('/scan-masters', async (req: Request, res: Response) => {
     applyCors(req, res);
+    const role = getRequestRole(req);
+    const canImportMasters =
+      hasServerRolePermission(role, 'master_creation.dashboard.import') ||
+      hasServerRolePermission(role, 'master_creation.items.import') ||
+      hasServerRolePermission(role, 'inventory.stock_ledger.import');
+    if (!canImportMasters) {
+      return res.status(403).json({
+        ok: false,
+        offline: false,
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role is not permitted to import Tally masters.',
+        stockItems: [],
+        parties: [],
+      });
+    }
+
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
       scope?: string;
       companyName?: string;
@@ -161,6 +185,14 @@ export function createTallyMasterScanRouter(): Router {
 
   router.get('/master-counts', async (req: Request, res: Response) => {
     applyCors(req, res);
+    const role = getRequestRole(req);
+    if (role && !hasServerRolePermission(role, 'master_creation.dashboard.view')) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role is not permitted to inspect master record counts.',
+      });
+    }
     const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')
       .trim()
       .replace(/\/+$/, '');

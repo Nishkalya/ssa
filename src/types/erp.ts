@@ -36,6 +36,7 @@ export interface ERPUser {
     canDelete: boolean;
     canApprove: boolean;
   }>;
+  actionPermissions?: Record<string, boolean>;
 }
 
 export interface ERPModule {

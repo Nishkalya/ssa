@@ -23,7 +23,11 @@ import {
   formatDashboardINR,
 } from '../utils/executiveDashboard';
 
+import { ERPUser } from '../types/erp';
+import { canAccessModule } from '../utils/userManagement';
+
 export interface ExecutiveDashboardViewProps {
+  currentUser?: ERPUser | null;
   saleOrders: SaleOrder[];
   purchaseOrders: PurchaseOrder[];
   vendorBills: VendorBillSource[];
@@ -49,6 +53,7 @@ function getPoStatusTone(status: string): string {
 
 export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = memo(
   ({
+    currentUser,
     saleOrders,
     purchaseOrders,
     vendorBills,
@@ -58,6 +63,12 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
     onRefreshData,
   }) => {
     const [isRefreshing, setIsRefreshing] = useState(false);
+    const canGoTo = (moduleId: string) => (currentUser ? canAccessModule(currentUser, moduleId) : true);
+    const handleSafeNavigate = (moduleId: string) => {
+      if (canGoTo(moduleId)) {
+        onNavigateScreen(moduleId);
+      }
+    };
 
     const dashboard = useMemo(
       () =>
@@ -140,8 +151,8 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
             {/* Today's Sales */}
             <button
               type="button"
-              onClick={() => onNavigateScreen('sale-orders')}
-              className="group bg-emerald-50/70 hover:bg-emerald-50 border border-emerald-200/80 rounded-xl p-4 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+              onClick={() => handleSafeNavigate('sale-orders')}
+              className={`group bg-emerald-50/70 hover:bg-emerald-50 border border-emerald-200/80 rounded-xl p-4 flex items-center justify-between gap-3 text-left transition-colors ${canGoTo('sale-orders') ? 'cursor-pointer' : 'cursor-default'}`}
             >
               <div className="min-w-0">
                 <div className="text-[11px] font-bold tracking-wider uppercase text-emerald-700">
@@ -163,8 +174,8 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
             {/* Pending Bills */}
             <button
               type="button"
-              onClick={() => onNavigateScreen('payment')}
-              className="group bg-amber-50/60 hover:bg-amber-50 border border-amber-300/80 rounded-xl p-4 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+              onClick={() => handleSafeNavigate('payment')}
+              className={`group bg-amber-50/60 hover:bg-amber-50 border border-amber-300/80 rounded-xl p-4 flex items-center justify-between gap-3 text-left transition-colors ${canGoTo('payment') ? 'cursor-pointer' : 'cursor-default'}`}
             >
               <div className="min-w-0">
                 <div className="text-[11px] font-bold tracking-wider uppercase text-amber-800">
@@ -186,8 +197,8 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
             {/* Low Stock Alert */}
             <button
               type="button"
-              onClick={() => onNavigateScreen('inventory')}
-              className="group bg-rose-50/70 hover:bg-rose-50 border border-rose-200/80 rounded-xl p-4 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+              onClick={() => handleSafeNavigate('inventory')}
+              className={`group bg-rose-50/70 hover:bg-rose-50 border border-rose-200/80 rounded-xl p-4 flex items-center justify-between gap-3 text-left transition-colors ${canGoTo('inventory') ? 'cursor-pointer' : 'cursor-default'}`}
             >
               <div className="min-w-0">
                 <div className="text-[11px] font-bold tracking-wider uppercase text-rose-700">
@@ -216,11 +227,11 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"
         >
           {/* Total Sales */}
-          <button
-            type="button"
-            onClick={() => onNavigateScreen('sale-orders')}
-            className="bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs cursor-pointer"
-          >
+            <button
+              type="button"
+              onClick={() => handleSafeNavigate('sale-orders')}
+              className={`bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs ${canGoTo('sale-orders') ? 'cursor-pointer' : 'cursor-default'}`}
+            >
             <div className="flex items-start justify-between gap-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
                 Total Sales
@@ -238,8 +249,8 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
           {/* Total Purchases */}
           <button
             type="button"
-            onClick={() => onNavigateScreen('purchase-receiving')}
-            className="bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs cursor-pointer"
+            onClick={() => handleSafeNavigate('purchase-receiving')}
+            className={`bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs ${canGoTo('purchase-receiving') ? 'cursor-pointer' : 'cursor-default'}`}
           >
             <div className="flex items-start justify-between gap-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
@@ -258,8 +269,8 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
           {/* Stock Valuation */}
           <button
             type="button"
-            onClick={() => onNavigateScreen('inventory')}
-            className="bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs cursor-pointer"
+            onClick={() => handleSafeNavigate('inventory')}
+            className={`bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs ${canGoTo('inventory') ? 'cursor-pointer' : 'cursor-default'}`}
           >
             <div className="flex items-start justify-between gap-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
@@ -280,8 +291,8 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
           {/* Receivables */}
           <button
             type="button"
-            onClick={() => onNavigateScreen('payment')}
-            className="bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs cursor-pointer"
+            onClick={() => handleSafeNavigate('payment')}
+            className={`bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs ${canGoTo('payment') ? 'cursor-pointer' : 'cursor-default'}`}
           >
             <div className="flex items-start justify-between gap-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
@@ -300,8 +311,8 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
           {/* Payables */}
           <button
             type="button"
-            onClick={() => onNavigateScreen('payment')}
-            className="bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs cursor-pointer"
+            onClick={() => handleSafeNavigate('payment')}
+            className={`bg-white border border-slate-200/90 hover:border-slate-300 rounded-2xl p-4 sm:p-5 text-left transition-colors shadow-2xs ${canGoTo('payment') ? 'cursor-pointer' : 'cursor-default'}`}
           >
             <div className="flex items-start justify-between gap-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-slate-500">
@@ -330,13 +341,15 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
                 Stock Alerts ({stockAlerts.length})
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateScreen('inventory')}
-              className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              Manage
-            </button>
+            {canGoTo('inventory') && (
+              <button
+                type="button"
+                onClick={() => handleSafeNavigate('inventory')}
+                className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                Manage
+              </button>
+            )}
           </div>
 
           {stockAlerts.length > 0 ? (
@@ -399,13 +412,15 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
                 Unpaid Vendor Bills ({unpaidVendorBills.length})
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateScreen('payment')}
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              View Bills
-            </button>
+            {canGoTo('payment') && (
+              <button
+                type="button"
+                onClick={() => handleSafeNavigate('payment')}
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                View Bills
+              </button>
+            )}
           </div>
 
           {unpaidVendorBills.length > 0 ? (
@@ -512,13 +527,15 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
                 Recent Sales Invoices
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateScreen('sale-orders')}
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              All Invoices
-            </button>
+            {canGoTo('sale-orders') && (
+              <button
+                type="button"
+                onClick={() => handleSafeNavigate('sale-orders')}
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                All Invoices
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -581,13 +598,15 @@ export const ExecutiveDashboardView: React.FC<ExecutiveDashboardViewProps> = mem
                 Recent Purchase Orders
               </h2>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigateScreen('purchase-orders')}
-              className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              All POs
-            </button>
+            {canGoTo('purchase-orders') && (
+              <button
+                type="button"
+                onClick={() => handleSafeNavigate('purchase-orders')}
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                All POs
+              </button>
+            )}
           </div>
 
           <div className="overflow-x-auto">

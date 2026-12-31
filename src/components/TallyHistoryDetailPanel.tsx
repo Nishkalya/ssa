@@ -25,6 +25,7 @@ import {
 interface TallyHistoryDetailPanelProps {
   record: TallyChangeRecord | null;
   timeline: TallyChangeRecord[];
+  canExport?: boolean;
   onClose: () => void;
   onSelectVersion: (versionRecord: TallyChangeRecord) => void;
   onOpenInTallyView: (record: TallyChangeRecord) => void;
@@ -46,6 +47,7 @@ function getChangeLabel(type: TallyChangeRecord['changeType']): string {
 export const TallyHistoryDetailPanel: React.FC<TallyHistoryDetailPanelProps> = ({
   record,
   timeline,
+  canExport = true,
   onClose,
   onSelectVersion,
   onOpenInTallyView,
@@ -401,30 +403,34 @@ export const TallyHistoryDetailPanel: React.FC<TallyHistoryDetailPanelProps> = (
         {/* Sticky Footer Actions */}
         <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="export-record-excel-btn"
-              onClick={() => {
-                exportSingleRecordToExcel(record, timeline);
-                onNotify?.('info', `Exported ${record.voucherType} #${record.voucherNumber} to Excel.`);
-              }}
-              className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-[#115e38]" />
-              <span>Export Excel</span>
-            </button>
-            <button
-              type="button"
-              data-testid="export-record-pdf-btn"
-              onClick={() => {
-                exportSingleRecordToPdf(record, timeline);
-                onNotify?.('info', `Exported ${record.voucherType} #${record.voucherNumber} to PDF.`);
-              }}
-              className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-            >
-              <FileText className="w-3.5 h-3.5 text-rose-600" />
-              <span>Export PDF</span>
-            </button>
+            {canExport && (
+              <>
+                <button
+                  type="button"
+                  data-testid="export-record-excel-btn"
+                  onClick={() => {
+                    exportSingleRecordToExcel(record, timeline);
+                    onNotify?.('info', `Exported ${record.voucherType} #${record.voucherNumber} to Excel.`);
+                  }}
+                  className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5 text-[#115e38]" />
+                  <span>Export Excel</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="export-record-pdf-btn"
+                  onClick={() => {
+                    exportSingleRecordToPdf(record, timeline);
+                    onNotify?.('info', `Exported ${record.voucherType} #${record.voucherNumber} to PDF.`);
+                  }}
+                  className="h-9 inline-flex items-center gap-1.5 px-3 bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                >
+                  <FileText className="w-3.5 h-3.5 text-rose-600" />
+                  <span>Export PDF</span>
+                </button>
+              </>
+            )}
           </div>
 
           <button

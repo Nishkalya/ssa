@@ -61,6 +61,8 @@ import { PermanentLifecycleAuditRecord } from '../types/permanentLifecycleAudit'
 import { DeletionAuditLogRecord } from '../types/deletionAudit';
 import { buildUnifiedAuditTrail } from '../utils/auditTrail';
 import { AuditTrailWorkspace } from './AuditTrailWorkspace';
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
 
 export interface ReportViewProps {
   purchaseOrders: PurchaseOrder[];
@@ -75,6 +77,7 @@ export interface ReportViewProps {
   marketingStockIssues?: MarketingStockIssue[];
   auditLifecycleLogs?: PermanentLifecycleAuditRecord[];
   deletionAuditLogs?: DeletionAuditLogRecord[];
+  currentUser?: ERPUser;
   onRefreshData: () => Promise<void> | void;
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
 }
@@ -112,9 +115,14 @@ export const ReportView: React.FC<ReportViewProps> = ({
   marketingStockIssues = [],
   auditLifecycleLogs = [],
   deletionAuditLogs = [],
+  currentUser,
   onRefreshData,
   onNotify,
 }) => {
+  const canDownloadCsv = currentUser
+    ? hasPermission(currentUser, 'report.analytics.download')
+    : true;
+
   // Active workspace ('null' = Report Hub)
   const [activeReport, setActiveReport] = useState<ReportCardId | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -712,14 +720,16 @@ export const ReportView: React.FC<ReportViewProps> = ({
               <span>{isRefreshing ? 'Refreshing...' : 'Refresh'}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleDownloadCsv}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0e5633] hover:bg-[#0b472a] active:bg-[#083821] text-white text-xs sm:text-[13px] font-semibold transition-colors shadow-xs whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Download CSV</span>
-            </button>
+            {canDownloadCsv && (
+              <button
+                type="button"
+                onClick={handleDownloadCsv}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0e5633] hover:bg-[#0b472a] active:bg-[#083821] text-white text-xs sm:text-[13px] font-semibold transition-colors shadow-xs whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Download CSV</span>
+              </button>
+            )}
 
             {hasActiveGlobalFilter && (
               <button
@@ -867,6 +877,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
     return (
       <AuditTrailWorkspace
         entries={unifiedAuditEntries}
+        canDownloadCsv={canDownloadCsv}
         onBack={() => setActiveReport(null)}
         onRefresh={handleRefresh}
         onNotify={onNotify}
@@ -947,14 +958,16 @@ export const ReportView: React.FC<ReportViewProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </button>
-            <button
-              type="button"
-              onClick={handleDownloadCsv}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0e5633] hover:bg-[#0b472a] text-white text-xs font-semibold shadow-xs whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download CSV</span>
-            </button>
+            {canDownloadCsv && (
+              <button
+                type="button"
+                onClick={handleDownloadCsv}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0e5633] hover:bg-[#0b472a] text-white text-xs font-semibold shadow-xs whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download CSV</span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -2282,6 +2295,7 @@ export const ReportView: React.FC<ReportViewProps> = ({
       {/* 360-Degree Audit Trail Slide-Over Inspector Drawer */}
       <ReportAuditTrailModal
         dossier={activeDossier}
+        canDownloadCsv={canDownloadCsv}
         onClose={() => setActiveDossier(null)}
         onExported={(msg) => onNotify?.('success', msg)}
       />

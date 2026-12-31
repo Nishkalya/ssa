@@ -34,9 +34,13 @@ import { InventoryEntryDetailModal } from './InventoryEntryDetailModal';
 import { scanAndImportTallyMasters } from '../utils/tallyMasterScanClient';
 import { TallyMasterScanListSummary } from '../utils/tallyMasterScanEngine';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+
 type InventorySubView = 'summary' | 'stock-ledger' | 'item-ledger';
 
 interface InventoryViewProps {
+  currentUser?: ERPUser | null;
   snapshot: InventoryLedgerSnapshot;
   itemsList: ItemRecord[];
   partyList: PartyRecord[];
@@ -61,6 +65,7 @@ function roundCurrency(value: number): number {
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
+  currentUser,
   snapshot,
   itemsList,
   partyList,
@@ -73,6 +78,11 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   onCommitScannedItems,
   onNotify,
 }) => {
+  const canImportStock = !currentUser || hasPermission(currentUser, 'inventory.stock_ledger.import');
+  const canAddSummaryMovement = !currentUser || hasPermission(currentUser, 'inventory.summary.add');
+  const canAddStockMovement = !currentUser || hasPermission(currentUser, 'inventory.stock_ledger.add');
+  const canAddItemLedgerMovement = !currentUser || hasPermission(currentUser, 'inventory.item_ledger.add');
+  const canDeleteMovement = !currentUser || hasPermission(currentUser, 'inventory.stock_ledger.delete');
   const [subView, setSubView] = useState<InventorySubView>('summary');
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [selectedEntry, setSelectedEntry] = useState<InventoryLedgerEntry | null>(null);
@@ -366,14 +376,25 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
 
     let scanResponse: any = null;
     try {
+      const scanHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (currentUser?.role) scanHeaders['X-ERP-User-Role'] = currentUser.role;
+      if (currentUser?.id) scanHeaders['X-ERP-User-Id'] = currentUser.id;
       const resp = await fetch('/api/tally/scan-masters', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope: 'items', actor: currentUserName || 'Admin' }),
+        headers: scanHeaders,
+        body: JSON.stringify({ scope: 'items', actor: currentUserName || currentUser?.name || 'Admin' }),
       });
       if (!resp.ok) {
         setIsImporting(false);
-        const errMsg = 'Tally not reachable. Open the company in Tally and try again.';
+        let errMsg = 'Tally not reachable. Open the company in Tally and try again.';
+        if (resp.status === 403) {
+          try {
+            const errJson = (await resp.json()) as { error?: string };
+            errMsg = errJson?.error || 'Permission denied: you do not have permission to import Tally stock.';
+          } catch {
+            errMsg = 'Permission denied: you do not have permission to import Tally stock.';
+          }
+        }
         setImportError(errMsg);
         onNotify?.(errMsg, 'error');
         return;
@@ -457,7 +478,8 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         scope: 'items',
         currentItems: itemsList,
         currentParties: [],
-        actor: currentUserName || 'Admin',
+        actor: currentUserName || currentUser?.name || 'Admin',
+        user: currentUser,
       });
     } catch {
       // ignore
@@ -502,23 +524,27 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
             </h1>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleImportFromTally}
-              disabled={isImporting}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isImporting ? 'animate-spin' : ''}`} />
-              <span>{isImporting ? 'Importing...' : 'Tally Import'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsRecordModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#084c35] hover:bg-[#063f2b] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Record movement</span>
-            </button>
+            {canImportStock && (
+              <button
+                type="button"
+                onClick={handleImportFromTally}
+                disabled={isImporting}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isImporting ? 'animate-spin' : ''}`} />
+                <span>{isImporting ? 'Importing...' : 'Tally Import'}</span>
+              </button>
+            )}
+            {canAddStockMovement && (
+              <button
+                type="button"
+                onClick={() => setIsRecordModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#084c35] hover:bg-[#063f2b] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record movement</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSubView('summary')}
@@ -804,14 +830,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
           </button>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setIsRecordModalOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#084c35] hover:bg-[#063f2b] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Record movement</span>
-            </button>
+            {canAddItemLedgerMovement && (
+              <button
+                type="button"
+                onClick={() => setIsRecordModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#084c35] hover:bg-[#063f2b] text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Record movement</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSubView('summary')}
@@ -1395,7 +1423,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         <InventoryEntryDetailModal
           entry={selectedEntry}
           onClose={() => setSelectedEntry(null)}
-          onDeleteManualMovement={onDeleteManualMovement}
+          onDeleteManualMovement={canDeleteMovement ? onDeleteManualMovement : undefined}
         />
       </div>
     );
@@ -1411,14 +1439,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
           Inventory
         </h1>
-        <button
-          type="button"
-          onClick={() => setIsRecordModalOpen(true)}
-          className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#084c35] hover:bg-[#063f2b] text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Record movement</span>
-        </button>
+        {canAddSummaryMovement && (
+          <button
+            type="button"
+            onClick={() => setIsRecordModalOpen(true)}
+            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#084c35] hover:bg-[#063f2b] text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Record movement</span>
+          </button>
+        )}
       </div>
 
       {/* 2 Summary Cards Grid */}
@@ -1603,7 +1633,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
         entry={selectedEntry}
         onClose={() => setSelectedEntry(null)}
         onOpenItemLedger={(code) => openItemLedgerForCode(code)}
-        onDeleteManualMovement={onDeleteManualMovement}
+        onDeleteManualMovement={canDeleteMovement ? onDeleteManualMovement : undefined}
       />
     </div>
   );

@@ -22,9 +22,12 @@ import {
   ERP_MODULES,
 } from '../utils/userManagement';
 
+import { hasPermission } from '../utils/permissions';
+
 interface UserManagementViewProps {
   users: ERPUser[];
   currentUserId: string;
+  currentUser?: ERPUser | null;
   stats: UserStats;
   activeTab: 'users' | 'permissions';
   onTabChange: (tab: 'users' | 'permissions') => void;
@@ -39,6 +42,7 @@ interface UserManagementViewProps {
 export const UserManagementView: React.FC<UserManagementViewProps> = ({
   users,
   currentUserId,
+  currentUser,
   stats,
   activeTab,
   onTabChange,
@@ -49,6 +53,14 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
   onDeleteUser,
   onOpenPermissions,
 }) => {
+  const actorUser = currentUser || users.find((u) => u.id === currentUserId) || null;
+  const canAddUser = actorUser ? hasPermission(actorUser, 'user_management.users.add') : false;
+  const canEditUser = actorUser ? hasPermission(actorUser, 'user_management.users.edit') : false;
+  const canDeleteUser = actorUser ? hasPermission(actorUser, 'user_management.users.delete') : false;
+  const canViewApprovals = actorUser ? hasPermission(actorUser, 'approval.view') : false;
+  const canApprovePrivileges = actorUser ? hasPermission(actorUser, 'approval.approve') : false;
+  const hasAnyRowAction = canApprovePrivileges || canEditUser || canDeleteUser;
+
   const [fullName, setFullName] = useState('');
   const [userId, setUserId] = useState('');
   const [password, setPassword] = useState('');
@@ -143,24 +155,27 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
             <Users className="w-3.5 h-3.5 shrink-0" />
             <span>Users (Create & List)</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onTabChange('permissions')}
-            className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
-              activeTab === 'permissions'
-                ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60 font-semibold'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-            <span>Permissions & Approvals</span>
-          </button>
+          {canViewApprovals && (
+            <button
+              type="button"
+              onClick={() => onTabChange('permissions')}
+              className={`flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer whitespace-nowrap ${
+                activeTab === 'permissions'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/60 font-semibold'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+              <span>Permissions & Approvals</span>
+            </button>
+          )}
         </div>
       </div>
 
       <hr className="border-slate-200/90" />
 
       {/* Card 1: Create New User */}
+      {canAddUser && (
       <section className="bg-white border border-slate-200/90 rounded-2xl p-4 sm:p-6 shadow-xs">
         <div className="flex items-center gap-2 text-sm font-bold text-slate-900 mb-5">
           <UserPlus className="w-4 h-4 text-emerald-800" />
@@ -272,6 +287,8 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                   className="w-full appearance-none px-3.5 py-2.5 pr-9 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700 focus:border-emerald-700 cursor-pointer"
                 >
                   <option value="Staff">Staff</option>
+                  <option value="Viewer">Viewer</option>
+                  <option value="Operator">Operator</option>
                   <option value="Admin">Admin</option>
                   <option value="Manager">Manager</option>
                   <option value="Accountant">Accountant</option>
@@ -324,6 +341,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
           </div>
         </form>
       </section>
+      )}
 
       {/* Card 2: All ERP Users Table */}
       <section className="bg-white border border-slate-200/90 rounded-2xl shadow-xs overflow-hidden">
@@ -346,7 +364,9 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                 <th className="py-3 px-4 sm:px-6 whitespace-nowrap">USER ID</th>
                 <th className="py-3 px-4 sm:px-6 whitespace-nowrap">ROLE & ACCESS</th>
                 <th className="py-3 px-4 sm:px-6 whitespace-nowrap">STATUS</th>
-                <th className="py-3 px-4 sm:px-6 text-right whitespace-nowrap">ACTIONS</th>
+                {hasAnyRowAction && (
+                  <th className="py-3 px-4 sm:px-6 text-right whitespace-nowrap">ACTIONS</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -407,64 +427,73 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                     </td>
 
                     {/* Column 5: ACTIONS */}
+                    {hasAnyRowAction && (
                     <td className="py-3.5 px-4 sm:px-6 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
                         {/* 1. Permissions Button */}
-                        <button
-                          type="button"
-                          onClick={() => onOpenPermissions(user)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-medium hover:bg-teal-50/70 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
-                          <span>Permissions</span>
-                        </button>
+                        {canApprovePrivileges && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPermissions(user)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-teal-600/70 text-teal-800 text-xs font-medium hover:bg-teal-50/70 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+                            <span>Permissions</span>
+                          </button>
+                        )}
 
                         {/* 2. Edit Button */}
-                        <button
-                          type="button"
-                          onClick={() => onEditUser(user)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-slate-600" />
-                          <span>Edit</span>
-                        </button>
+                        {canEditUser && (
+                          <button
+                            type="button"
+                            onClick={() => onEditUser(user)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                            <span>Edit</span>
+                          </button>
+                        )}
 
                         {/* 3. Lock / Unlock Button */}
-                        <button
-                          type="button"
-                          onClick={() => onToggleLock(user.id)}
-                          title={isLocked ? 'Unlock this user' : 'Lock this user'}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors shadow-2xs cursor-pointer ${
-                            isLocked
-                              ? 'border-emerald-600 text-emerald-800 hover:bg-emerald-50'
-                              : 'border-amber-500 text-amber-600 hover:bg-amber-50'
-                          }`}
-                        >
-                          {isLocked ? (
-                            <>
-                              <Unlock className="w-3.5 h-3.5" />
-                              <span>Unlock</span>
-                            </>
-                          ) : (
-                            <>
-                              <Lock className="w-3.5 h-3.5" />
-                              <span>Lock</span>
-                            </>
-                          )}
-                        </button>
+                        {canEditUser && (
+                          <button
+                            type="button"
+                            onClick={() => onToggleLock(user.id)}
+                            title={isLocked ? 'Unlock this user' : 'Lock this user'}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors shadow-2xs cursor-pointer ${
+                              isLocked
+                                ? 'border-emerald-600 text-emerald-800 hover:bg-emerald-50'
+                                : 'border-amber-500 text-amber-600 hover:bg-amber-50'
+                            }`}
+                          >
+                            {isLocked ? (
+                              <>
+                                <Unlock className="w-3.5 h-3.5" />
+                                <span>Unlock</span>
+                              </>
+                            ) : (
+                              <>
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>Lock</span>
+                              </>
+                            )}
+                          </button>
+                        )}
 
                         {/* 4. Reset Password Button */}
-                        <button
-                          type="button"
-                          onClick={() => onResetPassword(user)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <KeyRound className="w-3.5 h-3.5 text-slate-600" />
-                          <span>Reset Password</span>
-                        </button>
+                        {canEditUser && (
+                          <button
+                            type="button"
+                            onClick={() => onResetPassword(user)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <KeyRound className="w-3.5 h-3.5 text-slate-600" />
+                            <span>Reset Password</span>
+                          </button>
+                        )}
 
                         {/* 5. Delete Button (Not shown for self) */}
-                        {!isSelf && (
+                        {canDeleteUser && !isSelf && (
                           <button
                             type="button"
                             onClick={() => onDeleteUser(user)}
@@ -476,6 +505,7 @@ export const UserManagementView: React.FC<UserManagementViewProps> = ({
                         )}
                       </div>
                     </td>
+                    )}
                   </tr>
                 );
               })}

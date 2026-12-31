@@ -20,13 +20,16 @@ import { formatINR } from '../utils/purchaseOrders';
 import { formatAttributionTimestamp } from '../utils/auditTrail';
 import { generateReportCsv } from '../utils/reports';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+
 interface DebitCreditLedgerViewProps {
   purchaseOrders: PurchaseOrder[];
   vendorBills: VendorBillRecord[];
   paymentTransactions: PaymentTransaction[];
   debitCreditNotes: DebitCreditNoteRecord[];
   partyList: PartyRecord[];
-  currentUser: { id: string; name: string; role: string };
+  currentUser: ERPUser | { id: string; name: string; role: string };
   canCreateNote?: boolean;
   canDeleteNote?: boolean;
   /** Optional lock to a single vendor/PO when embedded compactly inside PO View */
@@ -65,6 +68,15 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
   onCreateNote,
   onDeleteNote,
 }) => {
+  const erpUser = currentUser as ERPUser | undefined;
+  const canCreateEffective =
+    canCreateNote && (erpUser ? hasPermission(erpUser, 'debit_credit_notes.notes.add') : true);
+  const canDeleteEffective =
+    canDeleteNote && (erpUser ? hasPermission(erpUser, 'debit_credit_notes.notes.delete') : false);
+  const canDownloadEffective = erpUser
+    ? hasPermission(erpUser, 'debit_credit_notes.notes.download')
+    : true;
+
   const isEmbedded = Boolean(embeddedVendorName);
   const [selectedVendor, setSelectedVendor] = useState<string>(embeddedVendorName || 'ALL');
   const [search, setSearch] = useState('');
@@ -162,8 +174,8 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
       particulars: noteParticulars.trim(),
       amount: Math.round(amt * 100) / 100,
       status: 'Posted',
-      createdBy: currentUser.name,
-      createdByRole: currentUser.role,
+      createdBy: currentUser?.name || 'Admin',
+      createdByRole: currentUser?.role || 'Staff',
       createdAt: new Date().toISOString(),
     };
     onCreateNote?.(record);
@@ -221,7 +233,7 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
             </h1>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {canCreateNote && onCreateNote && (
+            {canCreateEffective && onCreateNote && (
               <>
                 <button
                   type="button"
@@ -241,14 +253,16 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
                 </button>
               </>
             )}
-            <button
-              type="button"
-              onClick={handleExportCsv}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Export CSV</span>
-            </button>
+            {canDownloadEffective && (
+              <button
+                type="button"
+                onClick={handleExportCsv}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Export CSV</span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -386,7 +400,7 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
           />
         </div>
 
-        {isEmbedded && canCreateNote && onCreateNote && (
+        {isEmbedded && canCreateEffective && onCreateNote && (
           <button
             type="button"
             onClick={() => handleOpenCreateModal('Debit Note')}
@@ -411,7 +425,7 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">Debit Amount</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">Credit Amount</th>
                 <th className="py-2.5 px-3.5 text-right whitespace-nowrap">Running Balance</th>
-                {canDeleteNote && onDeleteNote && !isEmbedded && (
+                {canDeleteEffective && onDeleteNote && !isEmbedded && (
                   <th className="py-2.5 px-3 text-center whitespace-nowrap">Action</th>
                 )}
               </tr>
@@ -420,7 +434,7 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
               {ledger.rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={canDeleteNote && onDeleteNote && !isEmbedded ? 8 : 7}
+                    colSpan={canDeleteEffective && onDeleteNote && !isEmbedded ? 8 : 7}
                     className="py-12 text-center text-slate-500"
                   >
                     No ledger transactions found for this filter.
@@ -472,7 +486,7 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
                       {formatLedgerMoney(row.runningBalance)}{' '}
                       <span className="text-[10px]">{row.balanceSide}</span>
                     </td>
-                    {canDeleteNote && onDeleteNote && !isEmbedded && (
+                    {canDeleteEffective && onDeleteNote && !isEmbedded && (
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
                         {row.sourceNoteId ? (
                           <button
@@ -597,7 +611,7 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                 <span className="text-[11px] text-slate-400">
-                  Created by: <strong className="text-slate-600">{currentUser.name}</strong>
+                  Created by: <strong className="text-slate-600">{currentUser?.name || 'Admin'}</strong>
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -621,7 +635,7 @@ export const DebitCreditLedgerView: React.FC<DebitCreditLedgerViewProps> = ({
       )}
 
       {/* Admin Delete Confirmation Modal for Debit/Credit Note */}
-      {deleteTargetId && canDeleteNote && onDeleteNote && (
+      {deleteTargetId && canDeleteEffective && onDeleteNote && (
         <div
           role="dialog"
           aria-modal="true"

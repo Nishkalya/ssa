@@ -22,7 +22,11 @@ import {
 } from '../utils/partyManagement';
 import { PartyCreationForm } from './PartyCreationForm';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+
 interface PartyManagementViewProps {
+  currentUser?: ERPUser | null;
   parties: PartyRecord[];
   onBackToDashboard: () => void;
   onToggleStatus: (id: string) => void;
@@ -31,12 +35,16 @@ interface PartyManagementViewProps {
 }
 
 export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
+  currentUser,
   parties,
   onBackToDashboard,
   onToggleStatus,
   onUpdateParties,
   onNotify,
 }) => {
+  const canAddParty = !currentUser || hasPermission(currentUser, 'master_creation.parties.add');
+  const canEditParty = !currentUser || hasPermission(currentUser, 'master_creation.parties.edit');
+  const canDeleteParty = !currentUser || hasPermission(currentUser, 'master_creation.parties.delete');
   const [activeTab, setActiveTab] = useState<PartyFilterTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -134,13 +142,15 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
             Party Management
           </h1>
 
-          <button
-            onClick={handleStartCreate}
-            className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Party</span>
-          </button>
+          {canAddParty && (
+            <button
+              onClick={handleStartCreate}
+              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Party</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -293,46 +303,70 @@ export const PartyManagementView: React.FC<PartyManagementViewProps> = ({
                       {party.lastUpdated}
                     </td>
 
-                    {/* Status (Click to Toggle) */}
+                    {/* Status (Click to Toggle for Edit roles) */}
                     <td className="py-3 px-5 whitespace-nowrap">
-                      <button
-                        onClick={() => onToggleStatus(party.id)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
-                          isActive
-                            ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
-                            : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                      {canEditParty ? (
+                        <button
+                          onClick={() => onToggleStatus(party.id)}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
+                            isActive
+                              ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
+                              : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
                           }`}
-                        />
-                        <span>{party.status}</span>
-                      </button>
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                            }`}
+                          />
+                          <span>{party.status}</span>
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                            isActive
+                              ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                            }`}
+                          />
+                          <span>{party.status}</span>
+                        </span>
+                      )}
                     </td>
 
                     {/* Actions */}
                     <td className="py-3 px-5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(party)}
-                          aria-label={`Edit ${party.code} ${party.name}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-slate-600" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingParty(party)}
-                          aria-label={`Delete ${party.code} ${party.name}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Delete</span>
-                        </button>
+                        {canEditParty && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(party)}
+                            aria-label={`Edit ${party.code} ${party.name}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                        {canDeleteParty && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingParty(party)}
+                            aria-label={`Delete ${party.code} ${party.name}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                        {!canEditParty && !canDeleteParty && (
+                          <span className="text-[11px] text-slate-400">View only</span>
+                        )}
                       </div>
                     </td>
                   </tr>

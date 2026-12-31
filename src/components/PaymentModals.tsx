@@ -516,6 +516,9 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
 interface PaymentVoucherDetailsModalProps {
   row: PaymentLedgerRow | null;
   activeCompany?: import('../types/companyDetails').CompanyDetailProfile;
+  canRecordMore?: boolean;
+  canDownloadPdf?: boolean;
+  canPrint?: boolean;
   onClose: () => void;
   onRecordMore: (row: PaymentLedgerRow) => void;
 }
@@ -523,6 +526,9 @@ interface PaymentVoucherDetailsModalProps {
 export const PaymentVoucherDetailsModal: React.FC<PaymentVoucherDetailsModalProps> = ({
   row,
   activeCompany,
+  canRecordMore = true,
+  canDownloadPdf = true,
+  canPrint = true,
   onClose,
   onRecordMore,
 }) => {
@@ -742,20 +748,24 @@ export const PaymentVoucherDetailsModal: React.FC<PaymentVoucherDetailsModalProp
         {/* Footer */}
         <div className="px-6 py-3.5 border-t border-slate-200 bg-[#f8fafc] flex flex-wrap items-center justify-between gap-3 shrink-0 print:hidden">
           {row.balanceDue > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onRecordMore(row);
-              }}
-              className="px-4 py-2 text-xs font-semibold text-white bg-[#0D5C46] hover:bg-[#094635] rounded-lg shadow-xs cursor-pointer"
-            >
-              {isVendor
-                ? '+ Record Payment'
-                : isDebitNote
-                ? '+ Record Settlement'
-                : '+ Record Receipt'}
-            </button>
+            canRecordMore ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onRecordMore(row);
+                }}
+                className="px-4 py-2 text-xs font-semibold text-white bg-[#0D5C46] hover:bg-[#094635] rounded-lg shadow-xs cursor-pointer"
+              >
+                {isVendor
+                  ? '+ Record Payment'
+                  : isDebitNote
+                  ? '+ Record Settlement'
+                  : '+ Record Receipt'}
+              </button>
+            ) : (
+              <div />
+            )
           ) : (
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#166534]">
               <CheckCircle2 className="w-4 h-4" />
@@ -763,29 +773,33 @@ export const PaymentVoucherDetailsModal: React.FC<PaymentVoucherDetailsModalProp
             </span>
           )}
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                downloadPaymentReceiptPdf(
-                  row,
-                  null,
-                  row.transactions[0]?.createdBy || row.createdBy || 'Admin',
-                  activeCompany
-                )
-              }
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Receipt PDF</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print</span>
-            </button>
+            {canDownloadPdf && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadPaymentReceiptPdf(
+                    row,
+                    null,
+                    row.transactions[0]?.createdBy || row.createdBy || 'Admin',
+                    activeCompany
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Receipt PDF</span>
+              </button>
+            )}
+            {canPrint && (
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 cursor-pointer"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

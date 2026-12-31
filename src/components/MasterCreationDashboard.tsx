@@ -27,7 +27,11 @@ import { PartyRecord } from '../types/partyManagement';
 import { scanAndImportTallyMasters } from '../utils/tallyMasterScanClient';
 import { TallyMasterScanListSummary } from '../utils/tallyMasterScanEngine';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+
 interface MasterCreationDashboardProps {
+  currentUser?: ERPUser | null;
   records: MasterRecord[];
   items?: ItemRecord[];
   parties?: PartyRecord[];
@@ -49,6 +53,7 @@ interface MasterCreationDashboardProps {
 }
 
 export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = ({
+  currentUser,
   records,
   items = [],
   parties = [],
@@ -65,6 +70,9 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
   onOpenPartyView,
   onOpenUomView,
 }) => {
+  const canImportMasters = !currentUser || hasPermission(currentUser, 'master_creation.dashboard.import');
+  const canEditMasters = !currentUser || hasPermission(currentUser, 'master_creation.dashboard.edit');
+  const canDeleteMasters = !currentUser || hasPermission(currentUser, 'master_creation.dashboard.delete');
   const [activeTab, setActiveTab] = useState<MasterFilterTab>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -91,7 +99,8 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
       scope: 'both',
       currentItems: items,
       currentParties: parties,
-      actor: actorName || 'Admin',
+      actor: actorName || currentUser?.name || 'Admin',
+      user: currentUser,
       onProgress: (prog, text) => {
         setScanProgress(prog);
         setScanStatusText(text);
@@ -224,20 +233,22 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
       </div>
 
       {/* Tally Scan Action & Banners */}
-      <div className="flex items-center gap-3 flex-wrap">
-        <button
-          type="button"
-          onClick={handleTallyScan}
-          disabled={isScanning}
-          className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold transition-all shadow-2xs cursor-pointer disabled:opacity-60"
-        >
-          <RefreshCw className={`w-4 h-4 ${isScanning ? 'animate-spin text-[#115e38]' : ''}`} />
-          <span>{isScanning ? 'Scanning Tally...' : 'Tally Scan Data'}</span>
-        </button>
-        <span className="text-[11px] text-slate-500">
-          Imports Stock Items &amp; Parties (Sundry Debtors &amp; Creditors) read-only from Tally, matched by GUID
-        </span>
-      </div>
+      {canImportMasters && (
+        <div className="flex items-center gap-3 flex-wrap">
+          <button
+            type="button"
+            onClick={handleTallyScan}
+            disabled={isScanning}
+            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 px-4 py-2 rounded-xl text-xs font-semibold transition-all shadow-2xs cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-4 h-4 ${isScanning ? 'animate-spin text-[#115e38]' : ''}`} />
+            <span>{isScanning ? 'Scanning Tally...' : 'Tally Scan Data'}</span>
+          </button>
+          <span className="text-[11px] text-slate-500">
+            Imports Stock Items &amp; Parties (Sundry Debtors &amp; Creditors) read-only from Tally, matched by GUID
+          </span>
+        </div>
+      )}
 
       {isScanning && (
         <div
@@ -516,48 +527,72 @@ export const MasterCreationDashboard: React.FC<MasterCreationDashboardProps> = (
                       </span>
                     </td>
 
-                    {/* 5. Status (Interactive Toggle) */}
+                    {/* 5. Status (Interactive Toggle only for Edit roles) */}
                     <td className="py-3 px-6 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => onToggleStatus(record.id)}
-                        title={`Click to mark as ${isActive ? 'Inactive' : 'Active'}`}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer shadow-2xs ${
-                          isActive
-                            ? 'bg-emerald-50 text-[#115e38] border-emerald-200 hover:bg-emerald-100/70'
-                            : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/60'
-                        }`}
-                      >
-                        <span
-                          className={`w-1.5 h-1.5 rounded-full ${
-                            isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                      {canEditMasters ? (
+                        <button
+                          type="button"
+                          onClick={() => onToggleStatus(record.id)}
+                          title={`Click to mark as ${isActive ? 'Inactive' : 'Active'}`}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer shadow-2xs ${
+                            isActive
+                              ? 'bg-emerald-50 text-[#115e38] border-emerald-200 hover:bg-emerald-100/70'
+                              : 'bg-slate-100 text-slate-500 border-slate-200 hover:bg-slate-200/60'
                           }`}
-                        />
-                        <span>{record.status}</span>
-                      </button>
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                            }`}
+                          />
+                          <span>{record.status}</span>
+                        </button>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${
+                            isActive
+                              ? 'bg-emerald-50 text-[#115e38] border-emerald-200'
+                              : 'bg-slate-100 text-slate-500 border-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                            }`}
+                          />
+                          <span>{record.status}</span>
+                        </span>
+                      )}
                     </td>
 
                     {/* 6. Actions (Edit & Delete) */}
                     <td className="py-3 px-6 text-right whitespace-nowrap">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenEdit(record)}
-                          aria-label={`Edit ${record.code} ${record.name}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5 text-slate-600" />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setDeletingRecord(record)}
-                          aria-label={`Delete ${record.code} ${record.name}`}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                          <span>Delete</span>
-                        </button>
+                        {canEditMasters && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEdit(record)}
+                            aria-label={`Edit ${record.code} ${record.name}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                            <span>Edit</span>
+                          </button>
+                        )}
+                        {canDeleteMasters && (
+                          <button
+                            type="button"
+                            onClick={() => setDeletingRecord(record)}
+                            aria-label={`Delete ${record.code} ${record.name}`}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                            <span>Delete</span>
+                          </button>
+                        )}
+                        {!canEditMasters && !canDeleteMasters && (
+                          <span className="text-[11px] text-slate-400">View only</span>
+                        )}
                       </div>
                     </td>
                   </tr>

@@ -582,16 +582,17 @@ export const TaskManagementView: React.FC<TaskManagementViewProps> = ({
           </div>
 
           {/* Add New Task Primary Button */}
-          <button
-            type="button"
-            onClick={handleOpenCreateModal}
-            disabled={!canCreate}
-            title={canCreate ? 'Create a new task' : 'Only authorized users can create tasks'}
-            className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] disabled:opacity-50 text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Add New Task</span>
-          </button>
+          {canCreate && (
+            <button
+              type="button"
+              onClick={handleOpenCreateModal}
+              title="Create a new task"
+              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Add New Task</span>
+            </button>
+          )}
         </div>
       </div>
 

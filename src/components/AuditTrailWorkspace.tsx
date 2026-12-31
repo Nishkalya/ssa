@@ -23,6 +23,7 @@ import {
 
 interface AuditTrailWorkspaceProps {
   entries: UnifiedAuditTrailEntry[];
+  canDownloadCsv?: boolean;
   onBack: () => void;
   onRefresh?: () => Promise<void> | void;
   onNotify?: (type: 'success' | 'warning' | 'info', message: string) => void;
@@ -78,6 +79,7 @@ function triggerCsvDownload(filename: string, csvContent: string) {
 
 export const AuditTrailWorkspace: React.FC<AuditTrailWorkspaceProps> = ({
   entries,
+  canDownloadCsv = true,
   onBack,
   onRefresh,
   onNotify,
@@ -208,14 +210,16 @@ export const AuditTrailWorkspace: React.FC<AuditTrailWorkspaceProps> = ({
               <span>Refresh</span>
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0e5633] hover:bg-[#0b472a] text-white text-xs font-semibold transition-colors shadow-xs cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
+          {canDownloadCsv && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0e5633] hover:bg-[#0b472a] text-white text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+          )}
         </div>
       </div>
 

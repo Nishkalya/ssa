@@ -30,6 +30,8 @@ import {
 interface PrivateSaleChallanTabProps {
   state: PrivateWorkspaceState;
   canMutate: boolean;
+  canDownload?: boolean;
+  canPrint?: boolean;
   onRecordSale: (input: RecordPrivateSaleInput) => {
     ok: boolean;
     error?: string;
@@ -51,6 +53,8 @@ interface DraftSaleLine {
 export const PrivateSaleChallanTab: React.FC<PrivateSaleChallanTabProps> = ({
   state,
   canMutate,
+  canDownload = true,
+  canPrint = true,
   onRecordSale,
   onPreviewInvoice,
   onDownloadInvoicePdf,
@@ -212,27 +216,33 @@ export const PrivateSaleChallanTab: React.FC<PrivateSaleChallanTabProps> = ({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => onPreviewInvoice(lastCreatedInvoice, 'CHALLAN')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-100 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" /> Print Challan
-            </button>
-            <button
-              type="button"
-              onClick={() => onPreviewInvoice(lastCreatedInvoice, 'INVOICE')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-blue-300 text-blue-900 hover:bg-blue-50 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" /> Print Non-GST Invoice
-            </button>
-            <button
-              type="button"
-              onClick={() => onDownloadInvoicePdf(lastCreatedInvoice, 'INVOICE')}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#115e38] text-white hover:bg-[#0d4a2c] cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" /> Download PDF
-            </button>
+            {canPrint && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onPreviewInvoice(lastCreatedInvoice, 'CHALLAN')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-emerald-300 text-emerald-900 hover:bg-emerald-100 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Challan
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onPreviewInvoice(lastCreatedInvoice, 'INVOICE')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-blue-300 text-blue-900 hover:bg-blue-50 cursor-pointer"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Print Non-GST Invoice
+                </button>
+              </>
+            )}
+            {canDownload && (
+              <button
+                type="button"
+                onClick={() => onDownloadInvoicePdf(lastCreatedInvoice, 'INVOICE')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#115e38] text-white hover:bg-[#0d4a2c] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> Download PDF
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -687,14 +697,16 @@ export const PrivateSaleChallanTab: React.FC<PrivateSaleChallanTabProps> = ({
                         >
                           Invoice
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onDownloadInvoicePdf(inv, 'INVOICE')}
-                          aria-label={`Download PDF ${inv.invoiceNumber}`}
-                          className="p-1.5 rounded border border-emerald-200 text-[#115e38] hover:bg-emerald-50 cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" />
-                        </button>
+                        {canDownload && (
+                          <button
+                            type="button"
+                            onClick={() => onDownloadInvoicePdf(inv, 'INVOICE')}
+                            aria-label={`Download PDF ${inv.invoiceNumber}`}
+                            className="p-1.5 rounded border border-emerald-200 text-[#115e38] hover:bg-emerald-50 cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

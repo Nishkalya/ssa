@@ -14,6 +14,7 @@ import { createSalesOrderSyncRouter } from './src/server/salesOrderSyncRoutes';
 import { startSalesOrderSyncScheduler } from './src/server/salesOrderSyncService';
 import { adminConfigService } from './src/server/adminConfigService';
 import { createTallyMasterScanRouter } from './src/server/tallyMasterScanService';
+import { hasServerRolePermission } from './src/utils/permissions';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -155,6 +156,16 @@ async function startServer() {
     );
     for (const [headerName, headerValue] of Object.entries(corsHeaders)) {
       res.setHeader(headerName, headerValue);
+    }
+
+    const rawRole = req.headers['x-erp-user-role'];
+    const reqRole = String(Array.isArray(rawRole) ? rawRole[0] : rawRole || '').trim();
+    if (!hasServerRolePermission(reqRole, 'purchase_receiving.grn.add')) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role cannot bootstrap receiving photo storage.',
+      });
     }
 
     const supabaseUrl = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '')

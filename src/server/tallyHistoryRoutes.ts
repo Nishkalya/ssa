@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { buildSafeCorsHeaders } from './tallyProxyCore';
 import { tallyHistoryService } from './tallyHistoryService';
 import { TallyHistorySettingsUpdateInput } from '../types/tallyHistory';
+import { hasServerRolePermission } from '../utils/permissions';
 
 function applyCors(req: Request, res: Response): void {
   const corsHeaders = buildSafeCorsHeaders(
@@ -16,10 +17,13 @@ function applyCors(req: Request, res: Response): void {
   }
 }
 
-function isAdminRequest(req: Request): boolean {
+function getRequestRole(req: Request): string {
   const rawRole = req.headers['x-erp-user-role'];
-  const role = Array.isArray(rawRole) ? rawRole[0] : rawRole;
-  return String(role || '').trim().toLowerCase() === 'admin';
+  return String(Array.isArray(rawRole) ? rawRole[0] : rawRole || '').trim();
+}
+
+function isAdminRequest(req: Request): boolean {
+  return getRequestRole(req).toLowerCase() === 'admin';
 }
 
 export function createTallyHistoryRouter(): Router {
@@ -34,7 +38,15 @@ export function createTallyHistoryRouter(): Router {
   });
 
   // GET /api/tally-history/state — returns recent changes, connection status, public settings, sync & email logs
-  router.get('/state', (_req: Request, res: Response) => {
+  router.get('/state', (req: Request, res: Response) => {
+    const role = getRequestRole(req);
+    if (role && !hasServerRolePermission(role, 'tally_data_view.history_changes.view')) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role cannot view Tally History & Changes.',
+      });
+    }
     try {
       return res.status(200).json(tallyHistoryService.getState());
     } catch {
@@ -46,7 +58,15 @@ export function createTallyHistoryRouter(): Router {
   });
 
   // POST /api/tally-history/sync — triggers an immediate Alter ID incremental sync poll
-  router.post('/sync', async (_req: Request, res: Response) => {
+  router.post('/sync', async (req: Request, res: Response) => {
+    const role = getRequestRole(req);
+    if (!hasServerRolePermission(role, 'tally_data_view.history_changes.sync')) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role is not permitted to trigger Tally History sync.',
+      });
+    }
     try {
       const result = await tallyHistoryService.runAlterIdSync();
       return res.status(200).json(result);
@@ -59,7 +79,15 @@ export function createTallyHistoryRouter(): Router {
   });
 
   // POST /api/tally-history/reconcile — triggers immediate GUID reconciliation to detect deletions
-  router.post('/reconcile', async (_req: Request, res: Response) => {
+  router.post('/reconcile', async (req: Request, res: Response) => {
+    const role = getRequestRole(req);
+    if (!hasServerRolePermission(role, 'tally_data_view.history_changes.sync')) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role is not permitted to run GUID reconciliation.',
+      });
+    }
     try {
       const result = await tallyHistoryService.runGuidReconciliation();
       return res.status(200).json(result);

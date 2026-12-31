@@ -119,6 +119,8 @@ export const EditUserModal: React.FC<EditUserModalProps> = ({
               className="w-full px-3.5 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-700"
             >
               <option value="Staff">Staff</option>
+              <option value="Viewer">Viewer</option>
+              <option value="Operator">Operator</option>
               <option value="Admin">Admin</option>
               <option value="Manager">Manager</option>
               <option value="Accountant">Accountant</option>

@@ -378,7 +378,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                           {formatTaskTimestamp(att.createdAt)}
                         </div>
                       </div>
-                      {safe && (
+                      {safe && canChangeStatus && (
                         <a
                           href={att.dataUrl}
                           download={att.fileName}

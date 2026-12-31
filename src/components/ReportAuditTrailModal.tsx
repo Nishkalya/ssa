@@ -20,6 +20,7 @@ import { formatIndianINR, generateReportCsv } from '../utils/reports';
 
 interface ReportAuditTrailModalProps {
   dossier: ReportAuditTrailDossier | null;
+  canDownloadCsv?: boolean;
   onClose: () => void;
   onExported?: (message: string) => void;
 }
@@ -81,6 +82,7 @@ function formatTimeFromIso(iso?: string): string | null {
 
 export const ReportAuditTrailModal: React.FC<ReportAuditTrailModalProps> = ({
   dossier,
+  canDownloadCsv = true,
   onClose,
   onExported,
 }) => {
@@ -152,14 +154,16 @@ export const ReportAuditTrailModal: React.FC<ReportAuditTrailModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleExportAuditCsv}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Audit CSV</span>
-            </button>
+            {canDownloadCsv && (
+              <button
+                type="button"
+                onClick={handleExportAuditCsv}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Audit CSV</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

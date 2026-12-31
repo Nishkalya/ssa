@@ -97,6 +97,14 @@ export interface TallyCostCenterItem {
   voucherType?: string;
 }
 
+export interface TallyVoucherInventoryEntry {
+  itemName: string;
+  quantity: number;
+  unit?: string;
+  rate?: number;
+  amount?: number;
+}
+
 export interface TallyDayBookVoucherItem {
   id: string;
   date: string; // YYYY-MM-DD
@@ -107,6 +115,7 @@ export interface TallyDayBookVoucherItem {
   narration?: string;
   amount: number;
   isCancelled?: boolean;
+  inventoryEntries?: TallyVoucherInventoryEntry[];
 }
 
 export interface TallyTrialBalanceRow {

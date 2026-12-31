@@ -38,6 +38,7 @@ import {
   validateMarketingPayment,
   validateStockIssue,
 } from '../utils/marketingSales';
+import { hasPermission } from '../utils/permissions';
 
 interface MarketingSalesViewProps {
   currentUser: ERPUser;
@@ -83,6 +84,9 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
   onIssueStock,
   onReturnStock,
 }) => {
+  const canAddMarketing = hasPermission(currentUser, 'marketing_sales.workspace.add');
+  const canEditMarketing = hasPermission(currentUser, 'marketing_sales.workspace.edit');
+
   const [searchQuery, setSearchQuery] = useState('');
 
   // Self-Allocate modal state
@@ -436,24 +440,26 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
             Manage your assigned stock, create customer invoices, and record payment collections.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          <button
-            type="button"
-            onClick={handleOpenSelfAllocate}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
-          >
-            <Boxes className="w-4 h-4" />
-            <span>Self-Allocate Stock</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => openCreateInvoiceModal()}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create Invoice</span>
-          </button>
-        </div>
+        {canAddMarketing && (
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenSelfAllocate}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+            >
+              <Boxes className="w-4 h-4" />
+              <span>Self-Allocate Stock</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openCreateInvoiceModal()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Invoice</span>
+            </button>
+          </div>
+        )}
       </section>
 
       {/* 5 Tinted-Border KPI Cards (2 + 2 + 1 layout) */}
@@ -595,24 +601,28 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          disabled={item.availableQty <= 0}
-                          onClick={() => handleReturnItem(item)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                        >
-                          <RotateCcw className="w-3.5 h-3.5" />
-                          <span>Return</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={item.availableQty <= 0}
-                          onClick={() => openCreateInvoiceModal(item.itemCode)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Invoice</span>
-                        </button>
+                        {canEditMarketing && (
+                          <button
+                            type="button"
+                            disabled={item.availableQty <= 0}
+                            onClick={() => handleReturnItem(item)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Return</span>
+                          </button>
+                        )}
+                        {canAddMarketing && (
+                          <button
+                            type="button"
+                            disabled={item.availableQty <= 0}
+                            onClick={() => openCreateInvoiceModal(item.itemCode)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Invoice</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -707,7 +717,7 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
                     </td>
                     <td className="py-3 px-4 text-right">
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        {inv.pendingDue > 0 && (
+                        {canAddMarketing && inv.pendingDue > 0 && (
                           <button
                             type="button"
                             onClick={() => openPaymentModal(inv)}
@@ -1375,7 +1385,7 @@ export const MarketingSalesView: React.FC<MarketingSalesViewProps> = ({
             </div>
 
             <div className="px-5 py-3.5 border-t border-slate-200 flex items-center justify-end gap-2">
-              {viewInvoice.pendingDue > 0 && (
+              {canAddMarketing && viewInvoice.pendingDue > 0 && (
                 <button
                   type="button"
                   onClick={() => {

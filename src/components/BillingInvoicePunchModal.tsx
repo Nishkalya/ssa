@@ -44,6 +44,9 @@ interface BillingInvoicePunchModalProps {
   providerName: string;
   isPushingTally: boolean;
   punchFeedback: ModalPunchFeedback;
+  canVerify?: boolean;
+  canPunch?: boolean;
+  canDownload?: boolean;
   onClose: () => void;
   onNavigateRow: (direction: 'prev' | 'next') => void;
   onVerifyVoucher: (row: BillingReconciliationRow) => void;
@@ -74,6 +77,9 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
   providerName,
   isPushingTally,
   punchFeedback,
+  canVerify = true,
+  canPunch = true,
+  canDownload = true,
   onClose,
   onNavigateRow,
   onVerifyVoucher,
@@ -334,7 +340,7 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                 )}
               </div>
 
-              {!isEligibleToPunch && (
+              {!isEligibleToPunch && canVerify && (
                 <button
                   type="button"
                   data-testid="modal-verify-inline-btn"
@@ -426,25 +432,29 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
                 </div>
               </div>
 
-              {punchFeedback.state === 'error' && (
+              {punchFeedback.state === 'error' && (canDownload || canPunch) && (
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => onDownloadRowFile(row, 'xml')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-900 hover:bg-rose-100/60 text-[11px] font-semibold cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Download XML</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isPushingTally}
-                    onClick={() => void onPunchRow(row)}
-                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Retry Punch</span>
-                  </button>
+                  {canDownload && (
+                    <button
+                      type="button"
+                      onClick={() => onDownloadRowFile(row, 'xml')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-rose-300 text-rose-900 hover:bg-rose-100/60 text-[11px] font-semibold cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download XML</span>
+                    </button>
+                  )}
+                  {canPunch && (
+                    <button
+                      type="button"
+                      disabled={isPushingTally}
+                      onClick={() => void onPunchRow(row)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#115e38] hover:bg-[#0d4a2c] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Retry Punch</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>
@@ -657,32 +667,36 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
         {/* STICKY MODAL ACTION FOOTER — PUNCH TO TALLY LIVES EXCLUSIVELY HERE */}
         <footer className="px-5 py-3.5 border-t border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onDownloadRowFile(row, 'xml')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>Download XML</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onDownloadRowFile(row, 'json')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
-            >
-              <Code2 className="w-3.5 h-3.5" />
-              <span>Download JSON</span>
-            </button>
+            {canDownload && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onDownloadRowFile(row, 'xml')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download XML</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDownloadRowFile(row, 'json')}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold cursor-pointer"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  <span>Download JSON</span>
+                </button>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
-            {!isEligibleToPunch && (
+            {!isEligibleToPunch && canPunch && (
               <span className="text-[11px] text-slate-500">
                 Verify invoice checks first to enable Punch to Tally
               </span>
             )}
 
-            {!isEligibleToPunch && (
+            {!isEligibleToPunch && canVerify && (
               <button
                 type="button"
                 data-testid="modal-verify-btn"
@@ -698,36 +712,38 @@ export const BillingInvoicePunchModal: React.FC<BillingInvoicePunchModalProps> =
               </button>
             )}
 
-            <button
-              type="button"
-              data-testid="modal-punch-to-tally-btn"
-              disabled={!isEligibleToPunch || isPushingTally}
-              onClick={() => void onPunchRow(row)}
-              title={
-                !isEligibleToPunch
-                  ? 'Complete verification & mismatch checks before punching to Tally'
-                  : `Punch ${row.local.voucherNo} to TallyPrime`
-              }
-              className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-xs font-semibold transition-colors ${
-                !isEligibleToPunch
-                  ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                  : isPushingTally
-                  ? 'bg-[#115e38]/80 text-white cursor-wait'
-                  : 'bg-[#115e38] hover:bg-[#0d4a2c] text-white cursor-pointer'
-              }`}
-            >
-              {isPushingTally ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Punching to Tally...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="w-4 h-4" />
-                  <span>{isPunched ? 'Re-Punch to Tally' : 'Punch to Tally'}</span>
-                </>
-              )}
-            </button>
+            {canPunch && (
+              <button
+                type="button"
+                data-testid="modal-punch-to-tally-btn"
+                disabled={!isEligibleToPunch || isPushingTally}
+                onClick={() => void onPunchRow(row)}
+                title={
+                  !isEligibleToPunch
+                    ? 'Complete verification & mismatch checks before punching to Tally'
+                    : `Punch ${row.local.voucherNo} to TallyPrime`
+                }
+                className={`inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-xs font-semibold transition-colors ${
+                  !isEligibleToPunch
+                    ? 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                    : isPushingTally
+                    ? 'bg-[#115e38]/80 text-white cursor-wait'
+                    : 'bg-[#115e38] hover:bg-[#0d4a2c] text-white cursor-pointer'
+                }`}
+              >
+                {isPushingTally ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <span>Punching to Tally...</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="w-4 h-4" />
+                    <span>{isPunched ? 'Re-Punch to Tally' : 'Punch to Tally'}</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </footer>
       </div>

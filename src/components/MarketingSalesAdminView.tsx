@@ -32,6 +32,7 @@ import {
   validateMarketingPayment,
   validateStockIssue,
 } from '../utils/marketingSales';
+import { hasPermission } from '../utils/permissions';
 
 interface MarketingSalesAdminViewProps {
   currentUser: ERPUser;
@@ -56,6 +57,7 @@ interface MarketingSalesAdminViewProps {
 const PAYMENT_MODES: MarketingPaymentMode[] = ['Cash', 'UPI', 'Bank Transfer', 'Cheque'];
 
 export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = ({
+  currentUser,
   users,
   itemsList,
   warehouseStock,
@@ -65,6 +67,9 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
   onReturnStock,
   onRecordPayment,
 }) => {
+  const canAddAdminPayment = hasPermission(currentUser, 'marketing_sales_admin.workspace.add');
+  const canReturnFieldStock = hasPermission(currentUser, 'marketing_sales_admin.workspace.edit');
+
   const [searchQuery, setSearchQuery] = useState('');
 
   // Employee Details modal state
@@ -476,24 +481,28 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
                               {item.availableQty}
                             </td>
                             <td className="py-2.5 px-3 text-right">
-                              <button
-                                type="button"
-                                disabled={item.availableQty <= 0}
-                                onClick={() =>
-                                  onReturnStock({
-                                    employeeId: inspectedEmployee.employeeId,
-                                    itemCode: item.itemCode,
-                                    itemName: item.itemName,
-                                    itemSize: item.itemSize,
-                                    uom: item.uom,
-                                    quantity: item.availableQty,
-                                  })
-                                }
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                              >
-                                <RotateCcw className="w-3.5 h-3.5" />
-                                <span>Return {item.availableQty}</span>
-                              </button>
+                              {canReturnFieldStock ? (
+                                <button
+                                  type="button"
+                                  disabled={item.availableQty <= 0}
+                                  onClick={() =>
+                                    onReturnStock({
+                                      employeeId: inspectedEmployee.employeeId,
+                                      itemCode: item.itemCode,
+                                      itemName: item.itemName,
+                                      itemSize: item.itemSize,
+                                      uom: item.uom,
+                                      quantity: item.availableQty,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  <span>Return {item.availableQty}</span>
+                                </button>
+                              ) : (
+                                <span className="text-xs text-slate-400">—</span>
+                              )}
                             </td>
                           </tr>
                         ))}
@@ -615,14 +624,18 @@ export const MarketingSalesAdminView: React.FC<MarketingSalesAdminViewProps> = (
                             </td>
                             <td className="py-2.5 px-3 text-right">
                               {inv.pendingDue > 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={() => openPaymentModal(inv)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                                >
-                                  <Wallet className="w-3 h-3" />
-                                  <span>Collect</span>
-                                </button>
+                                canAddAdminPayment ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => openPaymentModal(inv)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                                  >
+                                    <Wallet className="w-3 h-3" />
+                                    <span>Collect</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-rose-600 font-medium">Due</span>
+                                )
                               ) : (
                                 <span className="text-xs text-emerald-700 font-medium">Settled</span>
                               )}

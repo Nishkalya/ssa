@@ -27,7 +27,11 @@ import {
   deleteConverter,
 } from '../utils/uomManagement';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+
 interface UomManagementViewProps {
+  currentUser?: ERPUser | null;
   baseUnits?: BaseUnit[];
   converters?: UnitConverter[];
   onUpdateBaseUnits?: (units: BaseUnit[]) => void;
@@ -37,6 +41,7 @@ interface UomManagementViewProps {
 }
 
 export const UomManagementView: React.FC<UomManagementViewProps> = ({
+  currentUser,
   baseUnits: controlledBaseUnits,
   converters: controlledConverters,
   onUpdateBaseUnits,
@@ -44,6 +49,9 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
   onBackToDashboard,
   onNotify,
 }) => {
+  const canAddUom = !currentUser || hasPermission(currentUser, 'master_creation.uom.add');
+  const canEditUom = !currentUser || hasPermission(currentUser, 'master_creation.uom.edit');
+  const canDeleteUom = !currentUser || hasPermission(currentUser, 'master_creation.uom.delete');
   // Navigation mode within UoM
   // 'directory' | 'create-base-unit' | 'create-converter'
   const [viewMode, setViewMode] = useState<
@@ -553,23 +561,25 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
             UoM Management
           </h1>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              onClick={() => setViewMode('create-base-unit')}
-              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4 text-slate-600" />
-              <span>Add Base Unit</span>
-            </button>
+          {canAddUom && (
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={() => setViewMode('create-base-unit')}
+                className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4 text-slate-600" />
+                <span>Add Base Unit</span>
+              </button>
 
-            <button
-              onClick={() => setViewMode('create-converter')}
-              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Unit Converter</span>
-            </button>
-          </div>
+              <button
+                onClick={() => setViewMode('create-converter')}
+                className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Add Unit Converter</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -684,43 +694,67 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
                       </td>
                       <td className="py-3 px-5 text-slate-500">{unit.lastUpdated}</td>
                       <td className="py-3 px-5">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleBaseUnitStatus(unit.id)}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
-                            isActive
-                              ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
-                              : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
-                          }`}
-                        >
-                          <span
-                            className={`w-1.5 h-1.5 rounded-full ${
-                              isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                        {canEditUom ? (
+                          <button
+                            type="button"
+                            onClick={() => handleToggleBaseUnitStatus(unit.id)}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
+                              isActive
+                                ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
+                                : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
                             }`}
-                          />
-                          <span>{unit.status}</span>
-                        </button>
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                              }`}
+                            />
+                            <span>{unit.status}</span>
+                          </button>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                              isActive
+                                ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70'
+                                : 'bg-slate-100 text-slate-600 border-slate-200'
+                            }`}
+                          >
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                              }`}
+                            />
+                            <span>{unit.status}</span>
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-5 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleOpenEditBaseUnit(unit)}
-                            aria-label={`Edit ${unit.code} ${unit.name}`}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                          >
-                            <Pencil className="w-3.5 h-3.5 text-slate-600" />
-                            <span>Edit</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget({ kind: 'base', item: unit })}
-                            aria-label={`Delete ${unit.code} ${unit.name}`}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                            <span>Delete</span>
-                          </button>
+                          {canEditUom && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenEditBaseUnit(unit)}
+                              aria-label={`Edit ${unit.code} ${unit.name}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                            >
+                              <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                          {canDeleteUom && (
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget({ kind: 'base', item: unit })}
+                              aria-label={`Delete ${unit.code} ${unit.name}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                          {!canEditUom && !canDeleteUom && (
+                            <span className="text-[11px] text-slate-400">View only</span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -769,43 +803,67 @@ export const UomManagementView: React.FC<UomManagementViewProps> = ({
                         </td>
                         <td className="py-3 px-5 text-slate-500">{c.lastUpdated}</td>
                         <td className="py-3 px-5">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleConverterStatus(c.id)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
-                              isActive
-                                ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
-                                : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
-                            }`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${
-                                isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                          {canEditUom ? (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleConverterStatus(c.id)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-all cursor-pointer shadow-2xs ${
+                                isActive
+                                  ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70 hover:bg-emerald-100/70'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200 hover:bg-slate-200/60'
                               }`}
-                            />
-                            <span>{c.status}</span>
-                          </button>
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                                }`}
+                              />
+                              <span>{c.status}</span>
+                            </button>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                                isActive
+                                  ? 'bg-[#ecfdf5] text-[#065f46] border-emerald-200/70'
+                                  : 'bg-slate-100 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full ${
+                                  isActive ? 'bg-[#115e38]' : 'bg-slate-400'
+                                }`}
+                              />
+                              <span>{c.status}</span>
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenEditConverter(c)}
-                              aria-label={`Edit ${c.code} ${c.name}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
-                            >
-                              <Pencil className="w-3.5 h-3.5 text-slate-600" />
-                              <span>Edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget({ kind: 'converter', item: c })}
-                              aria-label={`Delete ${c.code} ${c.name}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5 text-rose-600" />
-                              <span>Delete</span>
-                            </button>
+                            {canEditUom && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditConverter(c)}
+                                aria-label={`Edit ${c.code} ${c.name}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors shadow-2xs cursor-pointer"
+                              >
+                                <Pencil className="w-3.5 h-3.5 text-slate-600" />
+                                <span>Edit</span>
+                              </button>
+                            )}
+                            {canDeleteUom && (
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget({ kind: 'converter', item: c })}
+                                aria-label={`Delete ${c.code} ${c.name}`}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50/70 text-rose-700 text-xs font-medium hover:bg-rose-100/80 transition-colors shadow-2xs cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5 text-rose-600" />
+                                <span>Delete</span>
+                              </button>
+                            )}
+                            {!canEditUom && !canDeleteUom && (
+                              <span className="text-[11px] text-slate-400">View only</span>
+                            )}
                           </div>
                         </td>
                       </tr>

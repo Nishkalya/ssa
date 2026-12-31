@@ -14,6 +14,7 @@ import {
   TaskRecord,
   TaskStatus,
 } from '../types/taskManagement';
+import { hasPermission } from './permissions';
 
 /**
  * Business timezone configured for Shobhit Sales Agencies ERP (IST).
@@ -142,48 +143,37 @@ export function isAdminUser(user: ERPUser): boolean {
 
 export function canViewTask(user: ERPUser, task: TaskRecord): boolean {
   if (isAdminUser(user)) return true;
-  if (user.status !== 'Active') return false;
-  const modPerm = user.permissions?.['reminder-tasks'];
-  if (modPerm && modPerm.canRead === false) return false;
+  if (!hasPermission(user, 'reminder_tasks.tasks.view')) return false;
   return task.assignedEmployeeId === user.id || task.createdById === user.id;
 }
 
 export function canCreateTask(user: ERPUser): boolean {
-  if (isAdminUser(user)) return true;
-  if (user.status !== 'Active') return false;
-  const modPerm = user.permissions?.['reminder-tasks'];
-  return Boolean(modPerm?.canCreate);
+  return hasPermission(user, 'reminder_tasks.tasks.add');
 }
 
 export function canEditTaskDetails(user: ERPUser, task: TaskRecord): boolean {
   if (isAdminUser(user)) return true;
-  if (user.status !== 'Active') return false;
-  const modPerm = user.permissions?.['reminder-tasks'];
-  if (!modPerm) return task.createdById === user.id;
-  return Boolean(modPerm.canEdit) && (task.assignedEmployeeId === user.id || task.createdById === user.id);
+  if (!hasPermission(user, 'reminder_tasks.tasks.edit')) return false;
+  return task.assignedEmployeeId === user.id || task.createdById === user.id;
 }
 
 export function canReassignTask(user: ERPUser): boolean {
-  if (isAdminUser(user)) return true;
-  if (user.status !== 'Active') return false;
-  return Boolean(user.permissions?.['reminder-tasks']?.canApprove);
+  return hasPermission(user, 'reminder_tasks.tasks.approve');
 }
 
 export function canUpdateTaskStatus(user: ERPUser, task: TaskRecord): boolean {
   if (isAdminUser(user)) return true;
-  if (user.status !== 'Active') return false;
-  const modPerm = user.permissions?.['reminder-tasks'];
-  if (modPerm && modPerm.canEdit === false) return false;
+  if (!hasPermission(user, 'reminder_tasks.tasks.edit')) return false;
   return task.assignedEmployeeId === user.id || task.createdById === user.id;
 }
 
 export function canDeleteTask(user: ERPUser): boolean {
-  if (isAdminUser(user)) return true;
-  if (user.status !== 'Active') return false;
-  return Boolean(user.permissions?.['reminder-tasks']?.canDelete);
+  return hasPermission(user, 'reminder_tasks.tasks.delete');
 }
 
 export function canCommentOnTask(user: ERPUser, task: TaskRecord): boolean {
+  if (isAdminUser(user)) return true;
+  if (!hasPermission(user, 'reminder_tasks.tasks.edit')) return false;
   return canViewTask(user, task);
 }
 

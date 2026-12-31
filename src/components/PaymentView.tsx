@@ -48,6 +48,8 @@ import {
   getNextRowIndex,
   isEditableElement,
 } from '../utils/keyboardShortcuts';
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
 
 interface PaymentViewProps {
   vendorBills: VendorBillSource[];
@@ -56,6 +58,7 @@ interface PaymentViewProps {
   partyList: PartyRecord[];
   activeCompany?: import('../types/companyDetails').CompanyDetailProfile;
   transactions: PaymentTransaction[];
+  currentUser?: ERPUser;
   mastersError?: string | null;
   onRecordTransaction: (
     input: RecordPaymentFormInput,
@@ -80,11 +83,18 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
   partyList,
   activeCompany,
   transactions,
+  currentUser,
   mastersError,
   onRecordTransaction,
   onRefreshData,
   onNotify,
 }) => {
+  const canAddPayment = currentUser ? hasPermission(currentUser, 'payment.ledger.add') : true;
+  const canDownloadPayment = currentUser
+    ? hasPermission(currentUser, 'payment.ledger.download')
+    : true;
+  const canPrintPayment = currentUser ? hasPermission(currentUser, 'payment.ledger.print') : true;
+
   const [activeTab, setActiveTab] = useState<PaymentTabMode>('vendor');
   const [typeFilter, setTypeFilter] = useState<TypeFilterChip>('All Type');
   const [statusFilter, setStatusFilter] = useState<StatusFilterChip>('All');
@@ -182,14 +192,14 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           }
           break;
         case 'contra-payment':
-          if (!recordModalOpen && !detailsRow) {
+          if (canAddPayment && !recordModalOpen && !detailsRow) {
             custom.preventDefault();
             setActiveTab('vendor');
             openRecordModal('Vendor', null);
           }
           break;
         case 'receipt':
-          if (!recordModalOpen && !detailsRow) {
+          if (canAddPayment && !recordModalOpen && !detailsRow) {
             custom.preventDefault();
             setActiveTab('sales');
             openRecordModal('Sale Order', null);
@@ -373,112 +383,116 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
           </button>
 
           {/* Export CSV Button */}
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV</span>
-          </button>
+          {canDownloadPayment && (
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors shadow-2xs cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export CSV</span>
+            </button>
+          )}
 
           {/* Dynamic Primary CTA Button */}
-          {activeTab === 'vendor' ? (
-            <button
-              type="button"
-              onClick={() => openRecordModal('Vendor', null)}
-              title="Record Vendor Payment (F4)"
-              className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Record Vendor Payment</span>
-              <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F4</kbd>
-            </button>
-          ) : activeTab === 'sales' ? (
-            <button
-              type="button"
-              onClick={() => openRecordModal('Sale Order', null)}
-              title="Record Sales Receipt (F6)"
-              className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Record Sales Receipt</span>
-              <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F6</kbd>
-            </button>
-          ) : activeTab === 'debit-notes' ? (
-            <button
-              type="button"
-              onClick={() => openRecordModal('Debit Note', null)}
-              className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Record DN Settlement</span>
-            </button>
-          ) : (
-            <div className="relative" ref={splitMenuRef}>
+          {canAddPayment && (
+            activeTab === 'vendor' ? (
               <button
                 type="button"
-                aria-haspopup="menu"
-                aria-expanded={showSplitMenu}
-                onClick={() => setShowSplitMenu((prev) => !prev)}
+                onClick={() => openRecordModal('Vendor', null)}
+                title="Record Vendor Payment (F4)"
                 className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Record Transaction</span>
-                <ChevronDown className="w-3.5 h-3.5 ml-0.5" />
+                <span>Record Vendor Payment</span>
+                <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F4</kbd>
               </button>
-
-              {showSplitMenu && (
-                <div
-                  role="menu"
-                  aria-label="Record Transaction Options"
-                  className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1.5"
+            ) : activeTab === 'sales' ? (
+              <button
+                type="button"
+                onClick={() => openRecordModal('Sale Order', null)}
+                title="Record Sales Receipt (F6)"
+                className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Record Sales Receipt</span>
+                <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F6</kbd>
+              </button>
+            ) : activeTab === 'debit-notes' ? (
+              <button
+                type="button"
+                onClick={() => openRecordModal('Debit Note', null)}
+                className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                <span>Record DN Settlement</span>
+              </button>
+            ) : (
+              <div className="relative" ref={splitMenuRef}>
+                <button
+                  type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={showSplitMenu}
+                  onClick={() => setShowSplitMenu((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 bg-[#0D5C46] hover:bg-[#094635] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-colors shadow-xs cursor-pointer"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => openRecordModal('Vendor', null)}
-                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
+                  <Plus className="w-4 h-4" />
+                  <span>Record Transaction</span>
+                  <ChevronDown className="w-3.5 h-3.5 ml-0.5" />
+                </button>
+
+                {showSplitMenu && (
+                  <div
+                    role="menu"
+                    aria-label="Record Transaction Options"
+                    className="absolute right-0 mt-1.5 w-60 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1.5"
                   >
-                    <ArrowUpRight className="w-4 h-4 text-[#0D5C46] shrink-0" />
-                    <div>
-                      <div>Record Vendor Payment</div>
-                      <div className="text-[10px] font-normal text-slate-500">
-                        PO / GRN vendor bill
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => openRecordModal('Vendor', null)}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <ArrowUpRight className="w-4 h-4 text-[#0D5C46] shrink-0" />
+                      <div>
+                        <div>Record Vendor Payment</div>
+                        <div className="text-[10px] font-normal text-slate-500">
+                          PO / GRN vendor bill
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => openRecordModal('Sale Order', null)}
-                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <ArrowDownLeft className="w-4 h-4 text-[#166534] shrink-0" />
-                    <div>
-                      <div>Record Sales Receipt</div>
-                      <div className="text-[10px] font-normal text-slate-500">
-                        Sales order invoice
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => openRecordModal('Sale Order', null)}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <ArrowDownLeft className="w-4 h-4 text-[#166534] shrink-0" />
+                      <div>
+                        <div>Record Sales Receipt</div>
+                        <div className="text-[10px] font-normal text-slate-500">
+                          Sales order invoice
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => openRecordModal('Debit Note', null)}
-                    className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
-                  >
-                    <Scale className="w-4 h-4 text-rose-600 shrink-0" />
-                    <div>
-                      <div>Record DN Settlement</div>
-                      <div className="text-[10px] font-normal text-slate-500">
-                        Debit note adjustment
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => openRecordModal('Debit Note', null)}
+                      className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-slate-800 hover:bg-emerald-50 hover:text-[#0D5C46] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    >
+                      <Scale className="w-4 h-4 text-rose-600 shrink-0" />
+                      <div>
+                        <div>Record DN Settlement</div>
+                        <div className="text-[10px] font-normal text-slate-500">
+                          Debit note adjustment
+                        </div>
                       </div>
-                    </div>
-                  </button>
-                </div>
-              )}
-            </div>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )
           )}
         </div>
       </div>
@@ -1229,7 +1243,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
 
                       {/* Action */}
                       <td className="py-2.5 pl-1.5 pr-3 text-right whitespace-nowrap">
-                        {isPaid ? (
+                        {isPaid || !canAddPayment ? (
                           <button
                             type="button"
                             onClick={() => setDetailsRow(row)}
@@ -1326,6 +1340,9 @@ export const PaymentView: React.FC<PaymentViewProps> = ({
       <PaymentVoucherDetailsModal
         row={detailsRow}
         activeCompany={activeCompany}
+        canRecordMore={canAddPayment}
+        canDownloadPdf={canDownloadPayment}
+        canPrint={canPrintPayment}
         onClose={() => setDetailsRow(null)}
         onRecordMore={(row) => openRecordModal(row.entryType, row)}
       />

@@ -73,6 +73,7 @@ import { TallyHistoryChangesTab } from './TallyHistoryChangesTab';
 import { TallyDashboardTab } from './TallyDashboardTab';
 import { TallyChangeRecord } from '../types/tallyHistory';
 import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
 
 interface TallyDataViewProps {
   cloudConfig: CloudErpConnectionConfig;
@@ -145,6 +146,16 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
   onNotify,
   onOpenConnector,
 }) => {
+  const canDownloadTallyData = currentUser
+    ? hasPermission(currentUser, 'tally_data_view.data.download')
+    : true;
+  const canManualSyncTally = currentUser
+    ? hasPermission(currentUser, 'tally_data_view.data.import')
+    : true;
+  const canConfigureConnector = currentUser
+    ? hasPermission(currentUser, 'billing_tally.connector.configure')
+    : false;
+
   const [initialHistoryChangeId] = useState<string | null>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -604,8 +615,10 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           target.isContentEditable);
 
       if (e.altKey && (e.key === 'r' || e.key === 'R')) {
-        e.preventDefault();
-        void handleSyncNow(false);
+        if (canManualSyncTally) {
+          e.preventDefault();
+          void handleSyncNow(false);
+        }
         return;
       }
 
@@ -833,7 +846,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             <span>{isCheckingLink ? 'Checking' : 'Check Link'}</span>
           </button>
 
-          {activeTab !== 'history-changes' && (
+          {activeTab !== 'history-changes' && activeTab !== 'dashboard' && canDownloadTallyData && (
             <button
               type="button"
               onClick={handleExportCsv}
@@ -845,17 +858,19 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             </button>
           )}
 
-          <button
-            type="button"
-            data-testid="tally-sync-now-btn"
-            onClick={() => void handleSyncNow(false)}
-            disabled={isSyncing}
-            className="h-9 inline-flex items-center gap-1.5 px-4 bg-[#115e38] hover:bg-[#0d4d2e] disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
-            title="Sync all TallyPrime modules now (Alt+R)"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
-          </button>
+          {canManualSyncTally && (
+            <button
+              type="button"
+              data-testid="tally-sync-now-btn"
+              onClick={() => void handleSyncNow(false)}
+              disabled={isSyncing}
+              className="h-9 inline-flex items-center gap-1.5 px-4 bg-[#115e38] hover:bg-[#0d4d2e] disabled:opacity-60 text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              title="Sync all TallyPrime modules now (Alt+R)"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>{isSyncing ? 'Syncing...' : 'Sync Now'}</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -969,7 +984,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
               <ExternalLink className="w-3 h-3" />
               <span>TallyCloud</span>
             </a>
-            {onOpenConnector && (
+            {onOpenConnector && canConfigureConnector && (
               <button
                 type="button"
                 onClick={onOpenConnector}
@@ -979,15 +994,17 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
                 <span>Connector</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => void handleSyncNow(false)}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1 rounded-lg bg-[#115e38] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d4d2e] disabled:opacity-50 cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>Retry</span>
-            </button>
+            {canManualSyncTally && (
+              <button
+                type="button"
+                onClick={() => void handleSyncNow(false)}
+                disabled={isSyncing}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#115e38] px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#0d4d2e] disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>Retry</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSyncDiagnostic(null)}
@@ -1016,15 +1033,17 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
                 {snapshot.partialWarnings.join(' · ')}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleSyncNow(false)}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer"
-            >
-              <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>Retry Full Sync</span>
-            </button>
+            {canManualSyncTally && (
+              <button
+                type="button"
+                onClick={() => void handleSyncNow(false)}
+                disabled={isSyncing}
+                className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100 shrink-0 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${isSyncing ? 'animate-spin' : ''}`} />
+                <span>Retry Full Sync</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -1098,7 +1117,9 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             </span>
             <span className="hidden md:inline text-slate-300">|</span>
             <span className="hidden md:inline font-mono text-[10px] text-slate-400">
-              1-9 switch · / search · ↑↓ navigate · Alt+R sync
+              {canManualSyncTally
+                ? '1-9 switch · / search · ↑↓ navigate · Alt+R sync'
+                : '1-9 switch · / search · ↑↓ navigate'}
             </span>
           </div>
         </div>
@@ -1106,6 +1127,8 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
         {activeTab === 'dashboard' ? (
           <TallyDashboardTab
             snapshot={snapshot}
+            vouchers={allDayBook}
+            isSyncing={isSyncing}
             saleOrders={saleOrders}
             vendorBills={vendorBills}
             purchaseOrders={purchaseOrders}
@@ -1113,7 +1136,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
             partyList={partyList}
             itemsList={itemsList}
             formatSyncTime={formatSyncTime}
-            onSyncNow={() => void handleSyncNow(false)}
+            onSyncNow={canManualSyncTally ? () => void handleSyncNow(false) : undefined}
             onNotify={onNotify}
           />
         ) : activeTab === 'history-changes' ? (
@@ -1275,7 +1298,7 @@ export const TallyDataView: React.FC<TallyDataViewProps> = ({
           onFocusRow={setFocusedRowIndex}
           onSelectLedger={setSelectedLedger}
           onResetFilters={handleResetFilters}
-          onSyncNow={() => void handleSyncNow(false)}
+          onSyncNow={canManualSyncTally ? () => void handleSyncNow(false) : undefined}
           ledgers={filteredLedgers}
           bills={filteredBills}
           stock={filteredStock}

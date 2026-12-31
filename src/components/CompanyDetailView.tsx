@@ -19,9 +19,12 @@ import {
   validateCompanyDetailInput,
 } from '../utils/companyDetails';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+
 interface CompanyDetailViewProps {
   companies: CompanyDetailProfile[];
-  currentUser: { id: string; name: string; role: string };
+  currentUser: ERPUser;
   canDeleteCompany: boolean;
   onCreateCompany: (input: CompanyDetailFormInput) => void;
   onUpdateCompany: (id: string, input: CompanyDetailFormInput) => void;
@@ -53,12 +56,16 @@ const EMPTY_FORM: CompanyDetailFormInput = {
 
 export const CompanyDetailView: React.FC<CompanyDetailViewProps> = ({
   companies,
+  currentUser,
   canDeleteCompany,
   onCreateCompany,
   onUpdateCompany,
   onSetDefaultCompany,
   onDeleteCompany,
 }) => {
+  const canAddCompany = hasPermission(currentUser, 'company_detail.profile.add');
+  const canEditCompany = hasPermission(currentUser, 'company_detail.profile.edit');
+  const allowDelete = canDeleteCompany && hasPermission(currentUser, 'company_detail.profile.delete');
   const [searchQuery, setSearchQuery] = useState('');
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -185,15 +192,17 @@ export const CompanyDetailView: React.FC<CompanyDetailViewProps> = ({
           </div>
         </div>
 
-        <button
-          type="button"
-          data-testid="add-company-btn"
-          onClick={handleOpenAdd}
-          className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 bg-[#115e38] hover:bg-[#0d4d2e] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Company Detail</span>
-        </button>
+        {canAddCompany && (
+          <button
+            type="button"
+            data-testid="add-company-btn"
+            onClick={handleOpenAdd}
+            className="h-9 inline-flex items-center justify-center gap-1.5 px-3.5 bg-[#115e38] hover:bg-[#0d4d2e] text-white rounded-lg text-xs font-semibold transition-colors cursor-pointer shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Company Detail</span>
+          </button>
+        )}
       </div>
 
       {/* Active Billing & PO Profile Summary Strip */}
@@ -680,7 +689,7 @@ export const CompanyDetailView: React.FC<CompanyDetailViewProps> = ({
                         <CheckCircle2 className="w-3 h-3" />
                         Active Default
                       </span>
-                    ) : (
+                    ) : canEditCompany ? (
                       <button
                         type="button"
                         onClick={() => onSetDefaultCompany(company.id)}
@@ -689,19 +698,23 @@ export const CompanyDetailView: React.FC<CompanyDetailViewProps> = ({
                         <Star className="w-3 h-3" />
                         Set Active
                       </button>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Secondary</span>
                     )}
                   </td>
                   <td className="py-2.5 px-3 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleOpenEdit(company)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold cursor-pointer"
-                      >
-                        <Pencil className="w-3 h-3" />
-                        <span>Edit</span>
-                      </button>
-                      {canDeleteCompany && (
+                      {canEditCompany && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(company)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                      {allowDelete && (
                         <button
                           type="button"
                           data-testid={`delete-company-${company.id}`}
@@ -711,6 +724,9 @@ export const CompanyDetailView: React.FC<CompanyDetailViewProps> = ({
                           <Trash2 className="w-3 h-3" />
                           <span>Delete</span>
                         </button>
+                      )}
+                      {!canEditCompany && !allowDelete && (
+                        <span className="text-[11px] text-slate-400">View only</span>
                       )}
                     </div>
                   </td>

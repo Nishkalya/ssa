@@ -67,7 +67,8 @@ import {
   getNextRowIndex,
   isEditableElement,
 } from '../utils/keyboardShortcuts';
-import { canAccessDeveloperConfig } from '../utils/userManagement';
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
 import {
   BillingInvoicePunchModal,
   ModalPunchFeedback,
@@ -82,7 +83,7 @@ interface BillingTallyViewProps {
   cloudConfig: CloudErpConnectionConfig;
   cloudRecords: CloudErpVoucherRecord[];
   punchRecords: TallyPunchRecord[];
-  currentUser: { id: string; name: string; role: string };
+  currentUser: ERPUser;
   onUpdateCloudConfig: (next: CloudErpConnectionConfig) => void;
   onUpdateCloudRecords: (records: CloudErpVoucherRecord[]) => void;
   onVerifyVoucher: (row: BillingReconciliationRow) => void;
@@ -181,7 +182,13 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
     () => migrateLegacyShobhitConfig(cloudConfig).config,
     [cloudConfig]
   );
-  const canConfigureDeveloperSettings = canAccessDeveloperConfig(currentUser);
+  const canConfigureDeveloperSettings = hasPermission(
+    currentUser,
+    'billing_tally.connector.configure'
+  );
+  const canEditBilling = hasPermission(currentUser, 'billing_tally.vouchers.edit');
+  const canDownloadBilling = hasPermission(currentUser, 'billing_tally.vouchers.download');
+  const canPunchBilling = hasPermission(currentUser, 'billing_tally.vouchers.punch');
 
   // Cloud ERP & TallyPrime Connector Modal state
   const [showConnectorModal, setShowConnectorModal] = useState(false);
@@ -708,7 +715,10 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         detail: `Sending XML voucher via ${TALLY_PROXY_ENDPOINT}. Please keep this window open until TallyPrime responds.`,
       });
       try {
-        const pushResult = await pushXmlToTallyServer(effectiveCloudConfig, xml);
+        const pushResult = await pushXmlToTallyServer(effectiveCloudConfig, xml, {
+          userRole: currentUser?.role,
+          userId: currentUser?.id,
+        });
         setSyncDiagnostic(pushResult);
         if (pushResult.ok) {
           onPunchVouchers([row], 'xml');
@@ -820,8 +830,10 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           }
           break;
         case 'refresh-sync':
-          custom.preventDefault();
-          void handleSyncCloudErp();
+          if (canEditBilling) {
+            custom.preventDefault();
+            void handleSyncCloudErp();
+          }
           break;
         case 'punch-or-print':
           custom.preventDefault();
@@ -931,35 +943,41 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => void handleSyncCloudErp()}
-            disabled={isSyncingCloud}
-            title="Refresh Sync (Alt+R)"
-            className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold disabled:opacity-60 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
-            <span>{isSyncingCloud ? 'Refreshing...' : 'Refresh Sync'}</span>
-            <kbd className="erp-kbd hidden sm:inline-flex">Alt+R</kbd>
-          </button>
+          {canEditBilling && (
+            <button
+              type="button"
+              onClick={() => void handleSyncCloudErp()}
+              disabled={isSyncingCloud}
+              title="Refresh Sync (Alt+R)"
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncingCloud ? 'animate-spin' : ''}`} />
+              <span>{isSyncingCloud ? 'Refreshing...' : 'Refresh Sync'}</span>
+              <kbd className="erp-kbd hidden sm:inline-flex">Alt+R</kbd>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => handleExportFiltered('json')}
-            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-          >
-            <Code2 className="w-3.5 h-3.5" />
-            <span>Export JSON</span>
-          </button>
+          {canDownloadBilling && (
+            <button
+              type="button"
+              onClick={() => handleExportFiltered('json')}
+              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+            >
+              <Code2 className="w-3.5 h-3.5" />
+              <span>Export JSON</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={() => handleExportFiltered('xml')}
-            className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>TallyPrime XML</span>
-          </button>
+          {canDownloadBilling && (
+            <button
+              type="button"
+              onClick={() => handleExportFiltered('xml')}
+              className="h-9 inline-flex items-center gap-1.5 px-3 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>TallyPrime XML</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -998,7 +1016,7 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
             id: 'Verified' as const,
             label: 'Verified · Ready',
             count: metrics.verifiedCount,
-            sub: 'Open invoice to punch',
+            sub: canPunchBilling ? 'Open invoice to punch' : 'Ready for Manager/Admin',
             tone: 'text-sky-800',
             shortcut: '4',
           },
@@ -1527,13 +1545,17 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
                         >
                           <Eye className="w-3.5 h-3.5" />
                           <span>
-                            {isVerified
+                            {!canEditBilling && !canPunchBilling
+                              ? 'View Invoice'
+                              : isVerified && canPunchBilling
                               ? 'Open & Punch'
                               : isPunched
                               ? 'View Invoice'
                               : isMismatch
                               ? 'Review Mismatch'
-                              : 'Review & Verify'}
+                              : canEditBilling
+                              ? 'Review & Verify'
+                              : 'View Invoice'}
                           </span>
                           <ChevronRight className="w-3.5 h-3.5 opacity-70" />
                         </button>
@@ -1986,6 +2008,9 @@ export const BillingTallyView: React.FC<BillingTallyViewProps> = ({
           providerName={effectiveCloudConfig.providerName || 'Shobhit TallyCloud'}
           isPushingTally={isPushingTally}
           punchFeedback={modalPunchFeedback}
+          canVerify={canEditBilling}
+          canPunch={canPunchBilling}
+          canDownload={canDownloadBilling}
           onClose={handleCloseInvoiceModal}
           onNavigateRow={handleNavigateModalRow}
           onVerifyVoucher={(row) => {

@@ -29,6 +29,7 @@ import {
 
 interface PrivateReportsTabProps {
   state: PrivateWorkspaceState;
+  canDownload?: boolean;
   onNotify: (type: 'success' | 'warning' | 'info', message: string) => void;
 }
 
@@ -124,7 +125,11 @@ const REPORT_DEFS: ReportDef[] = [
   },
 ];
 
-export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onNotify }) => {
+export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({
+  state,
+  canDownload = true,
+  onNotify,
+}) => {
   const sym = state.settings.currencySymbol || '₹';
   const [activeReport, setActiveReport] = useState<PrivateReportKey>('cash-in');
   const [fromDate, setFromDate] = useState('');
@@ -470,14 +475,16 @@ export const PrivateReportsTab: React.FC<PrivateReportsTabProps> = ({ state, onN
               </>
             )}
 
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#115e38] hover:bg-[#0c4a2b] text-white text-xs font-bold shadow-xs cursor-pointer"
-          >
-            <FileSpreadsheet className="w-4 h-4" />
-            <span>Export Excel (.xls)</span>
-          </button>
+          {canDownload && (
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#115e38] hover:bg-[#0c4a2b] text-white text-xs font-bold shadow-xs cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              <span>Export Excel (.xls)</span>
+            </button>
+          )}
         </div>
       </div>
 

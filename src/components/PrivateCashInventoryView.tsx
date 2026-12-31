@@ -66,6 +66,7 @@ import { PrivateInvoicesTab } from './private/PrivateInvoicesTab';
 import { PrivateReportsTab } from './private/PrivateReportsTab';
 import { PrivateInvoiceModal } from './private/PrivateInvoiceModal';
 import { PrivateDbSyncModal } from './private/PrivateDbSyncModal';
+import { hasPermission } from '../utils/permissions';
 
 interface PrivateCashInventoryViewProps {
   currentUser: ERPUser;
@@ -91,9 +92,17 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
   currentUser,
   onNotify,
 }) => {
-  const hasAccess = canAccessPrivateModule(currentUser);
-  const canMutate = canMutatePrivateModule(currentUser);
-  const canDelete = canDeletePrivateModule(currentUser);
+  const hasAccess =
+    canAccessPrivateModule(currentUser) &&
+    hasPermission(currentUser, 'private_cash_inventory.workspace.view');
+  const canAdd = hasPermission(currentUser, 'private_cash_inventory.workspace.add');
+  const canEdit = hasPermission(currentUser, 'private_cash_inventory.workspace.edit');
+  const canMutate = canMutatePrivateModule(currentUser) && (canAdd || canEdit);
+  const canDelete =
+    canDeletePrivateModule(currentUser) &&
+    hasPermission(currentUser, 'private_cash_inventory.workspace.delete');
+  const canDownload = hasPermission(currentUser, 'private_cash_inventory.workspace.download');
+  const canPrint = hasPermission(currentUser, 'private_cash_inventory.workspace.print');
 
   const [activeTab, setActiveTab] = useState<PrivateModuleTab>('dashboard');
   const [masterSubTab, setMasterSubTab] = useState<'items' | 'customers' | 'suppliers'>('items');
@@ -414,33 +423,35 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
             </p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setShowDbModal(true)}
-              data-testid="private-db-sync-btn"
-              className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                dbStatus.state === 'connected'
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
-                  : dbStatus.state === 'migration_required'
-                  ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
-                  : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              {isSyncingDb || isCheckingDb ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Database className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {dbStatus.state === 'connected'
-                  ? 'Private DB Connected'
-                  : dbStatus.state === 'migration_required'
-                  ? 'Private DB Setup'
-                  : 'Private DB Sync'}
-              </span>
-            </button>
-          </div>
+          {canEdit && (
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowDbModal(true)}
+                data-testid="private-db-sync-btn"
+                className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  dbStatus.state === 'connected'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                    : dbStatus.state === 'migration_required'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800 hover:bg-amber-100'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {isSyncingDb || isCheckingDb ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Database className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {dbStatus.state === 'connected'
+                    ? 'Private DB Connected'
+                    : dbStatus.state === 'migration_required'
+                    ? 'Private DB Setup'
+                    : 'Private DB Sync'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Dark Green 8-Tab Horizontal Navigation Bar */}
@@ -480,6 +491,8 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
             state={state}
             metrics={metrics}
             canMutate={canMutate}
+            canDownload={canDownload}
+            canPrint={canPrint}
             onNavigateTab={setActiveTab}
             onQuickCashAction={handleQuickCashAction}
             onOpenMasterSubTab={handleOpenMasterSubTab}
@@ -502,6 +515,8 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
           <PrivateSaleChallanTab
             state={state}
             canMutate={canMutate}
+            canDownload={canDownload}
+            canPrint={canPrint}
             onRecordSale={handleRecordSale}
             onPreviewInvoice={(invoice, mode) => setPreviewDoc({ invoice, mode })}
             onDownloadInvoicePdf={handleDownloadPdf}
@@ -548,6 +563,8 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
           <PrivateInvoicesTab
             state={state}
             canMutate={canMutate}
+            canDownload={canDownload}
+            canPrint={canPrint}
             onPreviewInvoice={(invoice, mode) => setPreviewDoc({ invoice, mode })}
             onDownloadInvoicePdf={handleDownloadPdf}
             onRecordSettlement={handleRecordSettlement}
@@ -556,7 +573,7 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
         )}
 
         {activeTab === 'reports' && (
-          <PrivateReportsTab state={state} onNotify={onNotify} />
+          <PrivateReportsTab state={state} canDownload={canDownload} onNotify={onNotify} />
         )}
       </div>
 
@@ -566,6 +583,8 @@ export const PrivateCashInventoryView: React.FC<PrivateCashInventoryViewProps> =
           invoice={previewDoc.invoice}
           settings={state.settings}
           initialMode={previewDoc.mode}
+          canDownload={canDownload}
+          canPrint={canPrint}
           onClose={() => setPreviewDoc(null)}
           onDownloadPdf={handleDownloadPdf}
         />

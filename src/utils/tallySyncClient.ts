@@ -233,7 +233,8 @@ export async function syncCloudOrTallyVouchers(
  */
 export async function pushXmlToTallyServer(
   config: CloudErpConnectionConfig,
-  xmlPayload: string
+  xmlPayload: string,
+  options?: { userRole?: string; userId?: string }
 ): Promise<TallyConnectionDiagnostic> {
   const rawTargetUrl = (
     config.tallyEndpointUrl ||
@@ -245,14 +246,18 @@ export async function pushXmlToTallyServer(
     : rawTargetUrl;
 
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
+    };
+    if (options?.userRole) headers['X-ERP-User-Role'] = options.userRole;
+    if (options?.userId) headers['X-ERP-User-Id'] = options.userId;
+
     const resp = await fetchWithTimeout(
       TALLY_PROXY_ENDPOINT,
       {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
+        headers,
         body: JSON.stringify({
           action: 'push',
           targetUrl: targetUrl || undefined,

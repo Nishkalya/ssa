@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { buildSafeCorsHeaders } from './tallyProxyCore';
 import { salesOrderSyncService } from './salesOrderSyncService';
 import { CreateSyncedSalesOrderInput } from '../types/adminAndSalesSync';
+import { hasServerRolePermission } from '../utils/permissions';
 
 function applyCors(req: Request, res: Response): void {
   const corsHeaders = buildSafeCorsHeaders(
@@ -19,13 +20,6 @@ function getHeader(req: Request, name: string): string {
   const raw = req.headers[name.toLowerCase()];
   if (Array.isArray(raw)) return String(raw[0] || '').trim();
   return String(raw || '').trim();
-}
-
-function canMutateOrders(req: Request): boolean {
-  const role = getHeader(req, 'x-erp-user-role').toLowerCase();
-  // Viewer is strictly read-only; Admin and Operator (and existing operational roles) may create/push/sync
-  if (!role || role === 'viewer') return false;
-  return true;
 }
 
 function getActor(req: Request): string {
@@ -47,8 +41,16 @@ export function createSalesOrderSyncRouter(): Router {
     return next();
   });
 
-  // GET /api/sales-order-sync/state — Admin, Operator, Viewer
-  router.get('/state', (_req: Request, res: Response) => {
+  // GET /api/sales-order-sync/state — requires sales_order_sync.orders.view
+  router.get('/state', (req: Request, res: Response) => {
+    const role = getHeader(req, 'x-erp-user-role');
+    if (role && !hasServerRolePermission(role, 'sales_order_sync.orders.view')) {
+      return res.status(403).json({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role cannot view Sales Order Sync.',
+      });
+    }
     try {
       return res.status(200).json(salesOrderSyncService.getState());
     } catch {
@@ -56,12 +58,14 @@ export function createSalesOrderSyncRouter(): Router {
     }
   });
 
-  // POST /api/sales-order-sync/orders — Create ERP Sales Order (Admin / Operator only)
+  // POST /api/sales-order-sync/orders — requires sales_order_sync.orders.add
   router.post('/orders', async (req: Request, res: Response) => {
-    if (!canMutateOrders(req)) {
+    const role = getHeader(req, 'x-erp-user-role');
+    if (!hasServerRolePermission(role, 'sales_order_sync.orders.add')) {
       return res.status(403).json({
         ok: false,
-        error: 'Viewer role is read-only. Operator or Admin role is required to create Sales Orders.',
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role is not permitted to create synced Sales Orders.',
       });
     }
     try {
@@ -78,12 +82,14 @@ export function createSalesOrderSyncRouter(): Router {
     }
   });
 
-  // POST /api/sales-order-sync/orders/:id/push — Push ERP order to Tally (Admin / Operator only)
+  // POST /api/sales-order-sync/orders/:id/push — requires sales_order_sync.orders.punch
   router.post('/orders/:id/push', async (req: Request, res: Response) => {
-    if (!canMutateOrders(req)) {
+    const role = getHeader(req, 'x-erp-user-role');
+    if (!hasServerRolePermission(role, 'sales_order_sync.orders.punch')) {
       return res.status(403).json({
         ok: false,
-        error: 'Viewer role is read-only. Operator or Admin role is required to push orders to Tally.',
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role is not permitted to push Sales Orders to Tally.',
       });
     }
     try {
@@ -94,12 +100,14 @@ export function createSalesOrderSyncRouter(): Router {
     }
   });
 
-  // POST /api/sales-order-sync/orders/:id/retry — Retry failed ERP->Tally push (Admin / Operator only)
+  // POST /api/sales-order-sync/orders/:id/retry — requires sales_order_sync.orders.punch
   router.post('/orders/:id/retry', async (req: Request, res: Response) => {
-    if (!canMutateOrders(req)) {
+    const role = getHeader(req, 'x-erp-user-role');
+    if (!hasServerRolePermission(role, 'sales_order_sync.orders.punch')) {
       return res.status(403).json({
         ok: false,
-        error: 'Viewer role is read-only. Operator or Admin role is required to retry failed pushes.',
+        code: 'PERMISSION_DENIED',
+        error: 'Permission denied: your role is not permitted to retry Sales Order pushes.',
       });
     }
     try {
@@ -110,16 +118,20 @@ export function createSalesOrderSyncRouter(): Router {
     }
   });
 
-  // POST /api/sales-order-sync/sync — Tally -> ERP poll or Dry Run (Admin / Operator; Viewer may run Dry Run)
+  // POST /api/sales-order-sync/sync — Tally -> ERP poll or Dry Run (both require .import)
   router.post('/sync', async (req: Request, res: Response) => {
+    const role = getHeader(req, 'x-erp-user-role');
     const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
       dryRun?: boolean;
     };
     const dryRun = Boolean(body.dryRun);
-    if (!dryRun && !canMutateOrders(req)) {
+    if (!hasServerRolePermission(role, 'sales_order_sync.orders.import')) {
       return res.status(403).json({
         ok: false,
-        error: 'Viewer role is read-only. Operator or Admin role is required to run live sync.',
+        code: 'PERMISSION_DENIED',
+        error: dryRun
+          ? 'Permission denied: your role cannot run Sales Order sync preview.'
+          : 'Permission denied: your role is not permitted to run live Sales Order sync.',
       });
     }
     try {

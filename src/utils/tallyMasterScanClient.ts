@@ -1,5 +1,6 @@
 import { ItemRecord } from '../types/itemManagement';
 import { PartyRecord } from '../types/partyManagement';
+import { ERPUser } from '../types/erp';
 import { syncErpStoreToSupabase } from '../lib/supabase';
 import {
   TALLY_OFFLINE_MESSAGE,
@@ -45,24 +46,38 @@ export async function scanAndImportTallyMasters(params: {
   currentItems: ItemRecord[];
   currentParties: PartyRecord[];
   actor?: string;
+  user?: Pick<ERPUser, 'id' | 'role'> | null;
   onProgress?: (progress: number, statusText: string) => void;
 }): Promise<TallyMasterScanExecutionResult> {
-  const { scope, currentItems, currentParties, actor, onProgress } = params;
+  const { scope, currentItems, currentParties, actor, user, onProgress } = params;
 
   onProgress?.(12, 'Checking TallyPrime connection (read-only)...');
 
   let scanData: TallyMasterScanResponse | null = null;
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (user?.role) headers['X-ERP-User-Role'] = user.role;
+    if (user?.id) headers['X-ERP-User-Id'] = user.id;
+
     const response = await fetch('/api/tally/scan-masters', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ scope, actor: actor || 'Admin' }),
     });
     if (!response.ok) {
+      let errMsg = TALLY_OFFLINE_MESSAGE;
+      if (response.status === 403) {
+        try {
+          const errJson = (await response.json()) as { error?: string };
+          errMsg = errJson?.error || 'Permission denied: you do not have permission to import Tally masters.';
+        } catch {
+          errMsg = 'Permission denied: you do not have permission to import Tally masters.';
+        }
+      }
       return {
         ok: false,
-        offline: true,
-        error: TALLY_OFFLINE_MESSAGE,
+        offline: response.status !== 403,
+        error: errMsg,
         updatedItems: currentItems,
         updatedParties: currentParties,
         itemsSaved: false,

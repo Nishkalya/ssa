@@ -613,6 +613,14 @@ export function mapErpUserToRow(
       ? { ...(record.permissions as Record<string, unknown>) }
       : {};
   delete cleanPerms.__passwordHash;
+  delete cleanPerms.__actionPermissions;
+  if (
+    record.actionPermissions &&
+    typeof record.actionPermissions === 'object' &&
+    Object.keys(record.actionPermissions).length > 0
+  ) {
+    cleanPerms.__actionPermissions = { ...record.actionPermissions };
+  }
   const passwordHash =
     typeof record.passwordHash === 'string' && record.passwordHash.trim()
       ? record.passwordHash.trim()
@@ -984,6 +992,8 @@ export function mapRowToVendorBill(row: Record<string, any>): Record<string, any
 
 const VALID_ERP_ROLES: readonly ERPUser['role'][] = [
   'Admin',
+  'Operator',
+  'Viewer',
   'Staff',
   'Manager',
   'Accountant',
@@ -1004,10 +1014,28 @@ export function mapRowToErpUser(row: Record<string, any>): ERPUser {
       : undefined;
 
   let permissions: ERPUser['permissions'] | undefined;
+  let actionPermissions: ERPUser['actionPermissions'] | undefined;
   if (row.permissions && typeof row.permissions === 'object') {
-    const { __passwordHash, ...restPerms } = row.permissions as Record<string, unknown>;
+    const {
+      __passwordHash,
+      __actionPermissions,
+      ...restPerms
+    } = row.permissions as Record<string, unknown>;
     if (!passwordHash && typeof __passwordHash === 'string' && __passwordHash.trim()) {
       passwordHash = __passwordHash.trim();
+    }
+    if (
+      __actionPermissions &&
+      typeof __actionPermissions === 'object' &&
+      !Array.isArray(__actionPermissions)
+    ) {
+      const normalized: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(__actionPermissions as Record<string, unknown>)) {
+        if (typeof v === 'boolean') normalized[k] = v;
+      }
+      if (Object.keys(normalized).length > 0) {
+        actionPermissions = normalized;
+      }
     }
     if (Object.keys(restPerms).length > 0) {
       permissions = restPerms as ERPUser['permissions'];
@@ -1023,6 +1051,7 @@ export function mapRowToErpUser(row: Record<string, any>): ERPUser {
     status,
     isCurrentUser: Boolean(row.is_current_user),
     permissions,
+    ...(actionPermissions ? { actionPermissions } : {}),
     createdAt: row.created_at ? String(row.created_at) : undefined,
   };
 }

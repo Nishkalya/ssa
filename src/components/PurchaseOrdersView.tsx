@@ -62,6 +62,10 @@ import {
   isEditableElement,
 } from '../utils/keyboardShortcuts';
 
+import { ERPUser } from '../types/erp';
+import { hasPermission } from '../utils/permissions';
+import { canAccessModule } from '../utils/userManagement';
+
 interface PurchaseOrdersViewProps {
   orders: PurchaseOrder[];
   itemsList: ItemRecord[];
@@ -70,7 +74,7 @@ interface PurchaseOrdersViewProps {
   vendorBills?: VendorBillRecord[];
   paymentTransactions?: PaymentTransaction[];
   debitCreditNotes?: DebitCreditNoteRecord[];
-  currentUser?: { id: string; name: string; role: string };
+  currentUser?: ERPUser;
   canDeletePO?: boolean;
   onBackToDashboard: () => void;
   onNavigateToReceiving?: () => void;
@@ -97,7 +101,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   vendorBills = [],
   paymentTransactions = [],
   debitCreditNotes = [],
-  currentUser = { id: 'user-1', name: 'Admin', role: 'Admin' },
+  currentUser,
   canDeletePO = false,
   onBackToDashboard,
   onNavigateToReceiving,
@@ -109,6 +113,18 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   onQuickCreateVendor,
   onLogAuditEvent,
 }) => {
+  const canCreatePo = !currentUser || hasPermission(currentUser, 'purchase_orders.orders.add');
+  const canEditPo = !currentUser || hasPermission(currentUser, 'purchase_orders.orders.edit');
+  const canDeletePoAllowed = Boolean(
+    canDeletePO && onDeletePO && (!currentUser || hasPermission(currentUser, 'purchase_orders.orders.delete'))
+  );
+  const canDownloadPoPdf = !currentUser || hasPermission(currentUser, 'purchase_orders.orders.download');
+  const canPrintPo = !currentUser || hasPermission(currentUser, 'purchase_orders.orders.print');
+  const canViewPoApproval = !currentUser || hasPermission(currentUser, 'purchase_orders.approval.view');
+  const canApprovePo = !currentUser || hasPermission(currentUser, 'purchase_orders.approval.approve');
+  const canAccessReceiving = !currentUser || canAccessModule(currentUser, 'purchase-receiving');
+  const canQuickCreateVendor = !currentUser || hasPermission(currentUser, 'master_creation.parties.add');
+
   const activeCompany = useMemo(
     () => getActiveCompanyProfile(companyProfiles),
     [companyProfiles]
@@ -118,8 +134,16 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   const [viewMode, setViewMode] = useState<'directory' | 'create'>('directory');
 
   // Filter & Search states for directory
-  const [activeTab, setActiveTab] = useState<POFilterTab>('Pending Approval');
+  const [activeTab, setActiveTab] = useState<POFilterTab>(
+    canViewPoApproval ? 'Pending Approval' : 'All Purchase Report'
+  );
   const [directorySearch, setDirectorySearch] = useState('');
+
+  useEffect(() => {
+    if (!canViewPoApproval && activeTab === 'Pending Approval') {
+      setActiveTab('All Purchase Report');
+    }
+  }, [canViewPoApproval, activeTab]);
 
   // Form states for Create PO
   const [poNumber, setPoNumber] = useState('PO-101');
@@ -355,7 +379,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           subtotal: totals.subtotal,
           totalGst: totals.totalGst,
           grandTotal: totals.grandTotal,
-          updatedBy: currentUser.name,
+          updatedBy: currentUser?.name || 'Admin',
           updatedAt: nowIso,
           lastUpdated: 'Today',
         };
@@ -387,8 +411,8 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         totalGst: totals.totalGst,
         grandTotal: totals.grandTotal,
         status: status === 'Draft' ? 'Pending Approval' : status,
-        createdBy: currentUser.name,
-        createdByRole: currentUser.role,
+        createdBy: currentUser?.name || 'Admin',
+        createdByRole: currentUser?.role || 'Staff',
         createdAt: nowIso,
         lastUpdated: 'Today',
       };
@@ -398,7 +422,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
     const nextOrderCount = editingPoId ? orders.length : orders.length + 1;
     resetCreatePOForm(nextOrderCount);
     setViewMode('directory');
-    setActiveTab('Pending Approval');
+    setActiveTab(canViewPoApproval ? 'Pending Approval' : 'All Purchase Report');
   };
 
   const handleEditPO = (po: PurchaseOrder) => {
@@ -443,9 +467,9 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
       approvedPo = {
         ...o,
         status: 'Pending Sending Vendor' as POStatus,
-        approvedBy: currentUser.name,
+        approvedBy: currentUser?.name || 'Admin',
         approvedAt: nowIso,
-        updatedBy: currentUser.name,
+        updatedBy: currentUser?.name || 'Admin',
         updatedAt: nowIso,
         lastUpdated: 'Today',
       };
@@ -475,7 +499,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
       .map((i, idx) => `${idx + 1}. *${i.itemName}* (${i.itemCode}) - Qty: ${i.qty} ${i.uom} @ ₹${i.rate} = ₹${i.amount}`)
       .join('\n');
     const msg = encodeURIComponent(
-      `Hello *${po.vendorName}*,\n\nPlease find Purchase Order *${po.poNumber}* dated ${po.purchaseDate}:\n\n${itemsListStr}\n\n*Grand Total: ₹${po.grandTotal.toFixed(2)}*\n\nCreated by: ${po.createdBy || currentUser.name}\n\nPlease confirm receipt and dispatch schedule.\n\n*${poCompany.companyName}*`
+      `Hello *${po.vendorName}*,\n\nPlease find Purchase Order *${po.poNumber}* dated ${po.purchaseDate}:\n\n${itemsListStr}\n\n*Grand Total: ₹${po.grandTotal.toFixed(2)}*\n\nCreated by: ${po.createdBy || currentUser?.name || 'Admin'}\n\nPlease confirm receipt and dispatch schedule.\n\n*${poCompany.companyName}*`
     );
     window.open(`https://wa.me/?text=${msg}`, '_blank');
 
@@ -485,7 +509,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
       return {
         ...o,
         status: 'Pending Receiving' as POStatus,
-        updatedBy: currentUser.name,
+        updatedBy: currentUser?.name || 'Admin',
         updatedAt: new Date().toISOString(),
         lastUpdated: 'Today',
       };
@@ -499,7 +523,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
   const handleDownloadPO = (po: PurchaseOrder) => {
     if (!isPOApproved(po)) return;
     const poCompany = getActiveCompanyProfile(companyProfiles, po.companyProfileId);
-    downloadPurchaseOrderPdf(po, currentUser.name, poCompany);
+    downloadPurchaseOrderPdf(po, currentUser?.name || 'Admin', poCompany);
     setChangeToast({
       message: `Downloaded ${po.poNumber}.pdf (${poCompany.companyName}).`,
       visible: true,
@@ -570,7 +594,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
           }
           break;
         case 'purchase-orders':
-          if (viewMode === 'directory' && !viewingPo && !deleteTargetPo) {
+          if (canCreatePo && viewMode === 'directory' && !viewingPo && !deleteTargetPo) {
             custom.preventDefault();
             handleOpenCreateNew();
           }
@@ -710,16 +734,18 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 <label className="block text-xs font-semibold text-slate-700 leading-4">
                   Vendor / Supplier
                 </label>
-                <button
-                  type="button"
-                  data-testid="po-quick-create-vendor-btn"
-                  onClick={handleOpenQuickVendorModal}
-                  className="inline-flex items-center gap-1 text-[11px] leading-none font-semibold text-[#115e38] hover:text-[#0d4a2c] hover:bg-emerald-50 px-1.5 py-0.5 -my-0.5 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-                  title="Quick create new Vendor / Supplier"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Quick Create</span>
-                </button>
+                {canQuickCreateVendor && (
+                  <button
+                    type="button"
+                    data-testid="po-quick-create-vendor-btn"
+                    onClick={handleOpenQuickVendorModal}
+                    className="inline-flex items-center gap-1 text-[11px] leading-none font-semibold text-[#115e38] hover:text-[#0d4a2c] hover:bg-emerald-50 px-1.5 py-0.5 -my-0.5 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                    title="Quick create new Vendor / Supplier"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Quick Create</span>
+                  </button>
+                )}
               </div>
               <div className="relative">
                 <select
@@ -1433,24 +1459,28 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
         </h1>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            onClick={onNavigateToReceiving}
-            className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
-          >
-            <ArrowDownToLine className="w-4 h-4 text-slate-600" />
-            <span>View Purchase Receiving</span>
-          </button>
+          {canAccessReceiving && onNavigateToReceiving && (
+            <button
+              onClick={onNavigateToReceiving}
+              className="inline-flex items-center gap-1.5 bg-white border border-slate-300 text-slate-800 hover:bg-slate-50 px-3.5 py-2 rounded-lg text-xs font-semibold transition-all shadow-2xs shrink-0 cursor-pointer"
+            >
+              <ArrowDownToLine className="w-4 h-4 text-slate-600" />
+              <span>View Purchase Receiving</span>
+            </button>
+          )}
 
-          <button
-            type="button"
-            onClick={handleOpenCreateNew}
-            title="Create New Purchase Order (F9)"
-            className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Create New Purchase Order</span>
-            <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F9</kbd>
-          </button>
+          {canCreatePo && (
+            <button
+              type="button"
+              onClick={handleOpenCreateNew}
+              title="Create New Purchase Order (F9)"
+              className="inline-flex items-center gap-1.5 bg-[#115e38] hover:bg-[#0d4a2c] text-white px-4 py-2 rounded-lg text-xs font-semibold transition-all shadow-xs shrink-0 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create New Purchase Order</span>
+              <kbd className="erp-kbd erp-kbd-dark hidden sm:inline-flex">F9</kbd>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1460,16 +1490,18 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         {/* Horizontal Pill Tabs */}
         <div className="flex items-center gap-2 flex-wrap">
-          <button
-            onClick={() => setActiveTab('Pending Approval')}
-            className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
-              activeTab === 'Pending Approval'
-                ? 'bg-[#115e38] text-white font-semibold shadow-xs'
-                : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
-            }`}
-          >
-            Pending Approval ({counts.pendingApproval})
-          </button>
+          {canViewPoApproval && (
+            <button
+              onClick={() => setActiveTab('Pending Approval')}
+              className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer ${
+                activeTab === 'Pending Approval'
+                  ? 'bg-[#115e38] text-white font-semibold shadow-xs'
+                  : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 font-medium shadow-2xs'
+              }`}
+            >
+              Pending Approval ({counts.pendingApproval})
+            </button>
+          )}
 
           <button
             onClick={() => setActiveTab('Pending Sending Vendor')}
@@ -1611,20 +1643,24 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                               >
                                 View
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleEditPO(po)}
-                                className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleApprovePO(po.id)}
-                                className="px-2.5 py-1 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-xs"
-                              >
-                                Approve
-                              </button>
+                              {canEditPo && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleEditPO(po)}
+                                  className="px-2.5 py-1 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-2xs"
+                                >
+                                  Edit
+                                </button>
+                              )}
+                              {canApprovePo && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleApprovePO(po.id)}
+                                  className="px-2.5 py-1 bg-[#115e38] hover:bg-[#0d4a2c] text-white rounded-lg text-[11px] font-semibold transition-colors cursor-pointer shadow-xs"
+                                >
+                                  Approve
+                                </button>
+                              )}
                             </>
                           ) : (
                             <>
@@ -1638,7 +1674,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                               >
                                 View
                               </button>
-                              {rowActions.canDownloadPdf && (
+                              {rowActions.canDownloadPdf && canDownloadPoPdf && (
                                 <button
                                   type="button"
                                   onClick={() => handleDownloadPO(po)}
@@ -1649,7 +1685,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                               )}
                             </>
                           )}
-                          {rowActions.canDelete && (
+                          {rowActions.canDelete && canDeletePoAllowed && (
                             <button
                               type="button"
                               onClick={() => setDeleteTargetPo(po)}
@@ -1742,15 +1778,17 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 print:hidden">
-                  <button
-                    type="button"
-                    onClick={() => handleEditPO(viewingPo)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
-                  >
-                    <Pencil className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-                  {modalActions.canPrint && (
+                  {canEditPo && (
+                    <button
+                      type="button"
+                      onClick={() => handleEditPO(viewingPo)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                  )}
+                  {modalActions.canPrint && canPrintPo && (
                     <button
                       type="button"
                       onClick={() => window.print()}
@@ -1760,7 +1798,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                       <span>Print</span>
                     </button>
                   )}
-                  {modalActions.canDownloadPdf && (
+                  {modalActions.canDownloadPdf && canDownloadPoPdf && (
                     <button
                       type="button"
                       onClick={() => handleDownloadPO(viewingPo)}
@@ -1770,7 +1808,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                       <span>PDF</span>
                     </button>
                   )}
-                  {modalActions.canApprove && (
+                  {modalActions.canApprove && canApprovePo && (
                     <button
                       type="button"
                       onClick={() => handleApprovePO(viewingPo.id)}
@@ -1780,7 +1818,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                       <span>Approve</span>
                     </button>
                   )}
-                  {modalActions.canConvertToBill && (
+                  {modalActions.canConvertToBill && canAccessReceiving && (!currentUser || hasPermission(currentUser, 'purchase_receiving.grn.add')) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1991,7 +2029,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                           <span>
                             Created by:{' '}
                             <strong className="text-slate-900">
-                              {viewingPo.createdBy || currentUser.name}
+                              {viewingPo.createdBy || currentUser?.name || 'Admin'}
                             </strong>
                             {viewingPo.createdAt
                               ? ` (${formatAttributionTimestamp(viewingPo.createdAt)})`
@@ -2051,7 +2089,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                     paymentTransactions={paymentTransactions}
                     debitCreditNotes={debitCreditNotes}
                     partyList={partyList}
-                    currentUser={currentUser}
+                    currentUser={currentUser || { id: 'system', name: 'Admin', role: 'Admin' }}
                     embeddedVendorName={viewingPo.vendorName}
                     embeddedPoNumber={viewingPo.poNumber}
                     onCreateNote={onCreateDebitCreditNote}
@@ -2064,12 +2102,12 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                 <div className="text-[11px] text-slate-500">
                   Created by:{' '}
                   <strong className="text-slate-800">
-                    {viewingPo.createdBy || currentUser.name}
+                    {viewingPo.createdBy || currentUser?.name || 'Admin'}
                   </strong>
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap">
-                  {modalActions.canDelete && (
+                  {modalActions.canDelete && canDeletePoAllowed && (
                     <button
                       type="button"
                       onClick={() => setDeleteTargetPo(viewingPo)}
@@ -2086,7 +2124,7 @@ export const PurchaseOrdersView: React.FC<PurchaseOrdersViewProps> = ({
                   >
                     Close
                   </button>
-                  {viewingPo.status === 'Pending Sending Vendor' && (
+                  {canEditPo && viewingPo.status === 'Pending Sending Vendor' && (
                     <button
                       type="button"
                       onClick={() => handleSendToVendorWhatsApp(viewingPo)}

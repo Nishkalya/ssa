@@ -28,6 +28,8 @@ import {
 interface PrivateInvoicesTabProps {
   state: PrivateWorkspaceState;
   canMutate: boolean;
+  canDownload?: boolean;
+  canPrint?: boolean;
   onPreviewInvoice: (invoice: PrivateInvoice, mode: 'INVOICE' | 'CHALLAN') => void;
   onDownloadInvoicePdf: (invoice: PrivateInvoice, mode: 'INVOICE' | 'CHALLAN') => void;
   onRecordSettlement: (input: RecordPrivateSettlementInput) => { ok: boolean; error?: string };
@@ -37,6 +39,8 @@ interface PrivateInvoicesTabProps {
 export const PrivateInvoicesTab: React.FC<PrivateInvoicesTabProps> = ({
   state,
   canMutate,
+  canDownload = true,
+  canPrint = true,
   onPreviewInvoice,
   onDownloadInvoicePdf,
   onRecordSettlement,
@@ -392,20 +396,22 @@ export const PrivateInvoicesTab: React.FC<PrivateInvoicesTabProps> = ({
                           type="button"
                           onClick={() => onPreviewInvoice(inv, docListMode)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-semibold cursor-pointer"
-                          title={`Preview & Print ${docListMode === 'INVOICE' ? 'Invoice' : 'Challan'}`}
+                          title={canPrint ? `Preview & Print ${docListMode === 'INVOICE' ? 'Invoice' : 'Challan'}` : `Preview ${docListMode === 'INVOICE' ? 'Invoice' : 'Challan'}`}
                         >
                           <Eye className="w-3 h-3" />
-                          <Printer className="w-3 h-3" />
+                          {canPrint && <Printer className="w-3 h-3" />}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onDownloadInvoicePdf(inv, docListMode)}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#115e38] hover:bg-[#0c4a2b] text-white text-[11px] font-semibold cursor-pointer"
-                          title={`Download ${docListMode === 'INVOICE' ? 'Invoice' : 'Challan'} PDF`}
-                        >
-                          <Download className="w-3 h-3" />
-                          <span>PDF</span>
-                        </button>
+                        {canDownload && (
+                          <button
+                            type="button"
+                            onClick={() => onDownloadInvoicePdf(inv, docListMode)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#115e38] hover:bg-[#0c4a2b] text-white text-[11px] font-semibold cursor-pointer"
+                            title={`Download ${docListMode === 'INVOICE' ? 'Invoice' : 'Challan'} PDF`}
+                          >
+                            <Download className="w-3 h-3" />
+                            <span>PDF</span>
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>

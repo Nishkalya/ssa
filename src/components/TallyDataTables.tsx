@@ -48,7 +48,7 @@ interface TallyDataTableContentProps {
   onFocusRow: (index: number) => void;
   onSelectLedger: (ledger: TallyLedgerItem) => void;
   onResetFilters: () => void;
-  onSyncNow: () => void;
+  onSyncNow?: () => void;
   ledgers: TallyLedgerItem[];
   bills: TallyOutstandingBillItem[];
   stock: TallyStockSummaryItem[];
@@ -149,7 +149,7 @@ export const TallyDataTableContent: React.FC<TallyDataTableContentProps> = ({
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Clear Filters</span>
             </button>
-          ) : (
+          ) : onSyncNow ? (
             <button
               type="button"
               onClick={onSyncNow}
@@ -159,7 +159,7 @@ export const TallyDataTableContent: React.FC<TallyDataTableContentProps> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
               <span>Sync Now</span>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
     );
