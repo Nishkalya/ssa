@@ -1,5 +1,4 @@
 import {
-  buildSafeCorsHeaders,
   handleWebFetchRequest,
   ProxyFetchImpl,
 } from './src/server/tallyProxyCore';
@@ -7,6 +6,10 @@ import {
   CloudflareSocketConnectFn,
   createCloudflareAwareFetch,
 } from './src/server/cloudflareSocketFetch';
+import {
+  buildWorkerCorsHeaders,
+  handleWorkerApiRequest,
+} from './src/server/workerApiRoutes';
 
 interface CloudflareAssetsBinding {
   fetch: (request: Request | string, init?: RequestInit) => Promise<Response>;
@@ -47,9 +50,10 @@ function extractStringEnv(env: CloudflareWorkerEnv | undefined): Record<string, 
 
 /**
  * Cloudflare Worker entry point.
- * Handles /api/tallyProxy, /api/TallyProxy, and /api/tally/* directly with the
- * Web Fetch handler (GET, POST, OPTIONS), routing non-standard HTTP ports like :9472
- * over `cloudflare:sockets` TCP so Cloudflare fetch() never strips port 9472.
+ * Handles all ERP API routes (/api/tallyProxy, /api/tally/*, /api/sales-order-sync/*,
+ * /api/admin-config/*, /api/tally-history/*, /api/audit/login, /api/supabase/ensure-receiving-schema)
+ * reading Tally settings strictly from Worker env vars (ALLOWED_TALLY_HOSTS,
+ * TALLY_XML_SERVER_URL, ORIGIN_URL, API_BASE_URL) with zero hard-coded addresses.
  */
 export default {
   async fetch(
@@ -64,6 +68,26 @@ export default {
 
     if (path === '/api' || path.startsWith('/api/')) {
       const stringEnv = extractStringEnv(env);
+      const requireTcpSocket =
+        String(stringEnv.TALLY_REQUIRE_TCP_SOCKET ?? 'true').trim().toLowerCase() !== 'false';
+      const connectFn =
+        customSocketConnect ||
+        (customFetchImpl ? null : await resolveCloudflareSocketConnect());
+      const effectiveFetch =
+        customFetchImpl ||
+        createCloudflareAwareFetch(connectFn, fetch, { requireTcpSocket });
+
+      if (connectFn) {
+        stringEnv.__TALLY_PROXY_TRANSPORT = 'cloudflare-sockets';
+      }
+
+      // 1. Handle Sales Order Sync, Admin Configuration, Tally History, Master Scan, Audit & Schema routes
+      const erpRouteResponse = await handleWorkerApiRequest(request, stringEnv, effectiveFetch);
+      if (erpRouteResponse) {
+        return erpRouteResponse;
+      }
+
+      // 2. Handle core Tally XML Proxy routes
       const isTallyRoute =
         path === '/api/tallyproxy' ||
         path === '/api/tally/health' ||
@@ -73,11 +97,7 @@ export default {
         path === '/api/tally/data';
 
       if (!isTallyRoute) {
-        const reqHeaders: Record<string, string> = {};
-        request.headers.forEach((value, key) => {
-          reqHeaders[key] = value;
-        });
-        const corsHeaders = buildSafeCorsHeaders(reqHeaders, stringEnv);
+        const corsHeaders = buildWorkerCorsHeaders(request, stringEnv);
         if (request.method.toUpperCase() === 'OPTIONS') {
           return new Response(null, { status: 204, headers: corsHeaders });
         }
@@ -91,7 +111,7 @@ export default {
             error: `API route "${path}" is not available on this deployment.`,
             summary: `API route "${path}" was not found.`,
             actionHint:
-              'Use /api/tallyProxy, /api/TallyProxy, or /api/tally/{health|test|sync|push|data}.',
+              'Use /api/tallyProxy, /api/tally/*, /api/sales-order-sync/*, /api/admin-config/*, /api/tally-history/*, /api/audit/login, or /api/supabase/ensure-receiving-schema.',
           }),
           {
             status: 404,
@@ -103,11 +123,36 @@ export default {
         );
       }
 
-      if (!stringEnv.TALLY_XML_SERVER_URL) {
-        stringEnv.TALLY_XML_SERVER_URL = 'http://103.49.124.156:9472';
+      // Require TALLY_XML_SERVER_URL from Worker environment variables (no hard-coded addresses)
+      if (!String(stringEnv.TALLY_XML_SERVER_URL || '').trim()) {
+        const corsHeaders = buildWorkerCorsHeaders(request, stringEnv, 'GET, POST, OPTIONS');
+        if (request.method.toUpperCase() === 'OPTIONS') {
+          return new Response(null, { status: 204, headers: corsHeaders });
+        }
+        return new Response(
+          JSON.stringify({
+            ok: false,
+            code: 'TALLY_NOT_CONFIGURED',
+            via: 'server-proxy',
+            error:
+              'TALLY_XML_SERVER_URL is not configured in Cloudflare Worker environment variables.',
+            summary:
+              'Tally connection settings are missing from Worker environment variables.',
+            actionHint:
+              'Set TALLY_XML_SERVER_URL and ALLOWED_TALLY_HOSTS in your Cloudflare Worker environment variables.',
+          }),
+          {
+            status: 503,
+            headers: {
+              ...corsHeaders,
+              'Content-Type': 'application/json; charset=utf-8',
+            },
+          }
+        );
       }
-      if (!stringEnv.TALLY_PORTAL_URL) {
-        stringEnv.TALLY_PORTAL_URL = stringEnv.TALLY_CLOUD_URL || 'https://shobhit.tallycloud.in';
+
+      if (!stringEnv.TALLY_PORTAL_URL && stringEnv.TALLY_CLOUD_URL) {
+        stringEnv.TALLY_PORTAL_URL = stringEnv.TALLY_CLOUD_URL;
       }
       if (!stringEnv.TALLY_STRICT_XML_TARGET) {
         stringEnv.TALLY_STRICT_XML_TARGET = 'true';
@@ -116,18 +161,6 @@ export default {
         stringEnv.TALLY_REQUIRE_TCP_SOCKET = 'true';
       }
 
-      const requireTcpSocket =
-        stringEnv.TALLY_REQUIRE_TCP_SOCKET.trim().toLowerCase() !== 'false';
-      const connectFn =
-        customSocketConnect ||
-        (customFetchImpl ? null : await resolveCloudflareSocketConnect());
-      const effectiveFetch =
-        customFetchImpl ||
-        createCloudflareAwareFetch(connectFn, fetch, { requireTcpSocket });
-
-      if (connectFn) {
-        stringEnv.__TALLY_PROXY_TRANSPORT = 'cloudflare-sockets';
-      }
       return handleWebFetchRequest(request, stringEnv, effectiveFetch);
     }
 
